@@ -1441,6 +1441,9 @@ private:
 #if defined(__ANDROID__) && defined(HW_DECODE)
             // Surface output stores the MediaCodec render buffer in data[3].
             if (!(bHWDecode && bCopyToTexture && pFrame->format == AV_PIX_FMT_MEDIACODEC && pFrame->data[3])) return;
+#elif defined(__APPLE__) && defined(HW_DECODE)
+            // VideoToolbox keeps its CVPixelBuffer in data[3] for hardware transfer.
+            if (!(bHWDecode && pFrame->format == AV_PIX_FMT_VIDEOTOOLBOX && pFrame->data[3])) return;
 #else
             return;
 #endif
