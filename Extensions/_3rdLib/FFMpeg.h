@@ -527,6 +527,8 @@ private:
     double openingNextClock = 0;
 
     int64_t frameCount = 0;
+    bool previewFromStart = true;
+    bool heldPreviewImage = false;
 
 	// buffer for format conversion
 	uint8_t* pConvertedFrameBuffer = nullptr;
@@ -1440,7 +1442,14 @@ private:
 	inline void convert_frame(AVCodecContext* pCodecContext, 
         AVFrame* pFrame, const FrameDataCallBack& callBack) {
         // data invalid, do not trigger callback, in case of get a black frame
-        if (!pFrame->data[0]) { return; }
+        if (!pFrame->data[0]) {
+#if defined(__ANDROID__) && defined(HW_DECODE)
+            // Surface output stores the MediaCodec render buffer in data[3].
+            if (!(bHWDecode && bCopyToTexture && pFrame->format == AV_PIX_FMT_MEDIACODEC && pFrame->data[3])) return;
+#else
+            return;
+#endif
+        }
 
 #ifdef HW_DECODE
 		if (bHWDecode) {
@@ -1459,12 +1468,12 @@ private:
 		av_frame_unref(pFrame);
 	}
 
-	inline int decode_frame(const FrameDataCallBack& callBack) {
+	inline int decode_frame(const FrameDataCallBack& callBack, bool synchronize) {
 		SyncState syncState;
 
 		do {
 			// calc delay
-			syncState = get_syncState();
+			syncState = synchronize ? get_syncState() : SyncState::SYNC_SYNC;
 
 			// decode
 			switch (syncState) {
@@ -2398,6 +2407,7 @@ public:
 		}
 
         audio_buf_size = audio_buf_index = 0;
+        previewFromStart = !byteSeek && ms == 0;
         audioDiscardBefore = targetPts;
         audioDiscardEnabled = !byteSeek;
         seekClockPending = byteSeek;
@@ -2501,6 +2511,7 @@ public:
 
     // Shared policy previously implemented in the Windows Fusion wrapper.
     int seek(int64_t ms, int flags, bool accurate, const FrameDataCallBack& callback) {
+        if (heldPreviewImage) return 0;
         ms = std::max<int64_t>(ms, 0);
         const bool single = get_videoFrameCount() == 1;
         const int nativeFlags = flags < 0 ? flags : flags & 0xffff;
@@ -2517,7 +2528,33 @@ public:
 
 	// read next frame and handle loop automatically
     inline int get_nextFrame(const FrameDataCallBack& callBack) {
-        if (videoWorker) return presentQueuedVideo(callBack, true, false);
+        return nextFrame(callBack, true, false);
+    }
+
+    // The Android binding can step while paused and hold a single-image preview.
+    inline int get_nextFrame(const FrameDataCallBack& callBack, bool synchronize) {
+        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>();
+        return nextFrame(callBack, synchronize, true);
+    }
+
+private:
+    bool holdCompletedImage() {
+        if (!bFinish || !previewFromStart || pVCodecContext->frame_num != 1) return false;
+        const std::string name = pFormatContext->iformat->name;
+        if (name != "image2" && name.find("_pipe") == std::string::npos) return false;
+        heldPreviewImage = true;
+        frameCount = 1;
+        bFinish = false;
+        return true;
+    }
+
+    int nextFrame(const FrameDataCallBack& callBack, bool synchronize, bool holdSingleImage) {
+        if (holdSingleImage && heldPreviewImage) return 0;
+        if (videoWorker) {
+            const int result = presentQueuedVideo(callBack, synchronize, !synchronize);
+            if (holdSingleImage && holdCompletedImage()) return 0;
+            return result;
+        }
         int response = handleLoop();
         const unsigned char* presented = nullptr;
         int stride = 0, height = 0;
@@ -2526,7 +2563,7 @@ public:
             SpinLockHelper lockHelper(&audioLock);
             if (!bFinish) response = decode_frame([&](const unsigned char* data, int pitch, int rows) {
                 presented = data; stride = pitch; height = rows; updated = true;
-            });
+            }, synchronize);
             // Preserve Windows' existing video-only fluent-loop policy.
             bFinish = bReadFinish && bVideoFinish;
 #ifdef _CONSOLE
@@ -2535,6 +2572,23 @@ public:
         }
         if (updated) callBack(presented, stride, height);
         return response;
+    }
+
+public:
+    bool has_audio() const { return !bNoAudio; }
+    bool audio_finished() {
+        SpinLockHelper lockHelper(&audioLock);
+        return bNoAudio || (bAudioFinish && audio_buf_index >= audio_buf_size);
+    }
+    bool playback_finished() {
+        SpinLockHelper lockHelper(&audioLock);
+        if (!bFinish || (!bNoAudio && (!bAudioFinish || audio_buf_index < audio_buf_size))) return false;
+        const double clock = bNoAudio ? get_externalClock() : get_audioClock();
+        return totalTimeInMs == INT64_MAX || clock * 1000.0 >= totalTimeInMs;
+    }
+    double get_playbackClock() {
+        SpinLockHelper lockHelper(&audioLock);
+        return (bNoAudio ? get_externalClock() : get_audioClock()) * 1000.0;
     }
 
 	// ------------------------------------
