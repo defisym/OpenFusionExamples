@@ -150,6 +150,8 @@ constexpr auto FFMpegError_ENOMEM = AVERROR(ENOMEM);
 #endif
 
 // Defines				   
+constexpr auto SeekFlag_NoGoto = 0x0001 << 16;
+constexpr auto SeekFlag_NoRevert = 0x0002 << 16;
 constexpr auto SeekFlags = AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_FRAME;
 //constexpr auto SeekFlags = AVSEEK_FLAG_BYTE | AVSEEK_FLAG_FRAME;
 //constexpr auto SeekFlags = AVSEEK_FLAG_ANY | AVSEEK_FLAG_FRAME;
@@ -1347,7 +1349,7 @@ private:
 
 		do {
 			// calc delay
-			syncState = get_syncState();			
+			syncState = get_syncState();
 
 			// decode
 			switch (syncState) {
@@ -2209,22 +2211,42 @@ public:
 		return response;
 	}
 
+    // Shared policy previously implemented in the Windows Fusion wrapper.
+    int seek(int64_t ms, int flags, bool accurate, const FrameDataCallBack& callback) {
+        ms = std::max<int64_t>(ms, 0);
+        const bool single = get_videoFrameCount() == 1;
+        const int nativeFlags = flags < 0 ? flags : flags & 0xffff;
+        int result = single ? 0 : set_videoPosition(ms, nativeFlags);
+        if (result < 0) return result;
+        if ((!(accurate && !(flags & AVSEEK_FLAG_BYTE)) && !single)
+            || (flags & SeekFlag_NoGoto)) return 0;
+        result = goto_videoPosition(ms, callback);
+        if (result < 0) return result;
+        if (ms == 0 && !(flags & SeekFlag_NoRevert) && !single)
+            return set_videoPosition(ms, nativeFlags);
+        return 0;
+    }
+
 	// read next frame and handle loop automatically
-	inline int get_nextFrame(const FrameDataCallBack& callBack) {
-		int response = handleLoop();
-
-		if (!bFinish) { response = decode_frame(callBack); }
-
-		//do not wait audio finish to get fluent loop
-		//bFinish = bReadFinish && bVideoFinish && bAudioFinish;
-		bFinish = bReadFinish && bVideoFinish;
-
+    inline int get_nextFrame(const FrameDataCallBack& callBack) {
+        int response = handleLoop();
+        const unsigned char* presented = nullptr;
+        int stride = 0, height = 0;
+        bool updated = false;
+        {
+            SpinLockHelper lockHelper(&audioLock);
+            if (!bFinish) response = decode_frame([&](const unsigned char* data, int pitch, int rows) {
+                presented = data; stride = pitch; height = rows; updated = true;
+            });
+            // Preserve Windows' existing video-only fluent-loop policy.
+            bFinish = bReadFinish && bVideoFinish;
 #ifdef _CONSOLE
-		bJumped = false;
+            bJumped = false;
 #endif
-
-		return response;
-	}
+        }
+        if (updated) callBack(presented, stride, height);
+        return response;
+    }
 
 	// ------------------------------------
 	// Volume
