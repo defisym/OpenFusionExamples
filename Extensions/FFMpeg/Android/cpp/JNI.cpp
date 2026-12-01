@@ -17,6 +17,8 @@ extern "C" {
 namespace {
 std::mutex registryMutex;
 struct Session {
+    JavaVM* vm = nullptr;
+    jobject surface = nullptr;
     std::unique_ptr<FFMpeg> player;
     std::vector<uint8_t> pixels;
     bool hasFrame = false;
@@ -25,7 +27,15 @@ struct Session {
     bool playing = false, suspended = false;
     float volume = 1;
     double speed = 1;
-    ~Session() { if (pcm) OFEAudio_DestroyPCM(pcm); if (client) OFEAudio_Release(client); }
+    ~Session() {
+        if (pcm) OFEAudio_DestroyPCM(pcm);
+        if (client) OFEAudio_Release(client);
+        player.reset();
+        // The registry and each temporary Session owner are released by JNI callers.
+        JNIEnv* env = nullptr;
+        if (surface && vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK)
+            env->DeleteGlobalRef(surface);
+    }
     FrameDataCallBack frame() {
         return [this](const unsigned char* data, int stride, int height) {
             if (data) {
@@ -53,12 +63,13 @@ struct Session {
         state();
     }
     void state() {
-        player->set_pause(!playing || suspended);
+        const bool running = playing && !suspended && !player->firstFramePending();
+        player->set_pause(!running);
         player->set_sdl_volume(static_cast<int>(std::clamp(volume, 0.f, 1.f) * SDL_MIX_MAXVOLUME));
         player->set_audioTempo(static_cast<float>(speed));
         if (!pcm) return;
-        OFEAudio_PCMState(pcm, playing && !suspended, 1, 1);
-        OFEAudio_SetSuspended(client, suspended || !playing);
+        OFEAudio_PCMState(pcm, running, 1, 1);
+        OFEAudio_SetSuspended(client, !running);
     }
 };
 std::unordered_map<jlong, std::shared_ptr<Session>> players;
@@ -91,8 +102,8 @@ std::string utf8(JNIEnv* env, jstring value) {
     }
     env->ReleaseStringChars(value, chars); return out;
 }
-void fail(JNIEnv* env, const char* message) {
-    if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), message);
+void fail(JNIEnv* env, const char* message, const char* type = "java/lang/IllegalStateException") {
+    if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass(type), message);
 }
 }
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
@@ -114,7 +125,12 @@ extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring 
     try {
         auto session = std::make_shared<Session>();
         FFMpegOptions options;
-        options.platformSurface = surface;
+        if (surface) {
+            if (env->GetJavaVM(&session->vm) != JNI_OK) throw std::runtime_error("Cannot retain Java VM");
+            session->surface = env->NewGlobalRef(surface);
+            if (!session->surface) throw std::bad_alloc();
+        }
+        options.platformSurface = session->surface;
         options.outputFormat = AV_PIX_FMT_RGBA;
         options.SetThreadCount(threads);
         options.videoCodecName = utf8(env, video);
@@ -138,15 +154,34 @@ extern "C" JNIEXPORT jlongArray JNICALL JNI_NAME(nInfo)(JNIEnv* env, jclass, jlo
         auto out = env->NewLongArray(7); if (out) env->SetLongArrayRegion(out, 0, 7, values); return out;
     } catch (const std::exception& e) { fail(env, e.what()); return nullptr; }
 }
+extern "C" JNIEXPORT void JNICALL JNI_NAME(nStart)(JNIEnv* env, jclass, jlong id,
+    jlong ms, jboolean accurate, jboolean wait) {
+    try {
+        auto session = get(id);
+        auto& player = *session->player;
+        if (player.startVideoPlayback(ms, accurate) < 0 ||
+            (wait && player.waitForFirstFrame(session->frame()) < 0))
+            throw std::runtime_error("Cannot prepare first video frame");
+    } catch (const std::exception& e) { fail(env, e.what()); }
+}
 extern "C" JNIEXPORT jint JNICALL JNI_NAME(nNext)(JNIEnv* env, jclass, jlong id, jlong target) {
+    bool opening = false;
     try { auto session = get(id); auto& p = *session->player;
+        opening = p.firstFramePending();
+        if (target != INT64_MAX && (!session->playing || session->suspended) && !opening)
+            return 0;
         bool updated = false;
         const int result = p.get_nextFrame([&](const unsigned char* data, int stride, int height) {
             session->frame()(data, stride, height); updated = true;
         }, target != INT64_MAX);
-        if (result < 0 && result != END_OF_QUEUE) throw FFMpegException(FFMpegException_DecodeFailed);
+        if (result < 0 && (opening || result != END_OF_QUEUE)) throw FFMpegException(FFMpegException_DecodeFailed);
+        if (opening && !p.firstFramePending()) session->state();
         return updated ? 1 : (target == INT64_MAX ? p.get_finishState() : p.playback_finished()) ? 2 : 0; }
-    catch (const std::exception& e) { fail(env, e.what()); return -1; }
+    catch (const std::exception& e) {
+        if (opening) fail(env, e.what(), "_DeLib/FFMpegPlayer$OpeningException");
+        else fail(env, e.what());
+        return -1;
+    }
 }
 extern "C" JNIEXPORT void JNICALL JNI_NAME(nSeek)(JNIEnv* env, jclass, jlong id, jlong ms, jint flags, jboolean accurate) {
     try { auto session = get(id);

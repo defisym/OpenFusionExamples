@@ -844,11 +844,6 @@ private:
 #endif //  AUDIO_TEMPO
 
 	// from file
-	inline bool init_formatContext(AVFormatContext** ppFormatContext, const std::wstring& filePath,
-		const AVInputFormat* fmt = nullptr) {
-		return init_formatContext(ppFormatContext, to_byte_string(filePath, CP_UTF8).c_str(), fmt);
-	}
-	// from file
 	inline bool init_formatContext(AVFormatContext** ppFormatContext, const char* pFilePath,
 		const AVInputFormat* fmt = nullptr) {
 		*ppFormatContext = avformat_alloc_context();
@@ -2071,19 +2066,19 @@ public:
     FFMpeg(const FFMpeg&) = delete;
     FFMpeg& operator=(const FFMpeg&) = delete;
     //Load from file
-	explicit FFMpeg(const std::wstring& filePath, const FFMpegOptions& opt = FFMpegOptions()) : FFMpeg() {
+	explicit FFMpeg(const std::string& filePath, const FFMpegOptions& opt = FFMpegOptions()) : FFMpeg() {
 		bFromMem = false;
 		this->options = opt;
 
-		if(!init_formatContext(&pFormatContext, filePath)) {
+		if(!init_formatContext(&pFormatContext, filePath.c_str())) {
 			throw FFMpegException(FFMpegException_InitFailed);
 		}
 
 		if (const auto ret = init_general(); ret != 0) { throw FFMpegException(ret); }
 	}
 
-    explicit FFMpeg(const std::string& filePath, const FFMpegOptions& opt = FFMpegOptions())
-        : FFMpeg(to_wide_string(filePath, CP_UTF8), opt) {}
+    explicit FFMpeg(const std::wstring& filePath, const FFMpegOptions& opt = FFMpegOptions())
+        : FFMpeg(to_byte_string(filePath, CP_UTF8), opt) {}
 
 	//Load from memory
 	//https://blog.csdn.net/leixiaohua1020/article/details/12980423
@@ -2583,8 +2578,9 @@ public:
     bool playback_finished() {
         SpinLockHelper lockHelper(&audioLock);
         if (!bFinish || (!bNoAudio && (!bAudioFinish || audio_buf_index < audio_buf_size))) return false;
-        const double clock = bNoAudio ? get_externalClock() : get_audioClock();
-        return totalTimeInMs == INT64_MAX || clock * 1000.0 >= totalTimeInMs;
+        // PCM can end between samples of the rounded container duration.
+        if (!bNoAudio) return get_audioClock() >= audioOutputClock;
+        return totalTimeInMs == INT64_MAX || get_externalClock() * 1000.0 >= totalTimeInMs;
     }
     double get_playbackClock() {
         SpinLockHelper lockHelper(&audioLock);

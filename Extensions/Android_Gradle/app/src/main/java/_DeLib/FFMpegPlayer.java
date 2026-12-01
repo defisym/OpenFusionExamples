@@ -6,6 +6,9 @@ import java.nio.ByteBuffer;
 
 /** Serialized JNI ownership; playback, clocks and decoding belong to the shared C++ core. */
 public final class FFMpegPlayer implements AutoCloseable {
+    public static final class OpeningException extends IllegalStateException {
+        public OpeningException(String message) { super(message); }
+    }
     static { System.loadLibrary("ofe_ffmpeg"); }
     private long handle;
     private boolean retained;
@@ -14,6 +17,7 @@ public final class FFMpegPlayer implements AutoCloseable {
     private static native long nOpen(String path, Surface surface, int threads, String video, String audio, boolean mute);
     private static native void nClose(long handle);
     private static native long[] nInfo(long handle);
+    private static native void nStart(long handle, long ms, boolean accurate, boolean wait);
     private static native int nNext(long handle, long targetMs);
     private static native void nSeek(long handle, long ms, int flags, boolean accurate);
     private static native void nCopy(long handle, ByteBuffer pixels, boolean premultiply);
@@ -46,8 +50,10 @@ public final class FFMpegPlayer implements AutoCloseable {
     public synchronized void seek(long ms, int flags, boolean accurate) {
         nSeek(live(), ms, flags, accurate);
     }
+    public synchronized void start(long ms, boolean accurate, boolean wait) {
+        nStart(live(), ms, accurate, wait);
+    }
     public synchronized int tick(boolean preview) {
-        if ((!playing || suspended) && !preview) return 0;
         // The native core owns frame scheduling and decoder/filter/audio completion.
         return nNext(live(), preview ? Long.MAX_VALUE : 0);
     }

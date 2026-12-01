@@ -20,6 +20,7 @@ public final class CRunFFMpeg extends CRunExtension {
     private String name = "", key = "", videoCodec = "", audioCodec = "";
     private int width, height, threads, volume = 100;
     private boolean stretch, autoPlay, loop, accurate, cache, wantedHardware, copyToTexture, mute;
+    private boolean waitForFirstFrame;
     private boolean playing, finished, hidden, suspended;
     private float tempo = 1;
     private final CValue result = new CValue(0);
@@ -32,6 +33,7 @@ public final class CRunFFMpeg extends CRunExtension {
         accurate = file.readByte() != 0; cache = file.readByte() != 0; file.skipBytes(2);
         wantedHardware = file.readInt() != 0; mute = file.readByte() != 0;
         copyToTexture = file.readByte() != 0; file.readByte();
+        waitForFirstFrame = version < 2 || file.readByte() != 0;
         wantedHardware |= copyToTexture;
         ho.hoImgWidth = width; ho.hoImgHeight = height; return true;
     }
@@ -48,8 +50,7 @@ public final class CRunFFMpeg extends CRunExtension {
             player = new FFMpegPlayer(MMFRuntime.inst, source.path, wantedHardware ? texture.decoderSurface() : null,
                                       threads, videoCodec, audioCodec, mute);
             player.volume(volume); player.tempo(tempo);
-            if (position > 0) player.seek(position, 1, accurate);
-            else player.tick(true);
+            player.start(position, accurate, waitForFirstFrame);
             updateTexture();
             playing = autoPlay; player.play(playing); player.suspend(suspended);
         } catch (Exception ex) {
@@ -78,7 +79,11 @@ public final class CRunFFMpeg extends CRunExtension {
                 ho.generateEvent(4, 0); // All state committed before the reentrant Fusion event.
             }
             return REFLAG_DISPLAY;
-        } catch (Exception ex) { failure(ex); release(); playing = false; return REFLAG_DISPLAY; }
+        } catch (Exception ex) {
+            failure(ex); release(); playing = false;
+            if (ex instanceof FFMpegPlayer.OpeningException) ho.generateEvent(5, 0);
+            return REFLAG_DISPLAY;
+        }
     }
     @Override public void displayRunObject() {
         if (player == null || hidden || texture.texture() < 0) return;

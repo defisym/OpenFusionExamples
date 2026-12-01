@@ -16,6 +16,19 @@ behind `__ANDROID__`. Actual Fusion runtime access remains in Java (`ITexture`,
 `GLRenderer`, application storage/files and events). See
 [the combined build/file guide](../../Android_Gradle/Media-JNI.md).
 
+Android reads the version 2 **Wait for first frame** property after the three
+hardware/audio flags. Older objects wait by default. Opening and presenting
+frames use the same C++ video worker as Windows, including when autoplay is off.
+With accurate seek enabled, opening a regular video at zero shows its first valid
+frame and rewinds the playback position before the audio clock starts.
+
+The standalone viewer uses the production MediaCodec/SurfaceTexture copy and SDL
+audio bridge with a small Fusion renderer fixture. Build it with the device
+probe's `build_probe.py --video-player --abi arm64-v8a` and the matching Android
+SDK/NDK and native-library paths listed by `--help`. It includes an H.264/AAC
+sample and can open a video from the Android document picker. Its status displays
+the active decoding path. MediaCodec component selection depends on the device.
+
 ## Rendering and audio
 
 - Hardware: FFmpeg's native NDK MediaCodec decoder outputs to a Java `Surface` backed by

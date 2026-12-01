@@ -19,9 +19,12 @@ public final class VideoProbe {
         GLES20.glReadPixels(0,0,texture.getWidth(),texture.getHeight(),GLES20.GL_RGBA,GLES20.GL_UNSIGNED_BYTE,bytes);
         byte[] out=new byte[bytes.capacity()];bytes.get(out);GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,old);GLES20.glDeleteFramebuffers(1,frame,0);return out;
     }
-    public static String run(Activity activity)throws Exception {
+    public static void installRendererFixture() {
         GLRenderer.inst=new GLRenderer(){public void renderFlush(){} public void renderImage(ITexture t,boolean a,int x,int y,int w,int h,int s,int e,int p){} public void renderScaledRotatedImage(ITexture t,boolean a,float r,float sx,float sy,int hx,int hy,int x,int y,int w,int h,int s,int e,int p){}};
         MMFRuntime.inst.texPremultiply=false;
+    }
+    public static String run(Activity activity)throws Exception {
+        installRendererFixture();
         EGLDisplay display=EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);int[] version=new int[2];check(EGL14.eglInitialize(display,version,0,version,1),"EGL initialize");
         EGLConfig[] configs=new EGLConfig[1];int[] count=new int[1];
         EGL14.eglChooseConfig(display,new int[]{EGL14.EGL_RENDERABLE_TYPE,4,EGL14.EGL_SURFACE_TYPE,EGL14.EGL_PBUFFER_BIT,EGL14.EGL_RED_SIZE,8,EGL14.EGL_GREEN_SIZE,8,EGL14.EGL_BLUE_SIZE,8,EGL14.EGL_ALPHA_SIZE,8,EGL14.EGL_NONE},0,configs,0,1,count,0);check(count[0]>0,"GLES config");

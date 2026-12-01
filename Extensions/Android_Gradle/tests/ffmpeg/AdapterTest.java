@@ -5,7 +5,7 @@ import Conditions.CCndExtension;
 import Services.CBinaryFile;
 public final class AdapterTest {
     private static void check(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         CRunFFMpeg extension = new CRunFFMpeg();
         extension.ho = new Objects.CExtension(); extension.rh = new RunLoop.CRun();
         ByteBuffer properties = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN);
@@ -15,6 +15,15 @@ public final class AdapterTest {
         CBinaryFile file = new CBinaryFile(properties.array());
         check(extension.createRunObject(file, null, 1), "create");
         check(file.position() == 27, "Win32 EDATA alignment");
+        java.lang.reflect.Field wait = CRunFFMpeg.class.getDeclaredField("waitForFirstFrame");
+        wait.setAccessible(true);
+        check(wait.getBoolean(extension), "old edit data waits for its first frame");
+        for (byte choice : new byte[]{0, 1}) {
+            properties.put(27, choice);
+            file = new CBinaryFile(properties.array());
+            extension.createRunObject(file, null, 2);
+            check(file.position() == 28 && wait.getBoolean(extension) == (choice != 0), "v2 first-frame property");
+        }
         check(extension.getNumberOfConditions() == 8, "condition count");
         check(extension.ho.hoImgWidth == 320 && extension.ho.hoImgHeight == 240, "property dimensions");
         check(extension.condition(2, null) && extension.condition(7, null), "loop/hardware properties");
