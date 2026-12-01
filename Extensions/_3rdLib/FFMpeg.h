@@ -19,6 +19,13 @@
 #include <string>
 #include <format>
 #include <thread>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <future>
+#include <mutex>
 #include <functional>
 #include <inttypes.h>
 
@@ -274,7 +281,7 @@ class FFMpeg {
 	double pausePts = 0;
 	double unPausePts = 0;
 
-	bool bReadFinish = false;
+	std::atomic_bool bReadFinish{false};
 	bool bVideoFinish = false;
 	bool bAudioFinish = false;
 
@@ -397,7 +404,7 @@ private:
 
 	AVPacket* pPacket = nullptr;
 
-	SDL_SpinLock queueLock = 0;
+	std::mutex queueLock;
 
 	PacketQueue audioQueue;
 	PacketQueue videoQueue;
@@ -431,6 +438,93 @@ private:
 	int64_t totalTimeInMs = 0;
 	int64_t totalDuration = 0;
     double timelineOriginSeconds = 0.0;
+
+    // Only the playback owner submits/consumes slots. The decoder runs their jobs in FIFO order.
+    // A future publishes the frame and propagates a decoder exception to the owner.
+    struct VideoDecodeQueue {
+        struct Slot {
+            AVFrame* frame = av_frame_alloc();
+            std::shared_future<int> result;
+            ~Slot() { av_frame_free(&frame); }
+        };
+        std::array<Slot, 2> slots;
+        size_t head = 0, count = 0;
+        std::mutex mutex;
+        std::condition_variable changed;
+        std::deque<std::packaged_task<int()>> jobs;
+        bool stopping = false;
+        std::thread worker;
+
+        VideoDecodeQueue() {
+            for (const auto& slot : slots)
+                if (!slot.frame) throw std::bad_alloc();
+            worker = std::thread([this] {
+                std::unique_lock lock(mutex);
+                for (;;) {
+                    changed.wait(lock, [&] { return stopping || !jobs.empty(); });
+                    if (stopping) return;
+                    auto job = std::move(jobs.front());
+                    jobs.pop_front();
+                    lock.unlock();
+                    job();
+                    lock.lock();
+                }
+            });
+        }
+
+        template<typename Decode>
+        void submit(Decode decode) {
+            auto& slot = slots[(head + count) % slots.size()];
+            av_frame_unref(slot.frame);
+            std::packaged_task<int()> job([decode, frame = slot.frame] { return decode(frame); });
+            auto result = job.get_future().share();
+            {
+                std::lock_guard lock(mutex);
+                jobs.push_back(std::move(job));
+            }
+            slot.result = std::move(result);
+            ++count;
+            changed.notify_one();
+        }
+
+        void discard() {
+            {
+                std::lock_guard lock(mutex);
+                jobs.clear();
+            }
+            while (count) {
+                auto& slot = slots[head];
+                if (slot.result.valid()) slot.result.wait();
+                av_frame_unref(slot.frame);
+                pop();
+            }
+        }
+
+        void pop() {
+            head = (head + 1) % slots.size();
+            --count;
+        }
+
+        ~VideoDecodeQueue() {
+            discard();
+            {
+                std::lock_guard lock(mutex);
+                stopping = true;
+            }
+            changed.notify_one();
+            worker.join();
+        }
+    };
+
+    std::unique_ptr<VideoDecodeQueue> videoWorker;
+    std::atomic_bool interruptVideo{false};
+    std::atomic_bool openingFrame{false};
+    bool accurateOpening = true;
+    bool openingPreview = true;
+    double openingTarget = 0;
+    bool rewindAfterOpeningFrame = false;
+    double openingPts = 0;
+    double openingNextClock = 0;
 
     int64_t frameCount = 0;
 
@@ -748,16 +842,20 @@ private:
 #endif //  AUDIO_TEMPO
 
 	// from file
-	static inline bool init_formatContext(AVFormatContext** ppFormatContext, const std::wstring& filePath,
+	inline bool init_formatContext(AVFormatContext** ppFormatContext, const std::wstring& filePath,
 		const AVInputFormat* fmt = nullptr) {
 		return init_formatContext(ppFormatContext, to_byte_string(filePath, CP_UTF8).c_str(), fmt);
 	}
 	// from file
-	static inline bool init_formatContext(AVFormatContext** ppFormatContext, const char* pFilePath,
+	inline bool init_formatContext(AVFormatContext** ppFormatContext, const char* pFilePath,
 		const AVInputFormat* fmt = nullptr) {
 		*ppFormatContext = avformat_alloc_context();
 		if (!*ppFormatContext) { return false; }
 		
+
+        (*ppFormatContext)->interrupt_callback = { [](void* opaque) -> int {
+            return static_cast<FFMpeg*>(opaque)->interruptVideo.load();
+        }, this };
 
 		// convert to UTF-8 to avoid crash in some versions
 		if (avformat_open_input(ppFormatContext, pFilePath, fmt, nullptr) != 0) {
@@ -1215,12 +1313,12 @@ private:
 	// Decode
 	// ------------------------------------
 
-	inline int fill_decode(const std::function<int()>& decode) {
+	inline int fill_decode(const std::function<int()>& decode, bool discardAudio = false) {
 		do {
 			int response = decode();
 
 			if (response == QUEUE_WAITING) {
-				const int read = fill_queueonce();
+				const int read = fill_queueonce(discardAudio);
 				if (read < 0 && read != AVERROR_EOF) return read;
 				continue;
 			}
@@ -1233,8 +1331,8 @@ private:
 		} while (true);
 	}
 
-	inline int fill_queueonce() {
-		SpinLockHelper lockHelper(&queueLock);
+	inline int fill_queueonce(bool discardAudio = false) {
+		std::lock_guard lockHelper(queueLock);
 		const auto response = av_read_frame(pFormatContext, pPacket);
 
 		bReadFinish = (response == AVERROR_EOF);
@@ -1256,7 +1354,7 @@ private:
 				break;
 			}
 
-			if (pPacket->stream_index == audio_stream_index) {
+			if (!discardAudio && pPacket->stream_index == audio_stream_index) {
 				audioQueue.put(pPacket);
 				break;
 			}
@@ -1488,9 +1586,7 @@ private:
 			return response;
 		}
 
-        videoPts = pFrame->best_effort_timestamp == AV_NOPTS_VALUE ? videoClock
-            : static_cast<double>(pFrame->best_effort_timestamp) * av_q2d(pVideoStream->time_base)
-                - timelineOriginSeconds;
+        videoPts = sourceVideoPts(pFrame, videoClock);
         if (seekClockPending && pVCodecContext == this->pVCodecContext
             && pFrame->best_effort_timestamp != AV_NOPTS_VALUE) {
             reset_sync(videoPts);
@@ -1502,7 +1598,7 @@ private:
 			printf("Cur video pts: %f\n", videoPts);
 		}
 #endif
-		videoPts = synchronize_video(pFrame, videoPts);
+		videoPts = synchronize_video(pFrame, videoPts, videoClock);
 
 #ifdef _CONSOLE
 		if (bJumped) {
@@ -1668,13 +1764,9 @@ private:
 	// Synchronize
 	// ------------------------------------
 
-	inline double synchronize_video(const AVFrame* pVFrame, double videoPts) {		
-		if (!NearlyEqualDBL(videoPts, 0.0)) {
-			videoClock = videoPts;
-		}
-		else {
-			videoPts = videoClock;
-		}
+	inline double synchronize_video(const AVFrame* pVFrame, double videoPts, double& videoClock) const {		
+        // Missing PTS was resolved by sourceVideoPts. Zero is a valid keyframe timestamp.
+        videoClock = videoPts;
 
 		double frameDelay = av_q2d(pVideoStream->time_base);
 		frameDelay += pVFrame->repeat_pict * (frameDelay * 0.5);
@@ -1792,6 +1884,179 @@ private:
 		return response;
 	}
 
+    int receiveQueuedVideo(AVCodecContext* codec, const AVPacket*, AVFrame*, AVFrame* output) {
+        av_frame_unref(output);
+        return avcodec_receive_frame(codec, output);
+    }
+
+    int readVideoSlot(AVFrame* frame, bool preview) {
+        bool finished = false;
+        return fill_decode([&] {
+            if (interruptVideo.load()) return AVERROR_EXIT;
+            return decode_frameCore(finished, bVideoSendEAgain, false, videoQueue,
+                pVCodecContext, pVPacket, pVFrame, frame, &FFMpeg::receiveQueuedVideo);
+        }, preview);
+    }
+
+    double sourceVideoPts(const AVFrame* frame, double clock) const {
+        return frame->best_effort_timestamp == AV_NOPTS_VALUE ? clock
+            : static_cast<double>(frame->best_effort_timestamp) * av_q2d(pVideoStream->time_base)
+                - timelineOriginSeconds;
+    }
+
+    void cancelVideoJobs() {
+        if (!videoWorker || !videoWorker->count) {
+            openingFrame = false;
+            return;
+        }
+        interruptVideo = true;
+        videoWorker->discard();
+        interruptVideo = false;
+        openingFrame = false;
+    }
+
+    void queuePlaybackFrames() {
+        while (videoWorker->count < videoWorker->slots.size()) {
+            videoWorker->submit([this](AVFrame* frame) { return readVideoSlot(frame, false); });
+        }
+    }
+
+    int presentQueuedVideo(const FrameDataCallBack& callback, bool synchronize, bool wait) {
+        auto& queue = *videoWorker;
+        if (!openingFrame) {
+            const int loop = handleLoop();
+            if (loop < 0 || bFinish) return loop;
+            queuePlaybackFrames();
+        }
+        while (queue.count) {
+            auto& slot = queue.slots[queue.head];
+            if (!wait && slot.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+                return 0;
+            if (wait) slot.result.wait();
+
+            SyncState sync = SyncState::SYNC_SYNC;
+            int result;
+            {
+                if (wait) SDL_AtomicLock(&audioLock);
+                else if (!SDL_AtomicTryLock(&audioLock)) return 0;
+                struct Unlock {
+                    SDL_SpinLock* lock;
+                    ~Unlock() { SDL_AtomicUnlock(lock); }
+                } unlock{&audioLock};
+                if (!openingFrame && synchronize) sync = get_syncState();
+                if (sync == SyncState::SYNC_VIDEOFASTER) return 0;
+                result = slot.result.get();
+                if (result >= 0 && openingFrame && !openingPreview) {
+                    // Legacy non-accurate open only seeks. Leave the first playback frame in its slot.
+                    openingFrame = false;
+                    return 0;
+                }
+                if (result >= 0) {
+                    if (openingFrame) {
+                        videoPts = openingPts;
+                        videoClock = openingNextClock;
+                        audioPts = videoPts;
+                        audioClock = videoClock;
+                    } else {
+                        if (seekClockPending && slot.frame->best_effort_timestamp != AV_NOPTS_VALUE) {
+                            const double pts = slot.frame->best_effort_timestamp * av_q2d(pVideoStream->time_base)
+                                - timelineOriginSeconds;
+                            reset_sync(pts);
+                            seekClockPending = false;
+                        }
+                        videoPts = synchronize_video(slot.frame, sourceVideoPts(slot.frame, videoClock), videoClock);
+                    }
+                    av_frame_unref(pVLastFrame);
+                    av_frame_move_ref(pVLastFrame, slot.frame);
+                }
+                queue.pop();
+                if (result == AVERROR_EOF && !openingFrame) {
+                    bVideoFinish = true;
+                    bFinish = bReadFinish.load();
+                }
+            }
+            if (result == AVERROR(EAGAIN)) {
+                if (openingFrame) {
+                    queueOpeningFrame();
+                    if (wait) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                        continue;
+                    }
+                }
+                return 0;
+            }
+            if (result < 0) {
+                cancelVideoJobs();
+                return result;
+            }
+            if (sync == SyncState::SYNC_CLOCKFASTER) {
+                av_frame_unref(pVLastFrame);
+                continue;
+            }
+            const bool wasOpening = openingFrame;
+            const bool rewind = wasOpening && rewindAfterOpeningFrame;
+            const unsigned char* pixels = nullptr;
+            int stride = 0, height = 0;
+            bool updated = false;
+            convert_frame(pVCodecContext, pVLastFrame, [&](const unsigned char* data, int pitch, int rows) {
+                pixels = data;
+                stride = pitch;
+                height = rows;
+                updated = true;
+            });
+            if (wasOpening && !updated) {
+                queueOpeningFrame();
+                if (wait) continue;
+                return 0;
+            }
+            openingFrame = false;
+            if (updated) callback(pixels, stride, height);
+            if (rewind) return set_videoPosition(0, SeekFlags);
+            return 0;
+        }
+        return 0;
+    }
+
+    void queueOpeningFrame() {
+        videoWorker->submit([this](AVFrame* frame) {
+            if (!openingPreview) return readVideoSlot(frame, false);
+            for (;;) {
+                const int result = readVideoSlot(frame, true);
+                if (result < 0) return result;
+                openingPts = synchronize_video(frame, sourceVideoPts(frame, openingNextClock), openingNextClock);
+                if (!accurateOpening || openingNextClock >= openingTarget || NearlyEqualDBL(openingNextClock, openingTarget))
+                    return 0;
+            }
+        });
+    }
+
+public:
+    int startVideoPlayback(int64_t ms, bool accurate) {
+        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>();
+        else cancelVideoJobs();
+        const bool single = get_videoFrameCount() == 1;
+        ms = (std::max)(int64_t{0}, ms);
+        if (!single) {
+            const int result = set_videoPosition(ms, SeekFlags);
+            if (result < 0) return result;
+        }
+        openingPreview = accurate || single;
+        accurateOpening = !single;
+        openingTarget = static_cast<double>(ms) / 1000.0;
+        openingNextClock = videoClock;
+        rewindAfterOpeningFrame = !single && ms == 0;
+        openingFrame = true;
+        queueOpeningFrame();
+        return 0;
+    }
+
+    bool firstFramePending() const { return openingFrame; }
+
+    int waitForFirstFrame(const FrameDataCallBack& callback) {
+        return openingFrame ? presentQueuedVideo(callback, false, true) : 0;
+    }
+
+private:
     FFMpeg() = default;
 public:
     FFMpeg(const FFMpeg&) = delete;
@@ -1825,6 +2090,8 @@ public:
 	}
 
 	~FFMpeg() {
+        interruptVideo = true;
+        videoWorker.reset();
 		bExit = true;
 
 		//Wait for callback finish
@@ -2105,6 +2372,7 @@ public:
 	// seek to given time stamp
 	// call goto_videoPosition to next valid frame if needed
 	inline int set_videoPosition(int64_t ms = 0, const int flags = SeekFlags) {
+        cancelVideoJobs();
         SpinLockHelper lockHelper(&audioLock);
         const int steam_index = get_streamIndex();
         if (steam_index == -1) { return -1; }
@@ -2153,6 +2421,7 @@ public:
 	// call set_videoPosition first to seek to target frame
 	// then call this to decode to next valid frame if needed
     inline int goto_videoPosition(const size_t ms, const FrameDataCallBack& callBack) {
+        cancelVideoJobs();
         const unsigned char* presented = nullptr;
         int stride = 0, height = 0, response = 0;
         bool updated = false;
@@ -2248,6 +2517,7 @@ public:
 
 	// read next frame and handle loop automatically
     inline int get_nextFrame(const FrameDataCallBack& callBack) {
+        if (videoWorker) return presentQueuedVideo(callBack, true, false);
         int response = handleLoop();
         const unsigned char* presented = nullptr;
         int stride = 0, height = 0;
@@ -2366,7 +2636,7 @@ public:
 		this->audio_stream_len = len;
 		setter(stream, 0, len);
 
-		bool bValid = !bNoAudio && !bExit && !bPause && !bSeeking;
+		bool bValid = !bNoAudio && !bExit && !bPause && !bSeeking && !openingFrame;
 		if (!bValid) { return 0; }
 
 		this->audioCallbackStartPts = audioOutputClock;

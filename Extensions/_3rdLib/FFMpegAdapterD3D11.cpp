@@ -1,5 +1,15 @@
 #include "FFMpegAdapterD3D11.h"
 
+namespace {
+struct DeviceContextLock {
+    AVD3D11VADeviceContext* context;
+    explicit DeviceContextLock(AVD3D11VADeviceContext* context) : context(context) {
+        context->lock(context->lock_ctx);
+    }
+    ~DeviceContextLock() { context->unlock(context->lock_ctx); }
+};
+}
+
 AVD3D11VADeviceContext* FFMpegAdapterD3D11::GetHWCtx() {
     return (AVD3D11VADeviceContext*)pHWDCtx->hwctx;
 }
@@ -13,6 +23,7 @@ void FFMpegAdapterD3D11::gpu_flush() {
     auto pHWCtx = GetHWCtx();
     if (pHWCtx == nullptr) { return; }
 
+    DeviceContextLock lock(pHWCtx);
     pHWCtx->device_context->Flush();
 }
 
@@ -20,6 +31,7 @@ void FFMpegAdapterD3D11::gpu_wait() {
     auto pHWCtx = GetHWCtx();
     if (pHWCtx == nullptr) { return; }
 
+    DeviceContextLock lock(pHWCtx);
     pHWCtx->device_context->End(pEvent.Get());
     while (pHWCtx->device_context->GetData(pEvent.Get(), nullptr, 0, 0) == S_FALSE) {}
 }
@@ -78,8 +90,11 @@ void FFMpegAdapterD3D11::convert_textureFrame(AVCodecContext* pCodecContext,
     // the result maybe an array texture
     // one solution is use CopySubresourceRegion to copy it to a new texture
     // and set SrcSubresource to pFrameIndex
-    pHWCtx->device_context->CopySubresourceRegion(pCTTCtx->pTexture.Get(), 0, 0, 0, 0, pTexture, pIndex, 0);
-    pHWCtx->device_context->Flush();
+    {
+        DeviceContextLock lock(pHWCtx);
+        pHWCtx->device_context->CopySubresourceRegion(pCTTCtx->pTexture.Get(), 0, 0, 0, 0, pTexture, pIndex, 0);
+        pHWCtx->device_context->Flush();
+    }
     //gpu_wait();
 
     //// another solution create a srv and use it as shader resource

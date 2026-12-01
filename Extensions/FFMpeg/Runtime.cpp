@@ -93,6 +93,7 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 
 	rdPtr->bLoop = edPtr->bLoop;
 	rdPtr->bAccurateSeek = edPtr->bAccurateSeek;
+    rdPtr->bWaitForFirstFrame = WaitForFirstFrameOnOpen(edPtr);
 	
 	rdPtr->bOpen = false;
 	rdPtr->bPlay = false;
@@ -267,9 +268,25 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
 	do {
 		if (!rdPtr->bOpen) { break; }
 
+        // A paused object still presents its deferred opening frame once.
+        if (rdPtr->pFFMpeg->firstFramePending()) {
+            try {
+                if (rdPtr->pFFMpeg->get_nextFrame(OpeningFrameCallback(rdPtr)) < 0)
+                    throw FFMpegException(FFMpegException_DecodeFailed);
+            } catch (const FFMpegException&) {
+                auto failedPath = *rdPtr->pFilePath;
+                CloseGeneral(rdPtr);
+                *rdPtr->pFilePath = failedPath;
+                CallEvent(ON_OPENFAILED);
+                if (!rdPtr->bOpen) rdPtr->pFilePath->clear();
+            }
+            break;
+        }
+
 		// update audio pause
 		// only update state, pts is not updated
-		rdPtr->pFFMpeg->set_pause(!rdPtr->bPlay, rdPtr->bPlayStateUpdated);
+        if (rdPtr->pFFMpeg->get_pause() == rdPtr->bPlay)
+            rdPtr->pFFMpeg->set_pause(!rdPtr->bPlay, rdPtr->bPlayStateUpdated);
 
         // flag should be cancel when pause
         if (!rdPtr->bPlay && rdPtr->bPlayStateUpdated) {

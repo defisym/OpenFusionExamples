@@ -311,6 +311,8 @@ IDS_PROP_THREADCOUNT_EDITNUMBER_INFO    "Thread used for decoding, more thread w
 IDS_PROP_VIDEOQUEUESIZE_EDITNUMBER    	"Video queue size"
 IDS_PROP_VIDEOQUEUESIZE_EDITNUMBER_INFO "Data size cached in video queue, if you encounter playback issues, try set this larger"
 
+IDS_PROP_WAITFIRSTFRAME                 "Wait for first frame"
+IDS_PROP_WAITFIRSTFRAME_INFO            "Display the first frame before the Open action returns"
 IDS_PROP_ACCURATESEEK_CHECK             "Accurate Seek"
 IDS_PROP_ACCURATESEEK_CHECK_INFO        "Seek to exactly the frame you want, slower"
 

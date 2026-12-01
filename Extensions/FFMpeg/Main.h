@@ -119,6 +119,7 @@ typedef struct tagEDATA_V1
 	bool bForceNoAudio;
     bool bCopyToTexture;
 	bool bSharedHardWareDevice;
+    bool bWaitForFirstFrame; // v2 uses the padding byte before the reserved integers.
 
 	int buffer[47];
 
@@ -126,7 +127,15 @@ typedef struct tagEDATA_V1
 typedef EDITDATA *			LPEDATA;
 
 // Object versions
-#define	KCX_CURRENT_VERSION			1
+#define	KCX_CURRENT_VERSION			2
+
+static_assert(sizeof(bool) == 1);
+static_assert(offsetof(EDITDATA, buffer) == offsetof(EDITDATA, hwDeviceType) + sizeof(AVHWDeviceType) + 4);
+static_assert(offsetof(EDITDATA, bWaitForFirstFrame) + 1 == offsetof(EDITDATA, buffer));
+
+inline bool WaitForFirstFrameOnOpen(const EDITDATA* data) {
+    return data->eHeader.extVersion < 2 || data->bWaitForFirstFrame;
+}
 
 // --------------------------------
 // RUNNING OBJECT DATA STRUCTURE
@@ -174,6 +183,7 @@ typedef struct tagRDATA
 	int videoQSize;
 
 	bool bAccurateSeek;
+    bool bWaitForFirstFrame;
 
 	bool bOpen;
 	bool bPlay;	

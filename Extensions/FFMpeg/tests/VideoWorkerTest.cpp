@@ -1,0 +1,93 @@
+#include "FFMpeg.h"
+#include <iostream>
+#include <set>
+
+using namespace std::chrono_literals;
+namespace {
+std::mutex gate;
+std::condition_variable changed;
+std::thread::id blocked;
+std::set<std::thread::id> decoders;
+bool armed = false, release = false;
+
+void check(bool ok, const char* reason) {
+    if (!ok) throw std::runtime_error(reason);
+}
+}
+
+extern "C" int __real_avcodec_receive_frame(AVCodecContext*, AVFrame*);
+extern "C" int __wrap_avcodec_receive_frame(AVCodecContext* codec, AVFrame* frame) {
+    if (codec->codec_type == AVMEDIA_TYPE_VIDEO) {
+        std::unique_lock lock(gate);
+        if (armed) {
+            const auto id = std::this_thread::get_id();
+            decoders.insert(id);
+            if (blocked == std::thread::id{}) {
+                blocked = id;
+                changed.notify_all();
+            }
+            if (id == blocked && !changed.wait_for(lock, 3s, [] { return release; }))
+                return AVERROR(ETIMEDOUT);
+        }
+    }
+    return __real_avcodec_receive_frame(codec, frame);
+}
+
+int main(int argc, char** argv) {
+    check(argc == 2, "A/V fixture required");
+    FFMpegOptions options;
+    options.SetThreadCount(1);
+    options.flag |= FFMpegFlag_ForceNoAudio;
+    FFMpeg first(std::string(argv[1]), options), second(std::string(argv[1]), options);
+    const auto owner = std::this_thread::get_id();
+    int displayed = 0;
+    const auto display = [&](const unsigned char* pixels, int stride, int height) {
+        check(std::this_thread::get_id() == owner, "display callback left the calling thread");
+        check(pixels && stride >= 64 * 4 && height == 48, "invalid output");
+        ++displayed;
+    };
+    { std::lock_guard lock(gate); armed = true; }
+    check(first.startVideoPlayback(0, true) == 0, "deferred open failed");
+    {
+        std::unique_lock lock(gate);
+        check(changed.wait_for(lock, 2s, [] { return blocked != std::thread::id{}; }), "decoder did not start");
+    }
+    check(first.get_nextFrame(display) == 0 && displayed == 0 && first.firstFramePending(),
+        "a display tick waited for the blocked decoder");
+    check(second.startVideoPlayback(0, true) == 0 && second.waitForFirstFrame(display) == 0,
+        "another instance could not open while the first worker was blocked");
+    check(displayed == 1 && !second.firstFramePending(), "waiting open did not present its first frame");
+    {
+        std::lock_guard lock(gate);
+        check(decoders.size() == 2 && !decoders.contains(owner), "expected one decoder per instance");
+        release = true;
+    }
+    changed.notify_all();
+    auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (first.firstFramePending() && std::chrono::steady_clock::now() < deadline) {
+        first.get_nextFrame(display);
+        std::this_thread::sleep_for(1ms);
+    }
+    check(displayed == 2 && first.get_pause(), "deferred first frame missing while paused");
+
+    // Default zero seek displays a preview and leaves frame zero available to playback.
+    first.set_pause(false);
+    while (displayed == 2 && std::chrono::steady_clock::now() < deadline) {
+        first.get_nextFrame(display);
+        std::this_thread::sleep_for(1ms);
+    }
+    check(displayed == 3 && first.get_videoPosition() == 0, "opening preview consumed the playback frame");
+    check(first.seek(500, AVSEEK_FLAG_BACKWARD, true, display) >= 0, "seek with an occupied slot");
+    check(first.get_videoPosition() >= 500, "old frame survived seek");
+    deadline = std::chrono::steady_clock::now() + 3s;
+    while (!first.get_finishState() && std::chrono::steady_clock::now() < deadline) {
+        first.get_nextFrame(display);
+        if (first.get_videoPosition() < 500) {
+            std::cerr << "after seek: " << first.get_videoPosition() << "ms\n";
+            throw std::runtime_error("pre-seek frame was presented");
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+    check(first.get_finishState(), "queued playback did not drain");
+    std::cout << "PASS: independent decode workers, both opening policies, seek and drain\n";
+}

@@ -105,6 +105,14 @@ inline bool VideoSingleFrame(LPRDATA rdPtr) {
     return rdPtr->pFFMpeg->get_videoFrameCount() == 1;
 }
 
+inline FrameDataCallBack OpeningFrameCallback(LPRDATA rdPtr) {
+    return [rdPtr](const unsigned char* pData, int stride, int height) {
+        if (rdPtr->pFFMpeg->get_copyToTextureState()) rdPtr->pFFMpeg->gpu_wait();
+        rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, pData, stride, height);
+        ReDisplay(rdPtr);
+    };
+}
+
 // seek video to given position, return false on decode error
 // by default, it will decode to first valid frame (accurate seek enabled & not `AVSEEK_FLAG_BYTE`)
 // and revert back if target timestamp is 0
@@ -113,11 +121,7 @@ inline bool SetPositionGeneral(LPRDATA rdPtr, int ms, int flags = SeekFlags) {
     if (!rdPtr->bOpen) { return true; }
 
     return rdPtr->pFFMpeg->seek(ms, flags, rdPtr->bAccurateSeek,
-        [&](const unsigned char* pData, const int stride, const int height) {
-            if (rdPtr->pFFMpeg->get_copyToTextureState()) rdPtr->pFFMpeg->gpu_wait();
-            rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, pData, stride, height);
-            ReDisplay(rdPtr);
-        }) >= 0;
+        OpeningFrameCallback(rdPtr)) >= 0;
 }
 
 inline bool GetVideoPlayState(LPRDATA rdPtr) {
@@ -276,9 +280,11 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
             rdPtr->pFFMpeg->get_width(), rdPtr->pFFMpeg->get_height());
 		
         // display first valid frame
-        if (!SetPositionGeneral(rdPtr, static_cast<int>(ms))) {
-            // failed to display first frame, which indicates error
+        if (rdPtr->pFFMpeg->startVideoPlayback(static_cast<int>(ms), rdPtr->bAccurateSeek) < 0)
             throw FFMpegException(FFMpegException_DecodeFailed);
+        if (rdPtr->bWaitForFirstFrame) {
+            if (rdPtr->pFFMpeg->waitForFirstFrame(OpeningFrameCallback(rdPtr)) < 0)
+                throw FFMpegException(FFMpegException_DecodeFailed);
         }
 
 		// update FFMpeg

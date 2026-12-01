@@ -50,6 +50,7 @@ enum {
 	PROPID_HWDECODE_SHARED_HARDWARE_DEVICE,
     PROPID_HWDECODE_COPY_TO_TEXTURE,
     PROPID_HWDECODE_DEVICE_COMBO,
+    PROPID_WAITFIRSTFRAME_CHECK,
 };
 
 // Example of content of the PROPID_COMBO combo box
@@ -103,6 +104,7 @@ PropData Properties[] = {
 	PropData_CheckBox	(PROPID_LOOP_CHECK, IDS_PROP_LOOP_CHECK, IDS_PROP_LOOP_CHECK_INFO),
 
 	PropData_CheckBox(PROPID_ACCURATESEEK_CHECK, IDS_PROP_ACCURATESEEK_CHECK, IDS_PROP_ACCURATESEEK_CHECK_INFO),
+    PropData_CheckBox(PROPID_WAITFIRSTFRAME_CHECK, IDS_PROP_WAITFIRSTFRAME, IDS_PROP_WAITFIRSTFRAME_INFO),
 
 	PropData_CheckBox(PROPID_CACHE_CHECK, IDS_PROP_CACHE_CHECK, IDS_PROP_CACHE_CHECK_INFO),
 	
@@ -409,6 +411,7 @@ int WINAPI DLLExport CreateObject(mv _far *mV, fpLevObj loPtr, LPEDATA edPtr)
 		edPtr->threadCount = 0;
 
 		edPtr->bAccurateSeek = true;
+        edPtr->bWaitForFirstFrame = true;
 
 		edPtr->bCache = false;
 
@@ -825,7 +828,9 @@ BOOL WINAPI DLLExport GetPropCheck(LPMV mV, LPEDATA edPtr, UINT nPropID)
 		return edPtr->bPlayAfterLoad;
 	case PROPID_LOOP_CHECK:
 		return edPtr->bLoop;
-	case PROPID_ACCURATESEEK_CHECK:
+	case PROPID_WAITFIRSTFRAME_CHECK:
+        return WaitForFirstFrameOnOpen(edPtr);
+    case PROPID_ACCURATESEEK_CHECK:
 		return edPtr->bAccurateSeek;
 	case PROPID_CACHE_CHECK:
 		return edPtr->bCache;
@@ -943,7 +948,12 @@ void WINAPI DLLExport SetPropCheck(LPMV mV, LPEDATA edPtr, UINT nPropID, BOOL nC
 		mvInvalidateObject(mV, edPtr);
 		mvRefreshProp(mV, edPtr, PROPID_LOOP_CHECK, TRUE);
 		break;
-	case PROPID_ACCURATESEEK_CHECK:
+	case PROPID_WAITFIRSTFRAME_CHECK:
+        edPtr->bWaitForFirstFrame = nCheck != 0;
+        mvInvalidateObject(mV, edPtr);
+        mvRefreshProp(mV, edPtr, PROPID_WAITFIRSTFRAME_CHECK, TRUE);
+        break;
+    case PROPID_ACCURATESEEK_CHECK:
 		edPtr->bAccurateSeek = nCheck;
 		mvInvalidateObject(mV, edPtr);
 		mvRefreshProp(mV, edPtr, PROPID_ACCURATESEEK_CHECK, TRUE);
