@@ -5,6 +5,12 @@
 #include <future>
 
 class FFMpegPlayback {
+    static size_t checkedSlotCount(size_t slots) {
+        if (!slots) throw std::invalid_argument("Video playback needs at least one frame slot");
+        return slots;
+    }
+
+    const size_t slotCount;
     FFMpeg core;
     // Only the playback owner submits/consumes slots. The decoder runs their jobs in FIFO order.
     // A future publishes the frame and propagates a decoder exception to the owner.
@@ -12,9 +18,12 @@ class FFMpegPlayback {
         struct Slot {
             AVFrame* frame = av_frame_alloc();
             std::shared_future<int> result;
+            Slot() = default;
+            Slot(const Slot&) = delete;
+            Slot& operator=(const Slot&) = delete;
             ~Slot() { av_frame_free(&frame); }
         };
-        std::array<Slot, 2> slots;
+        std::vector<Slot> slots;
         size_t head = 0, count = 0;
         std::mutex mutex;
         std::condition_variable changed;
@@ -22,7 +31,7 @@ class FFMpegPlayback {
         bool stopping = false;
         std::thread worker;
 
-        VideoDecodeQueue() {
+        explicit VideoDecodeQueue(size_t capacity) : slots(capacity) {
             for (const auto& slot : slots)
                 if (!slot.frame) throw std::bad_alloc();
             worker = std::thread([this] {
@@ -215,7 +224,7 @@ class FFMpegPlayback {
     }
 public:
     int startVideoPlayback(int64_t ms, bool accurate) {
-        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>();
+        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>(slotCount);
         else cancelVideoJobs();
         const bool single = core.get_videoFrameCount() == 1;
         ms = (std::max)(int64_t{0}, ms);
@@ -238,8 +247,17 @@ public:
     int waitForFirstFrame(const FrameDataCallBack& callback) {
         return core.audioPreroll ? presentQueuedVideo(callback, false, true) : 0;
     }
-    template<class... Args>
-    explicit FFMpegPlayback(Args&&... args) : core(std::forward<Args>(args)...) {}
+    static constexpr size_t defaultSlotCount = 2;
+
+    template<class Path>
+    explicit FFMpegPlayback(const Path& path, const FFMpegOptions& options = {},
+                            size_t slots = defaultSlotCount)
+        : slotCount(checkedSlotCount(slots)), core(path, options) {}
+
+    FFMpegPlayback(uint8_t* data, size_t length, const FFMpegOptions& options = {},
+                   size_t slots = defaultSlotCount)
+        : slotCount(checkedSlotCount(slots)), core(data, length, options) {}
+
     ~FFMpegPlayback() { cancelVideoJobs(); }
     FFMpeg& decoder() { return core; }
     int seek(int64_t ms, int flags, bool accurate, const FrameDataCallBack& callback) {
@@ -247,13 +265,13 @@ public:
         return core.seek(ms, flags, accurate, callback);
     }
     int get_nextFrame(const FrameDataCallBack& callback) {
-        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>();
+        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>(slotCount);
         return presentQueuedVideo(callback, true, false);
     }
 
     int get_nextFrame(const FrameDataCallBack& callback, bool synchronize) {
         if (core.heldPreviewImage) return 0;
-        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>();
+        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>(slotCount);
         const int result = presentQueuedVideo(callback, synchronize, !synchronize);
         core.holdCompletedImage();
         return result;

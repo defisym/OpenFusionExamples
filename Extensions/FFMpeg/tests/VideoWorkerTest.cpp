@@ -38,7 +38,12 @@ int main(int argc, char** argv) {
     FFMpegOptions options;
     options.SetThreadCount(1);
     options.flag |= FFMpegFlag_ForceNoAudio;
-    FFMpegPlayback first(std::string(argv[1]), options), second(std::string(argv[1]), options);
+    bool rejected = false;
+    try { FFMpegPlayback invalid(std::string(argv[1]), options, 0); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    check(rejected, "zero frame slots must be rejected");
+    FFMpegPlayback first(std::string(argv[1]), options, 1);
+    FFMpegPlayback second(std::string(argv[1]), options, 3);
     const auto owner = std::this_thread::get_id();
     int displayed = 0;
     const auto display = [&](const unsigned char* pixels, int stride, int height) {
@@ -95,5 +100,15 @@ int main(int argc, char** argv) {
         check(second.seek(500, AVSEEK_FLAG_BACKWARD, true, display) >= 0, "nested seek failed");
     }) == 0, "opening callback failed");
     check(second.decoder().get_videoPosition() >= 500, "opening rewind overwrote callback seek");
+    for (size_t slots : {size_t{1}, FFMpegPlayback::defaultSlotCount, size_t{3}}) {
+        FFMpegPlayback player(std::string(argv[1]), options, slots);
+        check(player.startVideoPlayback(0, true) == 0 && player.waitForFirstFrame(display) == 0,
+            "opening with configured queue");
+        player.decoder().set_pause(false);
+        check(player.get_nextFrame(display, false) >= 0, "prefetch with configured queue");
+        check(player.seek(500, AVSEEK_FLAG_BACKWARD, true, display) >= 0, "cancel configured queue");
+        check(player.get_nextFrame(display, false) >= 0 && player.decoder().get_videoPosition() >= 500,
+            "queued frame survived seek");
+    }
     std::cout << "PASS: independent decode workers, both opening policies, seek and drain\n";
 }
