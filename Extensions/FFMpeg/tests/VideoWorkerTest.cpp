@@ -89,5 +89,11 @@ int main(int argc, char** argv) {
         std::this_thread::sleep_for(1ms);
     }
     check(first.decoder().get_finishState(), "queued playback did not drain");
+    check(second.startVideoPlayback(0, true) == 0, "reopen before nested seek");
+    check(second.waitForFirstFrame([&](const unsigned char*, int, int) {
+        second.decoder().set_volume(25);
+        check(second.seek(500, AVSEEK_FLAG_BACKWARD, true, display) >= 0, "nested seek failed");
+    }) == 0, "opening callback failed");
+    check(second.decoder().get_videoPosition() >= 500, "opening rewind overwrote callback seek");
     std::cout << "PASS: independent decode workers, both opening policies, seek and drain\n";
 }

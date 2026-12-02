@@ -90,7 +90,9 @@ class FFMpegPlayback {
     bool rewindAfterOpeningFrame = false;
     double openingPts = 0;
     double openingNextClock = 0;
+    uint64_t generation = 0;
     void cancelVideoJobs() {
+        ++generation;
         if (!videoWorker || !videoWorker->count) {
             core.audioPreroll = false;
             return;
@@ -137,6 +139,15 @@ class FFMpegPlayback {
                     // Legacy non-accurate open only seeks. Leave the first playback frame in its slot.
                     core.audioPreroll = false;
                     return 0;
+                }
+                if (result >= 0 && core.audioPreroll) {
+                    openingPts = core.synchronize_video(slot.frame, core.sourceVideoPts(slot.frame, openingNextClock), openingNextClock);
+                    if (accurateOpening && openingNextClock < openingTarget && !NearlyEqualDBL(openingNextClock, openingTarget)) {
+                        queue.pop();
+                        queueOpeningFrame();
+                        if (wait) continue;
+                        return 0;
+                    }
                 }
                 if (result >= 0) {
                     if (core.audioPreroll) {
@@ -191,23 +202,16 @@ class FFMpegPlayback {
                 return 0;
             }
             core.audioPreroll = false;
+            const auto beforeCallback = generation;
             if (updated) callback(pixels, stride, height);
-            return rewind ? core.set_videoPosition(0, SeekFlags) : 0;
+            return rewind && generation == beforeCallback ? core.set_videoPosition(0, SeekFlags) : 0;
         }
         return 0;
     }
 
     void queueOpeningFrame() {
-        videoWorker->submit([this](AVFrame* frame) {
-            if (!openingPreview) return core.readVideoSlot(frame, false);
-            for (;;) {
-                const int result = core.readVideoSlot(frame, true);
-                if (result < 0) return result;
-                openingPts = core.synchronize_video(frame, core.sourceVideoPts(frame, openingNextClock), openingNextClock);
-                if (!accurateOpening || openingNextClock >= openingTarget || NearlyEqualDBL(openingNextClock, openingTarget))
-                    return 0;
-            }
-        });
+        const bool preview = openingPreview;
+        videoWorker->submit([this, preview](AVFrame* frame) { return core.readVideoSlot(frame, preview); });
     }
 public:
     int startVideoPlayback(int64_t ms, bool accurate) {
