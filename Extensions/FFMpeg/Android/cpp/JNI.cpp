@@ -1,4 +1,4 @@
-#include "FFMpeg.h"
+#include "FFMpegPlayback.h"
 #include "FFMpegAdapterAndroid.h"
 #include "CopyAdapter.h"
 #include "AudioRuntime.h"
@@ -20,7 +20,7 @@ std::mutex registryMutex;
 struct Session {
     JavaVM* vm = nullptr;
     jobject surface = nullptr;
-    std::unique_ptr<FFMpeg> player;
+    std::unique_ptr<FFMpegPlayback> player;
     std::vector<uint8_t> pixels;
     bool hasFrame = false;
     uint64_t client = 0;
@@ -40,7 +40,7 @@ struct Session {
     FrameDataCallBack frame() {
         return [this](const unsigned char* data, int stride, int height) {
             if (data) {
-                const int width = player->get_width();
+                const int width = player->decoder().get_width();
                 pixels.resize(static_cast<size_t>(width) * height * 4);
                 for (int row = 0; row < height; ++row)
                     std::memcpy(pixels.data() + static_cast<size_t>(row) * width * 4,
@@ -50,12 +50,12 @@ struct Session {
         };
     }
     void initAudio() {
-        if (!player->has_audio()) return;
+        if (!player->decoder().has_audio()) return;
         client = OFEAudio_Acquire();
         if (!client) throw std::runtime_error("Cannot acquire shared Mixer X output");
         pcm = OFEAudio_CreatePullPCM([](void* user, void* bytes, int count) {
             auto& self = *static_cast<Session*>(user);
-            self.player->audio_fillData(static_cast<uint8_t*>(bytes), count, std::memset,
+            self.player->decoder().audio_fillData(static_cast<uint8_t*>(bytes), count, std::memset,
                 [](void* dst, const void* src, size_t size, int volume) {
                     SDL_MixAudioFormat(static_cast<uint8_t*>(dst), static_cast<const uint8_t*>(src),
                         AUDIO_S16SYS, static_cast<Uint32>(size), volume);
@@ -65,9 +65,9 @@ struct Session {
     }
     void state() {
         const bool running = playing && !suspended && !player->firstFramePending();
-        player->set_pause(!running);
-        player->set_sdl_volume(static_cast<int>(std::clamp(volume, 0.f, 1.f) * SDL_MIX_MAXVOLUME));
-        player->set_audioTempo(static_cast<float>(speed));
+        player->decoder().set_pause(!running);
+        player->decoder().set_sdl_volume(static_cast<int>(std::clamp(volume, 0.f, 1.f) * SDL_MIX_MAXVOLUME));
+        player->decoder().set_audioTempo(static_cast<float>(speed));
         if (!pcm) return;
         OFEAudio_PCMState(pcm, running, 1, 1);
         OFEAudio_SetSuspended(client, !running);
@@ -143,7 +143,7 @@ extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring 
         options.audioCodecName = utf8(env, audio);
         if (mute) options.flag |= FFMpegFlag_ForceNoAudio;
         if (surface) options.flag |= AV_HWDEVICE_TYPE_MEDIACODEC | FFMpegFlag_CopyToTexture;
-        session->player = std::make_unique<FFMpeg>(utf8(env, path), options);
+        session->player = std::make_unique<FFMpegPlayback>(utf8(env, path), options);
         session->initAudio();
         std::lock_guard lock(registryMutex); auto id = nextId++; players.emplace(id, std::move(session)); return id;
     } catch (const std::exception& e) { fail(env, e.what()); return 0; }
@@ -155,7 +155,7 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nClose)(JNIEnv*, jclass, jlong id) {
 }
 extern "C" JNIEXPORT jlongArray JNICALL JNI_NAME(nInfo)(JNIEnv* env, jclass, jlong id) {
     try {
-        auto session = get(id); auto p = session->player.get();
+        auto session = get(id); auto p = &session->player->decoder();
         jlong values[] = {p->get_width(), p->get_height(), p->get_videoDuration(), p->get_videoPosition(), p->get_hwDecodeState(), p->get_finishState(), session->hasFrame};
         auto out = env->NewLongArray(7); if (out) env->SetLongArrayRegion(out, 0, 7, values); return out;
     } catch (const std::exception& e) { fail(env, e.what()); return nullptr; }
@@ -182,7 +182,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_NAME(nNext)(JNIEnv* env, jclass, jlong id,
         }, target != INT64_MAX);
         if (result < 0 && (opening || result != END_OF_QUEUE)) throw FFMpegException(FFMpegException_DecodeFailed);
         if (opening && !p.firstFramePending()) session->state();
-        return updated ? 1 : (target == INT64_MAX ? p.get_finishState() : p.playback_finished()) ? 2 : 0; }
+        return updated ? 1 : (target == INT64_MAX ? p.decoder().get_finishState() : p.decoder().playback_finished()) ? 2 : 0; }
     catch (const std::exception& e) {
         if (opening) fail(env, e.what(), "_DeLib/FFMpegPlayer$OpeningException");
         else fail(env, e.what());
@@ -204,7 +204,7 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nCopy)(JNIEnv* env, jclass, jlong id,
         if (!data || capacity < 0 || static_cast<uint64_t>(capacity) < pixels.size()) throw std::runtime_error("RGBA buffer too small");
         AndroidCopyTarget target;
         target.pixels = static_cast<uint8_t*>(data); target.capacity = static_cast<size_t>(capacity);
-        target.width = session->player->get_width(); target.height = session->player->get_height();
+        target.width = session->player->decoder().get_width(); target.height = session->player->decoder().get_height();
         target.stride = target.width * 4; target.premultiply = premultiply;
         if (!CopyAdapterFactory(AV_HWDEVICE_TYPE_NONE)->CopyTexture(target, pixels.data()))
             throw std::runtime_error("Cannot copy decoded frame");
@@ -216,10 +216,10 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nState)(JNIEnv* env, jclass, jlong id
     catch (const std::exception& e) { fail(env, e.what()); }
 }
 extern "C" JNIEXPORT jdouble JNICALL JNI_NAME(nClock)(JNIEnv* env, jclass, jlong id) {
-    try { auto p = get(id); return p->player->get_playbackClock(); }
+    try { auto p = get(id); return p->player->decoder().get_playbackClock(); }
     catch (const std::exception& e) { fail(env, e.what()); return -1.; }
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_NAME(nPending)(JNIEnv* env, jclass, jlong id) {
-    try { auto p = get(id); return !p->player->audio_finished(); }
+    try { auto p = get(id); return !p->player->decoder().audio_finished(); }
     catch (const std::exception& e) { fail(env, e.what()); return false; }
 }

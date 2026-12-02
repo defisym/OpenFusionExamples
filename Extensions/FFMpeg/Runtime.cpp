@@ -103,6 +103,7 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 
 	rdPtr->volume = 100;
 
+	rdPtr->playback = nullptr;
 	rdPtr->pFFMpeg = nullptr;
 	rdPtr->pPreviousTimer = new Timer;
 
@@ -269,9 +270,9 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
 		if (!rdPtr->bOpen) { break; }
 
         // A paused object still presents its deferred opening frame once.
-        if (rdPtr->pFFMpeg->firstFramePending()) {
+        if (rdPtr->playback->firstFramePending()) {
             try {
-                if (rdPtr->pFFMpeg->get_nextFrame(OpeningFrameCallback(rdPtr)) < 0)
+                if (rdPtr->playback->get_nextFrame(OpeningFrameCallback(rdPtr)) < 0)
                     throw FFMpegException(FFMpegException_DecodeFailed);
             } catch (const FFMpegException&) {
                 auto failedPath = *rdPtr->pFilePath;
@@ -304,7 +305,7 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
         if (VideoSingleFrame(rdPtr)) { break; }
         if (rdPtr->bPositionSet) { rdPtr->bPositionSet = false; break; }
 
-		rdPtr->pFFMpeg->get_nextFrame([&] (const unsigned char* pData, const int stride, const int height) {
+		rdPtr->playback->get_nextFrame([&] (const unsigned char* pData, const int stride, const int height) {
             rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, pData, stride, height);
 			ReDisplay(rdPtr);
 			});

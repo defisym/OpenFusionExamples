@@ -192,6 +192,7 @@ typedef struct tagRDATA
 	int volume;
 
 	FFMpeg* pFFMpeg;
+    FFMpegPlayback* playback;
 	Timer* pPreviousTimer;
 
 	Encryption* pEncrypt;

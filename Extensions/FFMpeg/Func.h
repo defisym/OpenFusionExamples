@@ -61,7 +61,7 @@ inline void BlitVideoFrame(LPRDATA rdPtr, size_t ms, const LPSURFACE& pSf) {
 inline void NextVideoFrame(LPRDATA rdPtr) {
     if (rdPtr->pFFMpeg == nullptr) { return; }
 
-	rdPtr->pFFMpeg->get_nextFrame([&](const unsigned char* pData, const int stride, const int height) {
+	rdPtr->playback->get_nextFrame([&](const unsigned char* pData, const int stride, const int height) {
         rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, pData, stride, height);
 		ReDisplay(rdPtr);
 		});
@@ -120,7 +120,7 @@ inline FrameDataCallBack OpeningFrameCallback(LPRDATA rdPtr) {
 inline bool SetPositionGeneral(LPRDATA rdPtr, int ms, int flags = SeekFlags) {
     if (!rdPtr->bOpen) { return true; }
 
-    return rdPtr->pFFMpeg->seek(ms, flags, rdPtr->bAccurateSeek,
+    return rdPtr->playback->seek(ms, flags, rdPtr->bAccurateSeek,
         OpeningFrameCallback(rdPtr)) >= 0;
 }
 
@@ -176,7 +176,8 @@ inline Encryption* LoadMemVideo(LPRDATA rdPtr, const std::wstring& filePath, con
 }
 
 inline void CloseGeneral(LPRDATA rdPtr) {
-	delete rdPtr->pFFMpeg;
+	delete rdPtr->playback;
+	rdPtr->playback = nullptr;
 	rdPtr->pFFMpeg = nullptr;
 
 	if (!rdPtr->bCache) {
@@ -239,7 +240,7 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 				}();
 
 			if (bUrl) {
-				rdPtr->pFFMpeg = new FFMpeg(filePath, opt);
+				rdPtr->playback = new FFMpegPlayback(filePath, opt);
 				break;
 			}
 
@@ -250,20 +251,21 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 			const auto bFromMem = pData != nullptr && sz != 0;
 
 			if(bFromMem) {
-				rdPtr->pFFMpeg = new FFMpeg(pData, sz, opt);
+				rdPtr->playback = new FFMpegPlayback(pData, sz, opt);
 				break;
 			}
 
 			// Unencrpyted file
 			if (StrEmpty(key.c_str())) {
-				rdPtr->pFFMpeg = new FFMpeg(filePath, opt);
+				rdPtr->playback = new FFMpegPlayback(filePath, opt);
 				break;
 			}
 
 			// Encrypted file
 			rdPtr->pEncrypt = LoadMemVideo(rdPtr, filePath, key);
-			rdPtr->pFFMpeg = new FFMpeg(rdPtr->pEncrypt->GetOutputData(), rdPtr->pEncrypt->GetOutputDataLength(), opt);
+			rdPtr->playback = new FFMpegPlayback(rdPtr->pEncrypt->GetOutputData(), rdPtr->pEncrypt->GetOutputDataLength(), opt);
 		} while (false);
+        rdPtr->pFFMpeg = &rdPtr->playback->decoder();
 
 		// update state
 		rdPtr->bOpen = true;
@@ -280,10 +282,10 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
             rdPtr->pFFMpeg->get_width(), rdPtr->pFFMpeg->get_height());
 		
         // display first valid frame
-        if (rdPtr->pFFMpeg->startVideoPlayback(static_cast<int>(ms), rdPtr->bAccurateSeek) < 0)
+        if (rdPtr->playback->startVideoPlayback(static_cast<int>(ms), rdPtr->bAccurateSeek) < 0)
             throw FFMpegException(FFMpegException_DecodeFailed);
         if (rdPtr->bWaitForFirstFrame) {
-            if (rdPtr->pFFMpeg->waitForFirstFrame(OpeningFrameCallback(rdPtr)) < 0)
+            if (rdPtr->playback->waitForFirstFrame(OpeningFrameCallback(rdPtr)) < 0)
                 throw FFMpegException(FFMpegException_DecodeFailed);
         }
 
