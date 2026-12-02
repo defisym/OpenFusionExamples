@@ -238,7 +238,7 @@ public:
 	std::string audioCodecName;
     int threadCount = 0;
     AVPixelFormat outputFormat = PIXEL_FORMAT;
-    void* platformSurface = nullptr;
+    std::function<decltype(FFMpegAdapterFactory)> adapterFactory = FFMpegAdapterFactory;
 
 	FFMpegOptions() = default;
 
@@ -666,7 +666,7 @@ private:
     
     inline int hw_initDecoderDeviceContext(AVCodecContext* pCodecContext, const AVHWDeviceType type) {
         if (pAdapter && pAdapter->OwnsDecoderContext()) {
-            return pAdapter->InitDecoder(pCodecContext, options.platformSurface);
+            return pAdapter->InitDecoder(pCodecContext);
         }
         int err = 0;
         if ((err = hw_updateDeviceContext(type)) < 0) {
@@ -977,7 +977,7 @@ private:
 
         if (bHWDecode) {
             // update pixel format
-            pAdapter = FFMpegAdapterFactory(hw_type, nullptr);
+            pAdapter = options.adapterFactory(hw_type, nullptr);
             // A caller's explicit decoder override takes precedence over automatic
             // platform decoder selection, as it does on Windows.
             if (!options.VideoCodecValid()) pVCodec = pAdapter->SelectDecoder(pVCodec);
@@ -1032,7 +1032,7 @@ private:
         }
 
         // will create default adapter if not support or in software mode
-        pAdapter = FFMpegAdapterFactory(hw_type, hw_getDeviceContext());
+        pAdapter = options.adapterFactory(hw_type, hw_getDeviceContext());
         VCodecCtxQpaque.hTextureCtx = pAdapter->AllocContext();
 
 		//---------------------

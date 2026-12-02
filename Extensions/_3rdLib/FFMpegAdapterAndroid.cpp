@@ -17,7 +17,7 @@ AVPixelFormat FFMpegAdapterAndroid::PixelFormat(const AVCodec* codec) {
     const std::string name = codec->name;
     return name.ends_with("_mediacodec") ? AV_PIX_FMT_MEDIACODEC : AV_PIX_FMT_NONE;
 }
-int FFMpegAdapterAndroid::InitDecoder(AVCodecContext* context, void* surface) {
+int FFMpegAdapterAndroid::InitDecoder(AVCodecContext* context) {
     if (!surface) return AVERROR(EINVAL);
     auto media = av_mediacodec_alloc_context();
     if (!media) return AVERROR(ENOMEM);

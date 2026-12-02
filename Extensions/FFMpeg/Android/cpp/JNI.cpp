@@ -1,4 +1,5 @@
 #include "FFMpeg.h"
+#include "FFMpegAdapterAndroid.h"
 #include "CopyAdapter.h"
 #include "AudioRuntime.h"
 #include <jni.h>
@@ -130,7 +131,12 @@ extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring 
             session->surface = env->NewGlobalRef(surface);
             if (!session->surface) throw std::bad_alloc();
         }
-        options.platformSurface = session->surface;
+        options.adapterFactory = [borrowed = session->surface](AVHWDeviceType type, AVHWDeviceContext* device)
+            -> std::unique_ptr<FFMpegAdapter> {
+            if (type == AV_HWDEVICE_TYPE_MEDIACODEC)
+                return std::make_unique<FFMpegAdapterAndroid>(device, borrowed);
+            return FFMpegAdapterFactory(type, device);
+        };
         options.outputFormat = AV_PIX_FMT_RGBA;
         options.SetThreadCount(threads);
         options.videoCodecName = utf8(env, video);
