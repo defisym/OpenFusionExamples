@@ -441,6 +441,7 @@ private:
 
     // Only the playback owner submits/consumes slots. The decoder runs their jobs in FIFO order.
     // A future publishes the frame and propagates a decoder exception to the owner.
+    friend class FFMpegPlayback;
     struct VideoDecodeQueue {
         struct Slot {
             AVFrame* frame = av_frame_alloc();
@@ -1577,11 +1578,20 @@ private:
 
 	// This function will handle the av_frame_unref
 	// av_packet_unref is handled by caller
+    void updateVideoClock(AVCodecContext* codec, AVFrame* frame) {
+        const double pts = sourceVideoPts(frame, videoClock);
+        if (seekClockPending && codec == pVCodecContext && frame->best_effort_timestamp != AV_NOPTS_VALUE) {
+            reset_sync(pts);
+            seekClockPending = false;
+        }
+        videoPts = synchronize_video(frame, pts, videoClock);
+    }
+
 	inline int decode_vpacket(AVCodecContext* pVCodecContext, const AVPacket* pVPacket,
 		AVFrame* pFrame, AVFrame* pLastFrame) {
 		// Return decoded output data (into a frame) from a decoder
 		// https://ffmpeg.org/doxygen/trunk/group__lavc__decoding.html#ga11e6542c4e66d3028668788a1a74217c
-		int response = avcodec_receive_frame(pVCodecContext, pFrame);
+		int response = receiveVideoFrame(pVCodecContext, pVPacket, nullptr, pFrame);
 
 		if (response == AVERROR(EAGAIN) || response == AVERROR_EOF) {
 			av_frame_unref(pFrame);
@@ -1593,19 +1603,7 @@ private:
 			return response;
 		}
 
-        videoPts = sourceVideoPts(pFrame, videoClock);
-        if (seekClockPending && pVCodecContext == this->pVCodecContext
-            && pFrame->best_effort_timestamp != AV_NOPTS_VALUE) {
-            reset_sync(videoPts);
-            seekClockPending = false;
-        }
-
-#ifdef _CONSOLE
-		if (bJumped) {
-			printf("Cur video pts: %f\n", videoPts);
-		}
-#endif
-		videoPts = synchronize_video(pFrame, videoPts, videoClock);
+        updateVideoClock(pVCodecContext, pFrame);
 
 #ifdef _CONSOLE
 		if (bJumped) {
@@ -1891,7 +1889,7 @@ private:
 		return response;
 	}
 
-    int receiveQueuedVideo(AVCodecContext* codec, const AVPacket*, AVFrame*, AVFrame* output) {
+    int receiveVideoFrame(AVCodecContext* codec, const AVPacket*, AVFrame*, AVFrame* output) {
         av_frame_unref(output);
         return avcodec_receive_frame(codec, output);
     }
@@ -1901,7 +1899,7 @@ private:
         return fill_decode([&] {
             if (interruptVideo.load()) return AVERROR_EXIT;
             return decode_frameCore(finished, bVideoSendEAgain, false, videoQueue,
-                pVCodecContext, pVPacket, pVFrame, frame, &FFMpeg::receiveQueuedVideo);
+                pVCodecContext, pVPacket, pVFrame, frame, &FFMpeg::receiveVideoFrame);
         }, preview);
     }
 
