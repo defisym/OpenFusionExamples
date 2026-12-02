@@ -1,0 +1,23 @@
+name: Check shared PCM completion
+on:
+  push:
+    branches: [codex/ffmpeg-pts-check]
+    paths: ['.github/workflows/ofe-core-eof.yml']
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FFmpeg and SDL development files
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends g++ libc6-dev ffmpeg libavcodec-dev libavformat-dev libavfilter-dev libavutil-dev libswscale-dev libswresample-dev libsdl2-dev python3
+      - name: Run shared worker, audio, Unicode path and seek regressions
+        run: |
+          dir=$(gcc -print-multiarch)
+          python3 Extensions/FFMpeg/tests/run.py --ffmpeg-include "/usr/include/$dir" --ffmpeg-lib "/usr/lib/$dir" --sdl-include /usr/include/SDL2 --sdl-lib "/usr/lib/$dir"
+          python3 Extensions/FFMpeg/tests/run_audio_clock.py --ffmpeg-include "/usr/include/$dir" --ffmpeg-lib "/usr/lib/$dir" --sdl-include /usr/include/SDL2 --sdl-lib "/usr/lib/$dir"
+          python3 Extensions/FFMpeg/tests/run_audio_seek.py --ffmpeg-include "/usr/include/$dir" --ffmpeg-lib "/usr/lib/$dir" --sdl-include /usr/include/SDL2 --sdl-lib "/usr/lib/$dir"
