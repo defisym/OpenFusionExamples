@@ -1,4 +1,4 @@
-#include "FFMpeg.h"
+#include "FFMpegPlayback.h"
 #include <iostream>
 #include <set>
 
@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
     FFMpegOptions options;
     options.SetThreadCount(1);
     options.flag |= FFMpegFlag_ForceNoAudio;
-    FFMpeg first(std::string(argv[1]), options), second(std::string(argv[1]), options);
+    FFMpegPlayback first(std::string(argv[1]), options), second(std::string(argv[1]), options);
     const auto owner = std::this_thread::get_id();
     int displayed = 0;
     const auto display = [&](const unsigned char* pixels, int stride, int height) {
@@ -68,26 +68,48 @@ int main(int argc, char** argv) {
         first.get_nextFrame(display);
         std::this_thread::sleep_for(1ms);
     }
-    check(displayed == 2 && first.get_pause(), "deferred first frame missing while paused");
+    check(displayed == 2 && first.decoder().get_pause(), "deferred first frame missing while paused");
 
     // Default zero seek displays a preview and leaves frame zero available to playback.
-    first.set_pause(false);
+    first.decoder().set_pause(false);
     while (displayed == 2 && std::chrono::steady_clock::now() < deadline) {
         first.get_nextFrame(display);
         std::this_thread::sleep_for(1ms);
     }
-    check(displayed == 3 && first.get_videoPosition() == 0, "opening preview consumed the playback frame");
+    check(displayed == 3 && first.decoder().get_videoPosition() == 0, "opening preview consumed the playback frame");
     check(first.seek(500, AVSEEK_FLAG_BACKWARD, true, display) >= 0, "seek with an occupied slot");
-    check(first.get_videoPosition() >= 500, "old frame survived seek");
+    check(first.decoder().get_videoPosition() >= 500, "old frame survived seek");
     deadline = std::chrono::steady_clock::now() + 3s;
-    while (!first.get_finishState() && std::chrono::steady_clock::now() < deadline) {
+    while (!first.decoder().get_finishState() && std::chrono::steady_clock::now() < deadline) {
         first.get_nextFrame(display);
-        if (first.get_videoPosition() < 500) {
-            std::cerr << "after seek: " << first.get_videoPosition() << "ms\n";
+        if (first.decoder().get_videoPosition() < 500) {
+            std::cerr << "after seek: " << first.decoder().get_videoPosition() << "ms\n";
             throw std::runtime_error("pre-seek frame was presented");
         }
         std::this_thread::sleep_for(1ms);
     }
-    check(first.get_finishState(), "queued playback did not drain");
+    check(first.decoder().get_finishState(), "queued playback did not drain");
+    check(second.startVideoPlayback(0, true) == 0, "reopen before nested seek");
+    check(second.waitForFirstFrame([&](const unsigned char*, int, int) {
+        second.decoder().set_volume(25);
+        check(second.seek(500, AVSEEK_FLAG_BACKWARD, true, display) >= 0, "nested seek failed");
+    }) == 0, "opening callback failed");
+    check(second.decoder().get_videoPosition() >= 500, "opening rewind overwrote callback seek");
+    // The MPEG-4 fixture has two B-frames between reference frames and starts at PTS zero.
+    FFMpegPlayback reordered(std::string(argv[1]), options);
+    check(reordered.startVideoPlayback(0, true) == 0 && reordered.waitForFirstFrame(display) == 0,
+        "B-frame preview");
+    int frames = 0;
+    while (!reordered.decoder().get_finishState() && frames < 13) {
+        reordered.get_nextFrame([&](const unsigned char*, int, int) {
+            check(std::abs(reordered.decoder().get_videoPosition() - frames * 100) <= 1,
+                "queued output did not follow presentation order");
+            ++frames;
+        }, false);
+    }
+    check(frames == 12, "missing reordered frame at EOF");
+    check(reordered.startVideoPlayback(500, true) == 0 && reordered.waitForFirstFrame(display) == 0 &&
+        std::abs(reordered.decoder().get_videoPosition() - 500) <= 1,
+        "accurate opening selected the frame ending at the target");
     std::cout << "PASS: independent decode workers, both opening policies, seek and drain\n";
 }

@@ -1,6 +1,6 @@
 #import "OFEVideoPlayer.h"
 #import <AVFAudio/AVFAudio.h>
-#include "FFMpeg.h"
+#include "FFMpegPlayback.h"
 #include "Encryption/KeyGen.h"
 
 @implementation OFEVideoOptions
@@ -17,7 +17,7 @@ namespace {
 struct Session {
     // A memory-backed FFMpeg borrows these bytes until after its destructor runs.
     NSData *source;
-    std::unique_ptr<FFMpeg> core;
+    std::unique_ptr<FFMpegPlayback> core;
     std::atomic_bool audioFailed{false};
 };
 void errorOut(NSError **out, NSString *message) {
@@ -88,13 +88,13 @@ void errorOut(NSError **out, NSString *message) {
     _session->source = _data;
     auto& core = _session->core;
     if (_data) {
-        core = std::make_unique<FFMpeg>((uint8_t *)_data.bytes, _data.length, _options);
+        core = std::make_unique<FFMpegPlayback>((uint8_t *)_data.bytes, _data.length, _options);
     } else {
         if (!_path.length) throw std::runtime_error("Missing video path");
-        core = std::make_unique<FFMpeg>(std::string(_path.UTF8String), _options);
+        core = std::make_unique<FFMpegPlayback>(std::string(_path.UTF8String), _options);
     }
-    core->set_volume(_volume);
-    core->set_audioTempo(_tempo);
+    core->decoder().set_volume(_volume);
+    core->decoder().set_audioTempo(_tempo);
     if (core->startVideoPlayback(_start, _accurate) < 0 ||
         (_wait && core->waitForFirstFrame([self frameCallback]) < 0))
         throw std::runtime_error("Cannot open first video frame");
@@ -116,7 +116,7 @@ void errorOut(NSError **out, NSString *message) {
             if (buffers->mNumberBuffers != 2 || frames > pcm->size() / 2) return kAudio_ParamError;
             int written = 0;
             try {
-                written = session->core->audio_fillData(reinterpret_cast<uint8_t *>(pcm->data()), frames * 4,
+                written = session->core->decoder().audio_fillData(reinterpret_cast<uint8_t *>(pcm->data()), frames * 4,
                     std::memset, [](void *dst, const void *src, size_t size, int volume) {
                         SDL_MixAudioFormat((Uint8 *)dst, (const Uint8 *)src, AUDIO_S16SYS, size, volume);
                     });
@@ -138,20 +138,20 @@ void errorOut(NSError **out, NSString *message) {
 - (BOOL)play:(BOOL)value error:(NSError **)error {
     _playing = value;
     BOOL run = value && !self.opening;
-    _session->core->set_pause(!run);
+    _session->core->decoder().set_pause(!run);
     if (!run) { [_engine pause]; return YES; }
-    if (!_session->core->has_audio()) return YES;
+    if (!_session->core->decoder().has_audio()) return YES;
     if (!_engine) [self makeAudioOutput];
     if (_engine.running || [_engine startAndReturnError:error]) return YES;
-    _session->core->set_pause(true);
+    _session->core->decoder().set_pause(true);
     _playing = NO;
     return NO;
 }
-- (void)setVolume:(int)value { _volume = value; _session->core->set_volume(value); }
+- (void)setVolume:(int)value { _volume = value; _session->core->decoder().set_volume(value); }
 - (BOOL)setTempo:(float)value error:(NSError **)error {
     try {
         if (!std::isfinite(value) || value <= 0 || value > 32) throw std::runtime_error("Invalid playback tempo");
-        _session->core->set_audioTempo(value); _tempo = value; return YES;
+        _session->core->decoder().set_audioTempo(value); _tempo = value; return YES;
     } catch (const std::exception& ex) { errorOut(error, @(ex.what())); return NO; }
 }
 - (BOOL)seek:(int64_t)ms flags:(int)flags accurate:(BOOL)accurate error:(NSError **)error {
@@ -181,15 +181,15 @@ void errorOut(NSError **out, NSString *message) {
         }
         if (opening && !self.opening && ![self play:_playing error:error]) return OFEVideoError;
         if (previous != _rgba) return OFEVideoFrame;
-        return _session->core->playback_finished() ? OFEVideoEnd : OFEVideoIdle;
+        return _session->core->decoder().playback_finished() ? OFEVideoEnd : OFEVideoIdle;
     } catch (const std::exception& ex) { errorOut(error, @(ex.what())); return OFEVideoError; }
 }
-- (int)width { return _frameWidth ?: _session->core->get_width(); }
-- (int)height { return _frameHeight ?: _session->core->get_height(); }
-- (BOOL)hardware { return _session->core->get_hwDeviceType() == AV_HWDEVICE_TYPE_VIDEOTOOLBOX; }
+- (int)width { return _frameWidth ?: _session->core->decoder().get_width(); }
+- (int)height { return _frameHeight ?: _session->core->decoder().get_height(); }
+- (BOOL)hardware { return _session->core->decoder().get_hwDeviceType() == AV_HWDEVICE_TYPE_VIDEOTOOLBOX; }
 - (BOOL)opening { return _session->core->firstFramePending(); }
-- (int64_t)position { return _session->core->get_videoPosition(); }
-- (int64_t)duration { return _session->core->get_videoDuration(); }
+- (int64_t)position { return _session->core->decoder().get_videoPosition(); }
+- (int64_t)duration { return _session->core->decoder().get_videoDuration(); }
 - (CGImageRef)copyImage {
     if (!_rgba) return NULL;
     CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)_rgba);
