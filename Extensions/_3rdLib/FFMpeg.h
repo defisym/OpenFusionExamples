@@ -15,6 +15,8 @@
 
 #pragma warning(disable : 4819)
 
+#include <cmath>
+#include <limits>
 #include <map>
 #include <string>
 #include <format>
@@ -436,7 +438,6 @@ private:
 	int64_t totalDuration = 0;
     double timelineOriginSeconds = 0.0;
 
-    friend class FFMpegPlayback;
     std::atomic_bool interruptVideo{false};
     std::atomic_bool audioPreroll{false};
 
@@ -1492,20 +1493,11 @@ private:
 
 	// This function will handle the av_frame_unref
 	// av_packet_unref is handled by caller
-    void updateVideoClock(AVCodecContext* codec, AVFrame* frame) {
-        const double pts = sourceVideoPts(frame, videoClock);
-        if (seekClockPending && codec == pVCodecContext && frame->best_effort_timestamp != AV_NOPTS_VALUE) {
-            reset_sync(pts);
-            seekClockPending = false;
-        }
-        videoPts = synchronize_video(frame, pts, videoClock);
-    }
-
 	inline int decode_vpacket(AVCodecContext* pVCodecContext, const AVPacket* pVPacket,
 		AVFrame* pFrame, AVFrame* pLastFrame) {
 		// Return decoded output data (into a frame) from a decoder
 		// https://ffmpeg.org/doxygen/trunk/group__lavc__decoding.html#ga11e6542c4e66d3028668788a1a74217c
-		int response = receiveVideoFrame(pVCodecContext, pVPacket, nullptr, pFrame);
+		int response = avcodec_receive_frame(pVCodecContext, pFrame);
 
 		if (response == AVERROR(EAGAIN) || response == AVERROR_EOF) {
 			av_frame_unref(pFrame);
@@ -1517,7 +1509,19 @@ private:
 			return response;
 		}
 
-        updateVideoClock(pVCodecContext, pFrame);
+        videoPts = sourceVideoPts(pFrame, videoClock);
+        if (seekClockPending && pVCodecContext == this->pVCodecContext
+            && pFrame->best_effort_timestamp != AV_NOPTS_VALUE) {
+            reset_sync(videoPts);
+            seekClockPending = false;
+        }
+
+#ifdef _CONSOLE
+		if (bJumped) {
+			printf("Cur video pts: %f\n", videoPts);
+		}
+#endif
+		videoPts = synchronize_video(pFrame, videoPts, videoClock);
 
 #ifdef _CONSOLE
 		if (bJumped) {
@@ -1808,15 +1812,78 @@ private:
         return avcodec_receive_frame(codec, output);
     }
 
-    int readVideoSlot(AVFrame* frame, bool preview) {
+public:
+    struct VideoTiming {
+        double pts;      // Seconds relative to the stream origin; NaN if unavailable.
+        double duration;
+    };
+
+    enum class VideoAction { wait, skip, display };
+
+    void interruptVideoRead(bool interrupt) { interruptVideo = interrupt; }
+    void pauseForVideoPreroll(bool pending) { audioPreroll = pending; }
+
+    int readVideoSlot(AVFrame* frame, VideoTiming& timing, bool preview) {
         bool finished = false;
-        return fill_decode([&] {
+        const int result = fill_decode([&] {
             if (interruptVideo.load()) return AVERROR_EXIT;
             return decode_frameCore(finished, bVideoSendEAgain, false, videoQueue,
                 pVCodecContext, pVPacket, pVFrame, frame, &FFMpeg::receiveVideoFrame);
         }, preview);
+        if (result >= 0) {
+            // The slot owns the decoder output, including pts, pkt_dts and best_effort_timestamp.
+            timing.pts = sourceVideoPts(frame, std::numeric_limits<double>::quiet_NaN());
+            const auto rate = pVideoStream->avg_frame_rate;
+            timing.duration = frame->duration > 0 ? frame->duration * av_q2d(pVideoStream->time_base)
+                : rate.num > 0 && rate.den > 0 ? av_q2d(av_inv_q(rate)) : 0.04;
+        }
+        return result;
     }
 
+    template<class Schedule>
+    VideoAction consumeVideoSlot(AVFrame* frame, const VideoTiming& timing, bool preview,
+                                 bool waitForLock, double fallback, Schedule schedule) {
+        if (waitForLock) SDL_AtomicLock(&audioLock);
+        else if (!SDL_AtomicTryLock(&audioLock)) return VideoAction::wait;
+        struct Unlock {
+            SDL_SpinLock* lock;
+            ~Unlock() { SDL_AtomicUnlock(lock); }
+        } unlock{&audioLock};
+        const double pts = std::isnan(timing.pts) ? (preview ? fallback : videoClock) : timing.pts;
+#ifdef _EXTERNAL_CLOCK_SYNC
+        const double master = get_externalClock();
+#else
+        const double master = bNoAudio ? get_externalClock() : get_audioClock();
+#endif
+        const auto action = schedule(pts, seekClockPending ? pts : master);
+        if (action == VideoAction::wait || (preview && action == VideoAction::skip)) return action;
+        if (seekClockPending && !std::isnan(timing.pts)) {
+            reset_sync(pts);
+            seekClockPending = false;
+        }
+        videoPts = pts;
+        videoClock = pts + timing.duration;
+        if (preview) { audioPts = pts; audioClock = videoClock; }
+        if (action == VideoAction::display) {
+            av_frame_unref(pVLastFrame);
+            av_frame_move_ref(pVLastFrame, frame);
+        }
+        return action;
+    }
+
+    void deliverVideoSlot(const FrameDataCallBack& callback) {
+        convert_frame(pVCodecContext, pVLastFrame, callback);
+    }
+
+    void finishVideoSlots() {
+        SpinLockHelper lock(&audioLock);
+        bVideoFinish = true;
+        bFinish = bReadFinish.load();
+    }
+
+    bool holdingPreviewImage() const { return heldPreviewImage; }
+
+private:
     double sourceVideoPts(const AVFrame* frame, double clock) const {
         return frame->best_effort_timestamp == AV_NOPTS_VALUE ? clock
             : static_cast<double>(frame->best_effort_timestamp) * av_q2d(pVideoStream->time_base)
@@ -2304,7 +2371,7 @@ public:
         if (updated) callBack(presented, stride, height);
         return response;
     }
-private:
+public:
     bool holdCompletedImage() {
         if (!bFinish || !previewFromStart || pVCodecContext->frame_num != 1) return false;
         const std::string name = pFormatContext->iformat->name;

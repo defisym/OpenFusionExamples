@@ -110,5 +110,18 @@ int main(int argc, char** argv) {
         check(player.get_nextFrame(display, false) >= 0 && player.decoder().get_videoPosition() >= 500,
             "queued frame survived seek");
     }
+    // The MPEG-4 fixture has two B-frames between reference frames and starts at PTS zero.
+    FFMpegPlayback reordered(std::string(argv[1]), options, 3);
+    check(reordered.startVideoPlayback(0, true) == 0 && reordered.waitForFirstFrame(display) == 0,
+        "B-frame preview");
+    int frames = 0;
+    while (!reordered.decoder().get_finishState() && frames < 13) {
+        reordered.get_nextFrame([&](const unsigned char*, int, int) {
+            check(std::abs(reordered.decoder().get_videoPosition() - frames * 100) <= 1,
+                "queued output did not follow presentation order");
+            ++frames;
+        }, false);
+    }
+    check(frames == 12, "missing reordered frame at EOF");
     std::cout << "PASS: independent decode workers, both opening policies, seek and drain\n";
 }
