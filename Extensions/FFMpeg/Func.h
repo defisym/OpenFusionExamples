@@ -37,7 +37,7 @@ inline void ReDisplay(LPRDATA rdPtr) {
 		// use video resolution to fix collision, as scale works differently here
 		UpdateHoImgInfo(rdPtr
 			//, rdPtr->swidth, rdPtr->sheight
-			, rdPtr->pFFMpeg->get_width(), rdPtr->pFFMpeg->get_height()
+			, rdPtr->pDisplaySf->GetWidth(), rdPtr->pDisplaySf->GetHeight()
 			, (float)rdPtr->rc.rcScaleX, (float)rdPtr->rc.rcScaleY
 			, HotSpotPos::LT, 0, 0
 			, 0);
@@ -58,12 +58,21 @@ inline void BlitVideoFrame(LPRDATA rdPtr, size_t ms, const LPSURFACE& pSf) {
         });
 }
 
+inline void PresentVideoFrame(LPRDATA rdPtr, const unsigned char* data, int stride, int height) {
+    if (!rdPtr->pFFMpeg->get_copyToTextureState() && PIXEL_BYTE == 4) {
+        const int width = stride / PIXEL_BYTE;
+        if (rdPtr->pCopyAdapter->InitTexture(rdPtr->pDisplaySf, width, height))
+            UpdateScale(rdPtr, width, height);
+    }
+    if (rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, data, stride, height))
+        ReDisplay(rdPtr);
+}
+
 inline void NextVideoFrame(LPRDATA rdPtr) {
     if (rdPtr->pFFMpeg == nullptr) { return; }
 
 	rdPtr->playback->get_nextFrame([&](const unsigned char* pData, const int stride, const int height) {
-        rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, pData, stride, height);
-		ReDisplay(rdPtr);
+        PresentVideoFrame(rdPtr, pData, stride, height);
 		});
 }
 
@@ -108,8 +117,7 @@ inline bool VideoSingleFrame(LPRDATA rdPtr) {
 inline FrameDataCallBack OpeningFrameCallback(LPRDATA rdPtr) {
     return [rdPtr](const unsigned char* pData, int stride, int height) {
         if (rdPtr->pFFMpeg->get_copyToTextureState()) rdPtr->pFFMpeg->gpu_wait();
-        rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, pData, stride, height);
-        ReDisplay(rdPtr);
+        PresentVideoFrame(rdPtr, pData, stride, height);
     };
 }
 
@@ -274,7 +282,8 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 		rdPtr->bPlayStateUpdated = true;
 
         // update copy adapter
-        UpdateCopyAdapter(rdPtr->pCopyAdapter, rdPtr, rdPtr->pFFMpeg->get_hwDeviceType());
+        UpdateCopyAdapter(rdPtr->pCopyAdapter, rdPtr, rdPtr->pFFMpeg->get_copyToTextureState()
+            ? rdPtr->pFFMpeg->get_hwDeviceType() : AV_HWDEVICE_TYPE_NONE);
 
 		// update display
         UpdateScale(rdPtr, rdPtr->pFFMpeg->get_width(), rdPtr->pFFMpeg->get_height());

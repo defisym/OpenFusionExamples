@@ -305,10 +305,7 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
         if (VideoSingleFrame(rdPtr)) { break; }
         if (rdPtr->bPositionSet) { rdPtr->bPositionSet = false; break; }
 
-		rdPtr->playback->get_nextFrame([&] (const unsigned char* pData, const int stride, const int height) {
-            rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, pData, stride, height);
-			ReDisplay(rdPtr);
-			});
+		NextVideoFrame(rdPtr);
 
 		if (rdPtr->pFFMpeg->get_finishState()) {
 			CallEvent(ON_FINISH);

@@ -23,7 +23,8 @@ bool CopyAdapterBitmap::InitTexture(LPSURFACE& pSf,
 bool CopyAdapterBitmap::CopyTexture(LPSURFACE pMemSf,
     const unsigned char* pData, const int srcLineSz, const int reserved) {
     // validate
-    if (!CopyAdapter::CopyValid(pMemSf, pData)) { return false; }
+    if (!CopyAdapter::CopyValid(pMemSf, pData) || reserved != pMemSf->GetHeight()
+        || srcLineSz < pMemSf->GetWidth() * PIXEL_BYTE) return false;
 
     // pMemSf must have alpha channel, see `InitSurface`
     auto sfCoef = GetSfCoef(pMemSf);
@@ -43,7 +44,7 @@ bool CopyAdapterBitmap::CopyTexture(LPSURFACE pMemSf,
         auto pMemData = sfCoef.pData + y * lineSz;
         auto pVideo = pData + line * srcLineSz;
 
-        memcpy(pMemData, pVideo, lineSz);
+        memcpy(pMemData, pVideo, static_cast<size_t>(width) * PIXEL_BYTE);
 #ifdef VIDEO_ALPHA
         // 32 bit: 4 bytes per pixel: blue, green, red, unused (0)
         const auto pSfAlphaOffset = sfCoef.pAlphaData + line * sfCoef.alphaPitch;
