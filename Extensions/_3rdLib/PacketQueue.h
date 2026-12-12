@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <atomic>
 #include <queue>
 
 extern "C" {
@@ -9,7 +10,8 @@ extern "C" {
 #include <SDL.h>
 #include <SDL_thread.h>
 
-constexpr auto QUEUE_WAITING = -1;
+// get(): 0 = finished, 1 = packet, 2 = waiting. Keep states distinct from errors.
+constexpr auto QUEUE_WAITING = 2;
 
 #define QUEUE_SPINLOCK
 
@@ -19,10 +21,10 @@ private:
 	std::queue<AVPacket> queue;
 	int dataSize = 0;
 
-	bool bExit = false;
+	std::atomic_bool bExit{false};
 
 #ifdef QUEUE_SPINLOCK
-	bool bReadFinish = false;
+	std::atomic_bool bReadFinish{false};
 	SDL_SpinLock queueLock = 0;
 #else
 	SDL_mutex* mutex;

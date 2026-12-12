@@ -93,6 +93,7 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 
 	rdPtr->bLoop = edPtr->bLoop;
 	rdPtr->bAccurateSeek = edPtr->bAccurateSeek;
+    rdPtr->bWaitForFirstFrame = WaitForFirstFrameOnOpen(edPtr);
 	
 	rdPtr->bOpen = false;
 	rdPtr->bPlay = false;
@@ -102,6 +103,7 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 
 	rdPtr->volume = 100;
 
+	rdPtr->playback = nullptr;
 	rdPtr->pFFMpeg = nullptr;
 	rdPtr->pPreviousTimer = new Timer;
 
@@ -267,9 +269,25 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
 	do {
 		if (!rdPtr->bOpen) { break; }
 
+        // A paused object still presents its deferred opening frame once.
+        if (rdPtr->playback->firstFramePending()) {
+            try {
+                if (rdPtr->playback->get_nextFrame(OpeningFrameCallback(rdPtr)) < 0)
+                    throw FFMpegException(FFMpegException_DecodeFailed);
+            } catch (const FFMpegException&) {
+                auto failedPath = *rdPtr->pFilePath;
+                CloseGeneral(rdPtr);
+                *rdPtr->pFilePath = failedPath;
+                CallEvent(ON_OPENFAILED);
+                if (!rdPtr->bOpen) rdPtr->pFilePath->clear();
+            }
+            break;
+        }
+
 		// update audio pause
 		// only update state, pts is not updated
-		rdPtr->pFFMpeg->set_pause(!rdPtr->bPlay, rdPtr->bPlayStateUpdated);
+        if (rdPtr->pFFMpeg->get_pause() == rdPtr->bPlay)
+            rdPtr->pFFMpeg->set_pause(!rdPtr->bPlay, rdPtr->bPlayStateUpdated);
 
         // flag should be cancel when pause
         if (!rdPtr->bPlay && rdPtr->bPlayStateUpdated) {
@@ -287,10 +305,7 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
         if (VideoSingleFrame(rdPtr)) { break; }
         if (rdPtr->bPositionSet) { rdPtr->bPositionSet = false; break; }
 
-		rdPtr->pFFMpeg->get_nextFrame([&] (const unsigned char* pData, const int stride, const int height) {
-            rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, pData, stride, height);
-			ReDisplay(rdPtr);
-			});
+		NextVideoFrame(rdPtr);
 
 		if (rdPtr->pFFMpeg->get_finishState()) {
 			CallEvent(ON_FINISH);

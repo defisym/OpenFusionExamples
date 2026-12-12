@@ -71,6 +71,9 @@
 #define	IDS_PROP_HWDECODE_SHARED_HARDWARE_DEVICE_CHECK_INFO    	245
 
 
+#define IDS_PROP_WAITFIRSTFRAME                           246
+#define IDS_PROP_WAITFIRSTFRAME_INFO                      247
+
 // 	Debug tree
 //-------------------
 #define	IDS_SEPARATOR   				300

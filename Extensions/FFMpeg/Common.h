@@ -68,7 +68,7 @@
 #include	"SDLUtilities.h"
 
 #include	"Encryption.h"
-#include	"FFMpeg.h"
+#include	"FFMpegPlayback.h"
 #include	"CopyAdapter.h" 
 
 #include	"SDL_Mixer_Interface.h"
