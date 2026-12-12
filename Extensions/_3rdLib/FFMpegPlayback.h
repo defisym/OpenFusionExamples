@@ -156,7 +156,8 @@ class FFMpegPlayback {
                         const double diff = pts - master;
                         const double threshold = (std::max)(slot.timing.duration, AV_SYNC_THRESHOLD);
                         if (synchronize && std::abs(diff) < AV_NOSYNC_THRESHOLD) {
-                            if (diff >= threshold) return Action::wait;
+                            // A long frame duration is a late-drop allowance, not permission to display early.
+                            if (diff > 0.001) return Action::wait;
                             if (diff <= -threshold) return Action::skip;
                         }
                         return Action::display;

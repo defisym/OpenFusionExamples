@@ -34,7 +34,7 @@ extern "C" int __wrap_avcodec_receive_frame(AVCodecContext* codec, AVFrame* fram
 }
 
 int main(int argc, char** argv) {
-    check(argc == 2, "A/V fixture required");
+    check(argc == 3, "A/V fixture required");
     FFMpegOptions options;
     options.SetThreadCount(1);
     options.flag |= FFMpegFlag_ForceNoAudio;
@@ -152,5 +152,39 @@ int main(int argc, char** argv) {
     check(reordered.startVideoPlayback(500, true) == 0 && reordered.waitForFirstFrame(display) == 0 &&
         std::abs(reordered.decoder().get_videoPosition() - 500) <= 1,
         "accurate opening selected the frame ending at the target");
+    // Pull real PCM concurrently. A short audio track must not freeze the video tail.
+    FFMpegOptions avOptions;
+    avOptions.SetThreadCount(1);
+    FFMpegPlayback av(std::string(argv[2]), avOptions);
+    auto& decoder = av.decoder();
+    check(decoder.has_audio() && av.startVideoPlayback(0, true) == 0 &&
+        av.waitForFirstFrame(display) == 0, "A/V opening");
+    decoder.set_pause(false);
+    std::atomic_bool stop{false};
+    std::atomic_int samples{0};
+    std::thread audio([&] {
+        std::array<uint8_t, 441 * 4> pcm{};
+        auto next = std::chrono::steady_clock::now();
+        while (!stop) {
+            samples += decoder.audio_fillData(pcm.data(), pcm.size(), std::memset,
+                [](void* dst, const void* src, size_t n, int) { std::memcpy(dst, src, n); });
+            next += 10ms;
+            std::this_thread::sleep_until(next);
+        }
+    });
+    deadline = std::chrono::steady_clock::now() + 4s;
+    int64_t last = -1;
+    bool early = false;
+    while (!decoder.playback_finished() && std::chrono::steady_clock::now() < deadline) {
+        av.get_nextFrame([&](const unsigned char*, int, int) {
+            last = decoder.get_videoPosition();
+            early |= last > decoder.get_playbackClock() + 3;
+        });
+        std::this_thread::sleep_for(1ms);
+    }
+    stop = true;
+    audio.join();
+    check(samples > 0 && !early && last >= 1000 && decoder.playback_finished(),
+        "synchronized video failed to follow audio through its tail");
     std::cout << "PASS: independent decode workers, both opening policies, seek and drain\n";
 }

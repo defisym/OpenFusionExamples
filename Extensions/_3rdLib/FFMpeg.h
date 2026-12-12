@@ -464,6 +464,7 @@ private:
 
 	double audioCallbackStartPts = 0;
     double audioOutputClock = 0;
+    bool videoTail = false;
     float audioCallbackTempo = ATEMPO_DEFAULT;
 	double audioCallbackStartTimer = 0;
 
@@ -941,8 +942,14 @@ private:
             bHWDecode = bCopyToTexture = false;
             hw_type = AV_HWDEVICE_TYPE_NONE;
             VCodecCtxQpaque.hw_pix_fmt = AV_PIX_FMT_NONE;
-            pVCodec = options.VideoCodecValid() ? options.pVideoCodec
-                : avcodec_find_decoder(pVCodecParameters->codec_id);
+            // A forced hardware codec (e.g. h264_mediacodec) cannot serve as its own fallback.
+            if (!options.VideoCodecValid() || (options.pVideoCodec->capabilities & AV_CODEC_CAP_HARDWARE)
+                || pAdapter->OwnsDecoderContext()) {
+                pVCodec = avcodec_find_decoder(pVCodecParameters->codec_id);
+            } else {
+                pVCodec = options.pVideoCodec;
+            }
+            if (!pVCodec) return FFMpegException_InitFailed;
             if (init_videoCodecContext(&pVCodecContext, &VCodecCtxQpaque) != 0)
                 return FFMpegException_InitFailed;
         }
@@ -1779,7 +1786,8 @@ private:
 		frameLastDelay = 40e-3;
 
 		reset_pausePts();
-		audioOutputClock = audioCallbackStartPts = targetPts;
+		videoTail = false;
+        audioOutputClock = audioCallbackStartPts = targetPts;
         audioCallbackTempo = atempo;
         audioCallbackStartTimer = get_curTime();
 	}
@@ -1854,6 +1862,19 @@ public:
         return result;
     }
 
+private:
+    // Once the last submitted PCM has played, continue from its endpoint until video EOF.
+    double playbackClockSeconds() {
+        if (bNoAudio || videoTail) return get_externalClock();
+        const double audio = get_audioClock();
+        if (!bAudioFinish || audio_buf_index < audio_buf_size || audio < audioOutputClock) return audio;
+        externalPosition = audio;
+        externalTimer = get_curTime();
+        videoTail = true;
+        return audio;
+    }
+
+public:
     template<class Schedule>
     VideoAction consumeVideoSlot(AVFrame* frame, const VideoTiming& timing, bool preview,
                                  bool waitForLock, double fallback, Schedule schedule) {
@@ -1867,7 +1888,7 @@ public:
 #ifdef _EXTERNAL_CLOCK_SYNC
         const double master = get_externalClock();
 #else
-        const double master = bNoAudio ? get_externalClock() : get_audioClock();
+        const double master = playbackClockSeconds();
 #endif
         const auto action = schedule(pts, seekClockPending ? pts : master);
         if (action == VideoAction::wait || (preview && action == VideoAction::skip)) return action;
@@ -2412,7 +2433,7 @@ public:
     }
     double get_playbackClock() {
         SpinLockHelper lockHelper(&audioLock);
-        return (bNoAudio ? get_externalClock() : get_audioClock()) * 1000.0;
+        return playbackClockSeconds() * 1000.0;
     }
 
 	// ------------------------------------
