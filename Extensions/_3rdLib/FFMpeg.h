@@ -1159,7 +1159,8 @@ private:
 
 		int response = 0;
 
-		while (av_read_frame(pFormatContext, frames.pPacket) >= 0) {
+		int readResult;
+		while ((readResult = av_read_frame(pFormatContext, frames.pPacket)) >= 0) {
 			// if it's the video stream
 			if (frames.pPacket->stream_index == video_stream_index) {
 				// decode
@@ -1175,6 +1176,7 @@ private:
 				}
 
 				response = decode_vpacket(pCodecContext, frames.pPacket, frames.pFrame, frames.pLastFrame);
+				av_packet_unref(frames.pPacket);
 
 				// wait until receive enough packets
                 if (response == AVERROR(EAGAIN)) { continue; }
@@ -1208,6 +1210,15 @@ private:
 #endif
 
 			av_packet_unref(frames.pPacket);
+		}
+
+		// Frame-threaded decoders can hold even a single PNG until demux EOF.
+		if (readResult == AVERROR_EOF) {
+			response = avcodec_send_packet(pCodecContext, nullptr);
+			while (response >= 0) {
+				response = decode_vpacket(pCodecContext, nullptr, frames.pFrame, frames.pLastFrame);
+				if (!bAccurateSeek || videoClock >= targetPts || NearlyEqualDBL(videoClock, targetPts)) break;
+			}
 		}
 
 		this->bSeeking = false;
