@@ -1,11 +1,10 @@
 # Update this file with OFE when selecting a new FFmpeg SDK.
-# SHA256 pins the archive even though the upstream "latest" tag is mutable.
 set(OFE_FFMPEG_VERSION "9.0")
 set(OFE_FFMPEG_VARIANT "lgpl-shared")
-# The release tag can be permanent while the asset keeps its upstream filename.
-set(OFE_FFMPEG_RELEASE "latest")
+set(OFE_FFMPEG_RELEASE "autobuild-2026-12-01-01-06")
+set(OFE_FFMPEG_BUILD "n9.0.3-1-g968749fb26")
 set(OFE_FFMPEG_REPOSITORY "defisym/FFmpeg-Builds-Win32")
-set(OFE_FFMPEG_SHA256 "ba7fe27fc6b0925f405783531171061ec831933229c4b6875ebc6ffcf30d2c14")
+set(OFE_FFMPEG_SHA256 "d8c47072cbec84bc995ed89f23aeb2c2979ac6ab21b925ac7a92370e21629cf0")
 
 # Corresponding upstream source for every platform. Android builds this release
 # with its NDK; the Windows SHA256 above pins the separately packaged Win32 SDK.
