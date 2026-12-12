@@ -219,8 +219,20 @@ void WINAPI DLLExport UnloadObject(mv _far *mV, LPEDATA edPtr, int reserved)
 // 
 HGLOBAL WINAPI DLLExport UpdateEditStructure(mv __far *mV, void __far * OldEdPtr)
 {
-	// We do nothing here
-	return 0;
+    const auto old = static_cast<const EDITDATA*>(OldEdPtr);
+    if (old->eHeader.extVersion >= 2 || old->eHeader.extSize < sizeof(EDITDATA)) return 0;
+    HGLOBAL result = GlobalAlloc(GPTR, old->eHeader.extSize);
+    if (!result) return 0;
+    auto data = static_cast<LPEDATA>(GlobalLock(result));
+    if (!data) {
+        GlobalFree(result);
+        return 0;
+    }
+    std::memcpy(data, old, old->eHeader.extSize);
+    data->bWaitForFirstFrame = true;
+    data->eHeader.extVersion = 2;
+    GlobalUnlock(result);
+    return result;
 }
 
 // --------------------

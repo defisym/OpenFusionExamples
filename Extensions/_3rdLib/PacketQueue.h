@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <atomic>
 #include <queue>
 
 extern "C" {
@@ -20,10 +21,10 @@ private:
 	std::queue<AVPacket> queue;
 	int dataSize = 0;
 
-	bool bExit = false;
+	std::atomic_bool bExit{false};
 
 #ifdef QUEUE_SPINLOCK
-	bool bReadFinish = false;
+	std::atomic_bool bReadFinish{false};
 	SDL_SpinLock queueLock = 0;
 #else
 	SDL_mutex* mutex;
