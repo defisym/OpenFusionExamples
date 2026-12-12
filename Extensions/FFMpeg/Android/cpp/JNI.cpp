@@ -22,7 +22,7 @@ struct Session {
     jobject surface = nullptr;
     std::unique_ptr<FFMpegPlayback> player;
     std::vector<uint8_t> pixels;
-    bool hasFrame = false;
+    int frameWidth = 0, frameHeight = 0;
     uint64_t client = 0;
     void* pcm = nullptr;
     bool playing = false, suspended = false;
@@ -39,14 +39,19 @@ struct Session {
     }
     FrameDataCallBack frame() {
         return [this](const unsigned char* data, int stride, int height) {
+            // Software output is RGBA with four-byte row alignment. Surface frames pass width directly.
+            if (height <= 0 || stride <= 0 || (data && stride % 4 != 0))
+                throw std::runtime_error("Invalid decoded video dimensions");
             if (data) {
-                const int width = player->decoder().get_width();
-                pixels.resize(static_cast<size_t>(width) * height * 4);
-                for (int row = 0; row < height; ++row)
-                    std::memcpy(pixels.data() + static_cast<size_t>(row) * width * 4,
-                        data + static_cast<ptrdiff_t>(row) * stride, width * 4);
+                if (static_cast<size_t>(height) > INT32_MAX / stride)
+                    throw std::runtime_error("Decoded frame exceeds Java buffer capacity");
+                const size_t bytes = static_cast<size_t>(stride) * height;
+                pixels.assign(data, data + bytes);
+            } else {
+                pixels.clear();
             }
-            hasFrame = true;
+            frameWidth = data ? stride / 4 : stride;
+            frameHeight = height;
         };
     }
     void initAudio() {
@@ -131,12 +136,14 @@ extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring 
             session->surface = env->NewGlobalRef(surface);
             if (!session->surface) throw std::bad_alloc();
         }
+#ifdef __ANDROID__
         options.adapterFactory = [borrowed = session->surface](AVHWDeviceType type, AVHWDeviceContext* device)
             -> std::unique_ptr<FFMpegAdapter> {
             if (type == AV_HWDEVICE_TYPE_MEDIACODEC)
                 return std::make_unique<FFMpegAdapterAndroid>(device, borrowed);
             return FFMpegAdapterFactory(type, device);
         };
+#endif
         options.outputFormat = AV_PIX_FMT_RGBA;
         options.SetThreadCount(threads);
         options.videoCodecName = utf8(env, video);
@@ -156,7 +163,10 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nClose)(JNIEnv*, jclass, jlong id) {
 extern "C" JNIEXPORT jlongArray JNICALL JNI_NAME(nInfo)(JNIEnv* env, jclass, jlong id) {
     try {
         auto session = get(id); auto p = &session->player->decoder();
-        jlong values[] = {p->get_width(), p->get_height(), p->get_videoDuration(), p->get_videoPosition(), p->get_hwDecodeState(), p->get_finishState(), session->hasFrame};
+        const bool ready = session->frameWidth > 0;
+        jlong values[] = {ready ? session->frameWidth : p->get_width(),
+            ready ? session->frameHeight : p->get_height(), p->get_videoDuration(),
+            p->get_videoPosition(), p->get_hwDecodeState(), p->get_finishState(), ready};
         auto out = env->NewLongArray(7); if (out) env->SetLongArrayRegion(out, 0, 7, values); return out;
     } catch (const std::exception& e) { fail(env, e.what()); return nullptr; }
 }
@@ -201,10 +211,11 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nSeek)(JNIEnv* env, jclass, jlong id,
 extern "C" JNIEXPORT void JNICALL JNI_NAME(nCopy)(JNIEnv* env, jclass, jlong id, jobject buffer, jboolean premultiply) {
     try { auto session = get(id); const auto& pixels = session->pixels; auto data = env->GetDirectBufferAddress(buffer);
         auto capacity = env->GetDirectBufferCapacity(buffer);
+        if (pixels.empty()) throw std::runtime_error("No software frame available");
         if (!data || capacity < 0 || static_cast<uint64_t>(capacity) < pixels.size()) throw std::runtime_error("RGBA buffer too small");
         AndroidCopyTarget target;
         target.pixels = static_cast<uint8_t*>(data); target.capacity = static_cast<size_t>(capacity);
-        target.width = session->player->decoder().get_width(); target.height = session->player->decoder().get_height();
+        target.width = session->frameWidth; target.height = session->frameHeight;
         target.stride = target.width * 4; target.premultiply = premultiply;
         if (!CopyAdapterFactory(AV_HWDEVICE_TYPE_NONE)->CopyTexture(target, pixels.data()))
             throw std::runtime_error("Cannot copy decoded frame");

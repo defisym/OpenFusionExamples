@@ -127,15 +127,18 @@ public final class PlaybackActivity extends Activity implements GLSurfaceView.Re
         player = new FFMpegPlayer(this, source.path, next.hardware ? texture.decoderSurface() : null,
                                   0, "", "", false);
         player.start(0, true, next.wait);
+        updateFrameInfo();
+        playing = wantPlay;
+        player.play(playing);
+        report(playing ? backend : backend + " · 已暂停");
+    }
+    private void updateFrameInfo() {
         long[] info = player.info();
         width = (int)info[0];
         height = (int)info[1];
         codec = info[4] != 0;
         backend = (codec ? "MediaCodec · Surface/OES" : "FFmpeg 软件解码") + " · " + width + " × " + height;
         if (!codec && info[6] != 0) texture.copySoftware(player, width, height);
-        playing = wantPlay;
-        player.play(playing);
-        report(playing ? backend : backend + " · 已暂停");
     }
     private static int shader(int type, String code) {
         int id = glCreateShader(type);
@@ -181,8 +184,8 @@ public final class PlaybackActivity extends Activity implements GLSurfaceView.Re
                 report(playing ? backend : backend + " · 已暂停");
             }
             int state = ended ? 0 : player.tick(false);
+            if (state == 1) updateFrameInfo();
             if (codec) texture.copyHardware(width, height);
-            else if (state == 1) texture.copySoftware(player, width, height);
             if (state == 2) {
                 ended = true;
                 player.play(false);
