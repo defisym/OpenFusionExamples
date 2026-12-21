@@ -18,12 +18,17 @@
 #endif
 
 namespace ofe::files {
+
 using Byte = std::uint8_t;
+
 enum class Failure { argument, io };
+
 struct FileError : std::runtime_error {
     Failure code;
+
     FileError(Failure reason, const char* message) : std::runtime_error(message), code(reason) {}
 };
+
 inline void checkFile(bool ok, Failure code, const char* message) {
     if (!ok) throw FileError(code, message);
 }
@@ -31,7 +36,6 @@ inline void checkFile(bool ok, Failure code, const char* message) {
 // Sources must support concurrent read_at calls if shared between decoders.
 class RandomAccessSource {
 public:
-
     virtual ~RandomAccessSource() = default;
     virtual std::uint64_t size() const = 0;
     virtual std::size_t read_at(std::uint64_t offset, Byte* output, std::size_t capacity) = 0;
@@ -39,16 +43,23 @@ public:
     void read_exact(std::uint64_t offset, Byte* output, std::size_t size) {
         checkFile(offset <= this->size() && size <= this->size() - offset, Failure::io, "Truncated source");
         checkFile(!size || output, Failure::argument, "Null output");
+
         while (size) {
             const auto count = read_at(offset, output, size);
             checkFile(count != 0 && count <= size, Failure::io, "Truncated source");
-            offset += count; output += count; size -= count;
+
+            offset += count;
+            output += count;
+            size -= count;
         }
     }
 };
 
 class FileSource final : public RandomAccessSource {
-    struct Close { void operator()(FILE* p) const { std::fclose(p); } };
+    struct Close {
+        void operator()(FILE* p) const { std::fclose(p); }
+    };
+
     std::unique_ptr<FILE, Close> file_;
     std::uint64_t size_ = 0;
     std::mutex mutex_;
@@ -68,7 +79,6 @@ class FileSource final : public RandomAccessSource {
     }
 
 public:
-
     explicit FileSource(const std::filesystem::path& path) {
 #ifdef _WIN32
         file_.reset(_wfopen(path.c_str(), L"rb"));
@@ -76,6 +86,7 @@ public:
         file_.reset(std::fopen(path.c_str(), "rb"));
 #endif
         checkFile(file_ != nullptr, Failure::io, "Open asset");
+
         checkFile(seek(file_.get(), 0, SEEK_END) == 0, Failure::io, "Seek asset");
 #ifdef _WIN32
         const auto size = _ftelli64(file_.get());
@@ -94,11 +105,13 @@ public:
         checkFile(offset <= size_, Failure::argument, "Source offset beyond EOF");
         if (capacity == 0) return 0;
         checkFile(output != nullptr, Failure::argument, "Null source output");
+
         const auto count = static_cast<std::size_t>((std::min)(size_ - offset,
-                                        static_cast<std::uint64_t>(capacity)));
+            static_cast<std::uint64_t>(capacity)));
         if (!count) return 0;
 
-        std::lock_guard<std::mutex> lock(mutex_);
+        const auto lock = std::lock_guard(mutex_);
+
 #if defined(__ANDROID__) && !defined(__LP64__) && __ANDROID_API__ < 24
         const auto read = pread(fileno(file_.get()), output,
             (std::min)(count, static_cast<std::size_t>((std::numeric_limits<ssize_t>::max)())),
@@ -108,6 +121,7 @@ public:
 #else
         checkFile(seek(file_.get(), static_cast<std::int64_t>(offset), SEEK_SET) == 0,
                 Failure::io, "Seek asset");
+
         const auto read = std::fread(output, 1, count, file_.get());
         checkFile(!std::ferror(file_.get()), Failure::io, "Read asset");
         return read;
@@ -115,20 +129,23 @@ public:
     }
 };
 
-
 // Pass a lifetime token for retained buffers. A borrowed span must outlive every cursor.
 class MemorySource final : public RandomAccessSource {
     const Byte* data_;
     std::size_t length_;
     std::shared_ptr<const void> owner_;
+
 public:
     MemorySource(const Byte* data, std::size_t length, std::shared_ptr<const void> owner = {})
         : data_(data), length_(length), owner_(std::move(owner)) {
         checkFile(data || !length, Failure::argument, "Missing buffer");
     }
+
     std::uint64_t size() const override { return length_; }
+
     std::size_t read_at(std::uint64_t offset, Byte* out, std::size_t capacity) override {
         checkFile(offset <= length_ && (out || !capacity), Failure::argument, "Invalid memory read");
+
         const auto n = (std::min)(capacity, length_ - static_cast<std::size_t>(offset));
         if (n) std::memcpy(out, data_ + offset, n);
         return n;
@@ -136,6 +153,7 @@ public:
 };
 
 using Source = std::shared_ptr<RandomAccessSource>;
+
 inline Source openRead(const std::filesystem::path& path) {
     return std::make_shared<FileSource>(path);
 }
@@ -144,32 +162,39 @@ inline Source openRead(const std::filesystem::path& path) {
 class Reader {
     Source source_;
     std::uint64_t position_ = 0;
+
 public:
     explicit Reader(Source source) : source_(std::move(source)) {
         checkFile(bool(source_), Failure::argument, "Missing source");
     }
+
     std::uint64_t size() const { return source_->size(); }
     std::uint64_t tell() const { return position_; }
+
     void seek(std::uint64_t offset) {
         checkFile(offset <= size(), Failure::argument, "Seek beyond EOF");
         position_ = offset;
     }
+
     std::size_t read(Byte* output, std::size_t capacity) {
-        const auto n = static_cast<std::size_t>((std::min)(size()-position_, std::uint64_t(capacity)));
+        const auto n = static_cast<std::size_t>((std::min)(size() - position_, std::uint64_t(capacity)));
         if (!n) return 0;
         checkFile(output != nullptr, Failure::argument, "Missing output");
+
         const auto count = source_->read_at(position_, output, n);
         checkFile(count && count <= n, Failure::io, "Short source");
         position_ += count;
         return count;
     }
+
     std::unique_ptr<Reader> clone() const { return std::make_unique<Reader>(source_); }
 };
 
 inline std::string readAll(RandomAccessSource& source) {
     const auto size = source.size();
     checkFile(size <= std::string().max_size(), Failure::io, "File too large");
-    std::string result(static_cast<std::size_t>(size), '\0');
+
+    auto result = std::string(static_cast<std::size_t>(size), '\0');
     source.read_exact(0, reinterpret_cast<Byte*>(result.data()), result.size());
     return result;
 }
@@ -177,8 +202,10 @@ inline std::string readAll(RandomAccessSource& source) {
 inline void writeAll(const std::filesystem::path& path, const std::string& bytes) {
     checkFile(bytes.size() <= static_cast<std::uint64_t>((std::numeric_limits<std::streamsize>::max)()),
               Failure::io, "Output too large");
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+
+    auto out = std::ofstream(path, std::ios::binary | std::ios::trunc);
     checkFile(bool(out), Failure::io, "Open output");
+
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     out.close();
     checkFile(bool(out), Failure::io, "Write output");
