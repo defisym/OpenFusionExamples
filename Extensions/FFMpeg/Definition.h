@@ -11,6 +11,12 @@ constexpr auto ON_OPENFAILED = 5;
 
 using Timer = std::chrono::time_point<std::chrono::steady_clock>;
 
+// Set to 1 for Windows builds that support full-file cache actions.
+#ifndef OFE_FFMPEG_LEGACY_CACHE
+#define OFE_FFMPEG_LEGACY_CACHE 0
+#endif
+
+#if OFE_FFMPEG_LEGACY_CACHE
 struct MemVideoLib {
 	std::map<std::wstring, Encryption*> data;
 
@@ -54,37 +60,48 @@ struct MemVideoLib {
 		return it != data.end();
 	}
 };
+#endif
 
 struct D3DSharedHandler;
 struct D3DLocalHandler;
 
 struct GlobalData {
+#if OFE_FFMPEG_LEGACY_CACHE
 	std::vector<FFMpeg**> ppFFMpegs_record;
 	MemVideoLib* pMemVideoLib = nullptr;
+#endif
 	AudioInterface* pAI = nullptr;
 
 	GlobalData() {
+#if OFE_FFMPEG_LEGACY_CACHE
 		pMemVideoLib = new MemVideoLib();
+#endif
 		pAI = new SMI();
 	}
 
 	~GlobalData() {
+#if OFE_FFMPEG_LEGACY_CACHE
 		delete pMemVideoLib;
+#endif
 		delete pAI;
 	}
 
 	inline void Create(FFMpeg** ppFFMpeg, void* pUserData) {
+#if OFE_FFMPEG_LEGACY_CACHE
 		// Update global data
 		ppFFMpegs_record.emplace_back(ppFFMpeg);
+#endif
 
 		pAI->AddInstance(ppFFMpeg, pUserData);
 	}
 
 	inline void Destroy(FFMpeg** ppFFMpeg) {
+#if OFE_FFMPEG_LEGACY_CACHE
 		const auto recordIt = std::ranges::find(ppFFMpegs_record, ppFFMpeg);
 		if (recordIt != ppFFMpegs_record.end()) {
 			ppFFMpegs_record.erase(recordIt);
 		}
+#endif
 
 		pAI->RemoveInstance(ppFFMpeg, nullptr);	
 	}

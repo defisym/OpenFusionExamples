@@ -320,7 +320,9 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
 #endif // _DEBUG
 	} while (false);
 
+#if OFE_FFMPEG_LEGACY_CACHE
 	CleanCache(rdPtr, false);
+#endif
 
 	if (rdPtr->pDisplaySf != nullptr
 		&& rdPtr->pDisplaySf->IsValid()

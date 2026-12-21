@@ -72,7 +72,10 @@ ClearEncryptData explicitly clears input, output and cached string/hash results,
 while retaining Key/IV and buffer settings. A cleared input is invalid; a supplied
 zero-length input is valid and has the standard empty-string/file hash.
 
-The FFMpeg event adapter selects cached memory or a streaming DecryptReader.
+The Windows FFMpeg event adapter streams encrypted files through DecryptReader.
+Set OFE_FFMPEG_LEGACY_CACHE=1 when building the extension to restore the Cache
+property and preload/erase actions. With that build, Cache must also be enabled
+on the object to use full-file caching.
 `Extensions/FFMpeg/DecryptMemBuf.h` binds a DecryptReader to the same internal
 cursor interface used by MemBuf for file and memory inputs. MemBuf translates
 FFmpeg seek flags, short reads, EOF and errors. The reusable reader remains

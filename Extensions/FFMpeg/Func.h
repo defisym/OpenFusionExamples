@@ -10,11 +10,13 @@
 #include "../_DeLib/EventFiles.h"
 #include "Encryption/KeyGen.h"
 
+#if OFE_FFMPEG_LEGACY_CACHE
 // -----------------------------
 // Forward declaration
 // -----------------------------
 
 inline void CleanCache(LPRDATA rdPtr, bool forceClean = false);
+#endif
 
 // -----------------------------
 // Display
@@ -171,6 +173,7 @@ inline bool GetVideoFinishState(LPRDATA rdPtr) {
 	return rdPtr->pFFMpeg != nullptr && rdPtr->pFFMpeg->get_finishState();
 }
 
+#if OFE_FFMPEG_LEGACY_CACHE
 inline Encryption* LoadMemVideo(LPRDATA rdPtr, const std::wstring& filePath, const std::wstring& key) {
 	const auto pMemVideoLib = rdPtr->pData->pMemVideoLib;
 
@@ -201,16 +204,19 @@ inline Encryption* LoadMemVideo(LPRDATA rdPtr, const std::wstring& filePath, con
 
 	return pEncrypt;
 }
+#endif
 
 inline void CloseGeneral(LPRDATA rdPtr) {
 	delete rdPtr->pFFMpeg;
 	rdPtr->pFFMpeg = nullptr;
 
+#if OFE_FFMPEG_LEGACY_CACHE
 	if (!rdPtr->bCache) {
 		delete rdPtr->pEncrypt;
 	}
 
 	rdPtr->pEncrypt = nullptr;
+#endif
 
 	rdPtr->bOpen = false;
 	rdPtr->bPlay = false;
@@ -287,21 +293,28 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 				break;
 			}
 
-			// Encrypted file: build the decryption context in the event bridge.
+#if OFE_FFMPEG_LEGACY_CACHE
 			if (rdPtr->bCache) {
 				rdPtr->pEncrypt = LoadMemVideo(rdPtr, filePath, key);
 				rdPtr->pFFMpeg = new FFMpeg(rdPtr->pEncrypt->GetOutputData(), rdPtr->pEncrypt->GetOutputDataLength(), opt);
-			} else {
-				auto inputOptions = opt;
-				try {
-					auto source = ofe::files::openRead(std::filesystem::path(filePath));
-					const auto material = encryption::keygen::from_wide(key,
-						encryption::keygen::native_seed_width);
-					inputOptions.input = std::make_shared<DecryptMemBuf>(
-						encryption::DecryptReader(std::move(source), material));
-				} catch (...) { throw FFMpegException(FFMpegException_InitFailed); }
-				rdPtr->pFFMpeg = new FFMpeg(filePath, inputOptions);
+				break;
 			}
+#endif
+
+			// Stream encrypted files unless the legacy cache handled this open.
+			auto inputOptions = opt;
+
+			try {
+				auto source = ofe::files::openRead(std::filesystem::path(filePath));
+				const auto material = encryption::keygen::from_wide(key,
+					encryption::keygen::native_seed_width);
+				inputOptions.input = std::make_shared<DecryptMemBuf>(
+					encryption::DecryptReader(std::move(source), material));
+			} catch (...) {
+				throw FFMpegException(FFMpegException_InitFailed);
+			}
+
+			rdPtr->pFFMpeg = new FFMpeg(filePath, inputOptions);
 		} while (false);
 
 		// update state
@@ -364,6 +377,7 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 	}
 }
 
+#if OFE_FFMPEG_LEGACY_CACHE
 // -----------------------------
 // Cache control
 // -----------------------------
@@ -448,3 +462,4 @@ inline void CleanCache(LPRDATA rdPtr, bool forceClean) {
 
 	return;
 }
+#endif

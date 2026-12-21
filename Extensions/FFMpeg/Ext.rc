@@ -315,7 +315,7 @@ IDS_PROP_ACCURATESEEK_CHECK             "Accurate Seek"
 IDS_PROP_ACCURATESEEK_CHECK_INFO        "Seek to exactly the frame you want, slower"
 
 IDS_PROP_CACHE_CHECK                    "Cache"
-IDS_PROP_CACHE_CHECK_INFO               "Cache decrypted data over frames"
+IDS_PROP_CACHE_CHECK_INFO               "Cache decrypted data across frames (legacy cache builds only)"
 
 IDS_PROP_HWDECODE_TEXTTITLE    		    "Hardware Decode"
 

@@ -253,6 +253,7 @@ short WINAPI DLLExport Action_SetAccurateSeek(LPRDATA rdPtr, long param1, long p
 }
 
 short WINAPI DLLExport Action_CacheVideo(LPRDATA rdPtr, long param1, long param2) {
+#if OFE_FFMPEG_LEGACY_CACHE
 	std::wstring filePath = GetFullPathNameStr((LPCWSTR)CNC_GetStringParameter(rdPtr));
 	std::wstring key = (LPCWSTR)CNC_GetStringParameter(rdPtr);
 
@@ -263,11 +264,17 @@ short WINAPI DLLExport Action_CacheVideo(LPRDATA rdPtr, long param1, long param2
 	if (!StrEmpty(key.c_str())) {
 		LoadMemVideo(rdPtr, filePath, key);
 	}
+#else
+	// Consume the original Fusion action parameters for existing events.
+	(void)CNC_GetStringParameter(rdPtr);
+	(void)CNC_GetStringParameter(rdPtr);
+#endif
 
 	return 0;
 }
 
 short WINAPI DLLExport Action_EraseVideo(LPRDATA rdPtr, long param1, long param2) {
+#if OFE_FFMPEG_LEGACY_CACHE
 	std::wstring filePath = GetFullPathNameStr((LPCWSTR)CNC_GetStringParameter(rdPtr));
 
 	if (!rdPtr->bCache) {
@@ -291,6 +298,10 @@ short WINAPI DLLExport Action_EraseVideo(LPRDATA rdPtr, long param1, long param2
 			}
 		}
 	}
+#else
+	// Consume the original Fusion action parameters for existing events.
+	(void)CNC_GetStringParameter(rdPtr);
+#endif
 
 	return 0;
 }
