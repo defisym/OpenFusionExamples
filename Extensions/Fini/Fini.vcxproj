@@ -183,11 +183,6 @@
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <OutputFile>.\Release/Template.bsc</OutputFile>
     </Bscmake>
-    <PostBuildEvent>
-      <Message>Copy file to installer directory</Message>
-      <Command>copy $(TargetPath) ".\ToInstall\Files\Extensions\Unicode"
-copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Extensions\Unicode"</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Run_Only Unicode|Win32'">
     <Midl>
@@ -239,11 +234,6 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Extensions\Un
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <OutputFile>.\Run_Only/Template.bsc</OutputFile>
     </Bscmake>
-    <PostBuildEvent>
-      <Message>Copy extension to installer directory</Message>
-      <Command>copy $(TargetPath) ".\ToInstall\Files\Data\Runtime\Unicode"
-copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\Unicode"</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\_DeLib\Encryption.cpp" />
@@ -313,7 +303,19 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
   <PropertyGroup Condition="'$(Configuration)'=='Run_Only Unicode'">
     <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
   </PropertyGroup>
-  <Target Name="PublishFiniAndroid" AfterTargets="Build" Condition="'$(Configuration)'=='Run_Only Unicode'">
-    <Exec Command="&quot;$(ProjectDir)..\_Script\Fini.bat&quot;" />
+  <Target Name="StageFini" AfterTargets="Build"
+          Condition="'$(DesignTimeBuild)'!='true' And ('$(Configuration)'=='Release Unicode' Or '$(Configuration)'=='Run_Only Unicode')">
+    <PropertyGroup>
+      <_FiniDestination Condition="'$(Configuration)'=='Release Unicode'">Extensions\Unicode</_FiniDestination>
+      <_FiniDestination Condition="'$(Configuration)'=='Run_Only Unicode'">Data\Runtime\Unicode</_FiniDestination>
+      <_FiniRoot>$(FusionRoot)</_FiniRoot>
+      <_FiniRoot Condition="'$(_FiniRoot)'==''">C:\Steam\steamapps\common\Clickteam Fusion 2.5</_FiniRoot>
+    </PropertyGroup>
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ProjectDir)ToInstall\Files\$(_FiniDestination)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(_FiniRoot)\$(_FiniDestination)"
+          Condition="Exists('$(_FiniRoot)\$(_FiniDestination)')" />
+    <Exec Condition="'$(Configuration)'=='Run_Only Unicode'"
+          Command="&quot;$(ProjectDir)..\_Script\Fini.bat&quot;"
+          EnvironmentVariables="FusionRoot=$(_FiniRoot)" />
   </Target>
 </Project>

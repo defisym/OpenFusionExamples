@@ -2,6 +2,7 @@
 import importlib.util,struct,tempfile,unittest,zipfile,io
 import json
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 repo=Path(__file__).resolve().parents[4]
@@ -41,6 +42,21 @@ class PublisherTest(unittest.TestCase):
                 binary.write_bytes(data)
                 with self.assertRaises(RuntimeError):publisher.package(output,{'arm64-v8a':root},False)
                 self.assertEqual(output.read_bytes(),b'old output')
+    def test_run_only_stages_windows_before_mobile_publishing(self):
+        project = ET.parse(repo / 'Extensions/Fini/Fini.vcxproj')
+        target = project.find(".//{*}Target[@Name='StageFini']")
+        self.assertEqual(target.get('AfterTargets'), 'Build')
+        self.assertIn('DesignTimeBuild', target.get('Condition'))
+        self.assertNotIn('Debug Unicode', target.get('Condition'))
+
+        steps = [node.tag.split('}')[-1] for node in target]
+        self.assertEqual(steps, ['PropertyGroup', 'Copy', 'Copy', 'Exec'])
+        self.assertIn('ToInstall', target.find('{*}Copy').get('DestinationFolder'))
+        publish = target.find('{*}Exec')
+        self.assertEqual(publish.get('Condition'), "'$(Configuration)'=='Run_Only Unicode'")
+        self.assertIn('Fini.bat', publish.get('Command'))
+        self.assertIn('FusionRoot=', publish.get('EnvironmentVariables'))
+
     def test_prepare_only_does_not_publish(self):
         with tempfile.TemporaryDirectory() as temp:
             args = ['Fini.py', '--prepare-only', '--build', temp]
