@@ -1,0 +1,34 @@
+// Exercise the same wide SimpleIni API used by the Windows extension on a host
+// without the Fusion SDK. The converter is portable, not Win32's code page API.
+#define SI_CONVERT_GENERIC
+#define _UNICODE
+#include "IniCore.h"
+#ifdef NLOHMANN_JSON_VERSION_MAJOR
+#error The shared Fini state must not depend on the JNI transport.
+#endif
+int main() {
+    static_assert(std::is_same_v<fini::Document, CSimpleIniW>);
+    static int writes = 0;
+    fini::State state([](auto& doc, const auto& path, const auto& key) {
+        fini::requireValid(path == L"old" && key == L"secret" && doc.SectionExists(L"copy"), "old target");
+        ++writes;
+    });
+    state.enableAutoSave(L"old", L"secret");
+    state.assign(L"section", L"key", L"你好");
+    state.assignNumber(L"section", L"n", -15.25f);
+    state.copySection(L"section", L"copy", true);
+    fini::requireValid(!state.hasSection(L"section") && state.get(L"copy", L"key") == L"你好", "wide copy");
+    fini::requireValid(state.number(L"copy", L"n") == -15.25f, "wide number");
+    state.localizeFrom("[en]\n你好=hello\n");
+    state.language = L"en";
+    fini::requireValid(state.get(L"copy", L"key") == L"hello", "wide translation");
+    auto bytes = state.save();
+    state.beginFile(L"new", L"");
+    fini::requireValid(writes == 1 && state.path == L"new" && !state.modified && state.ini, "load order");
+    state.load(bytes);
+    state.erase(L"copy", L"");
+    fini::requireValid(!state.hasSection(L"copy"), "delete section");
+    state.release();
+    state.flush();
+    return writes == 1 ? 0 : 1;
+}
