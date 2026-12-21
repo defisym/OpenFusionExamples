@@ -85,6 +85,17 @@ int main() {
     rejects([&] { fini::unpackValues(encoded, 3, 2); });
     rejects([&] { fini::unpackValues(encoded.substr(4), 2, 2); });
 
+    const auto smaller = fini::unpackValues(encoded, 2, 1);
+    requireValid(smaller.flags == values.flags && smaller.numbers == values.numbers &&
+                     smaller.strings.size() == 1 && smaller.strings.front() == values.strings.front(),
+                 "Ignore surplus saved strings");
+
+    const auto larger = fini::unpackValues(encoded, 2, 3);
+    requireValid(larger.strings == values.strings, "Do not invent missing strings");
+
+    const auto truncated = fini::base64(bytes.substr(0, bytes.size() - 1));
+    rejects([&] { fini::unpackValues(truncated, 2, 2); });
+
     const auto infinity = std::numeric_limits<double>::infinity();
     const auto nan = std::bit_cast<double>(uint64_t{0x7ff8000000000042});
     const auto special = fini::Values{0, {infinity, -infinity, nan}, {}};

@@ -199,9 +199,10 @@ static NSMutableDictionary* frameDocuments(CRunApp* app) {
         else
             [dst forceDouble:std::get<double>(data.numbers[i])];
     }
-    for (int i = 0; i < [self stringCount:o]; ++i) {
-        auto& str = data.strings[i];
-        [o->rov setString:i
+
+    for (auto i = size_t{0}; i < data.strings.size(); ++i) {
+        const auto& str = data.strings[i];
+        [o->rov setString:static_cast<int>(i)
                withString:[NSString stringWithCharacters:reinterpret_cast<const unichar*>(str.data())
                                                   length:str.size()]];
     }

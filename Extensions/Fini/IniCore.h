@@ -156,7 +156,9 @@ inline Values unpackValues(const std::string& text, size_t numbers, size_t strin
             data.numbers.emplace_back(value);
         }
     }
-    for (size_t i = 0; i < strings; ++i) {
+
+    // Legacy saves have no counts. Restore complete strings up to the target's capacity.
+    for (size_t i = 0; i < strings && p < in.size(); ++i) {
         auto& str = data.strings.emplace_back();
         for (;;) {
             requireValid(p + 2 <= in.size(), "Truncated UTF-16 string");
@@ -167,7 +169,7 @@ inline Values unpackValues(const std::string& text, size_t numbers, size_t strin
             str += static_cast<char16_t>(c);
         }
     }
-    requireValid(p == in.size(), "Object data count mismatch");
+
     return data;
 }
 

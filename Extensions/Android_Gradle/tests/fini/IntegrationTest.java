@@ -60,6 +60,19 @@ public class IntegrationTest {
         CObject object=new CObject();object.hoX=-42;object.hoY=12;object.rov.rvValueFlags=0x80000001;object.rov.rvValues[0].forceDouble(15.25);object.rov.rvValues[1].forceInt(-2);object.rov.rvStrings[0]="你好 😀";o.ho.objects.put(123,object);
         String values=exp(o,5,123).getString(),position=exp(o,6,123).getString();object.hoX=0;object.hoY=0;object.rov.rvStrings[0]="changed";act(o,13,123,values);act(o,14,123,position);check(object.hoX==-42&&object.hoY==12&&object.rov.rvStrings[0].equals("你好 😀")&&object.rov.rvValueFlags==0x80000001,"Object restore");
 
+        object.rov.rvNumberOfStrings = 1;
+        object.rov.rvStrings[0] = "changed";
+        act(o, 13, 123, values);
+        check("你好 😀".equals(object.rov.rvStrings[0]), "Restore into fewer string slots");
+
+        String oneString = exp(o, 5, 123).getString();
+        object.rov.rvNumberOfStrings = 2;
+        object.rov.rvStrings[0] = "changed";
+        object.rov.rvStrings[1] = "keep";
+        act(o, 13, 123, oneString);
+        check("你好 😀".equals(object.rov.rvStrings[0]) && "keep".equals(object.rov.rvStrings[1]),
+              "Keep slots absent from the save");
+
         long[] patterns = {0x7ff0000000000000L, 0xfff0000000000000L, 0x7ff8000000000042L,
                            0x8000000000000000L, 0x3ff0000000000001L};
         for (long bits : patterns) {

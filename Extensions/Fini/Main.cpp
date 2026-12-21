@@ -307,7 +307,8 @@ short WINAPI DLLExport Action_LoadAlterValue(LPRDATA rdPtr, long param1, long pa
                 values[i].m_double = std::get<double>(data.numbers[i]);
             }
         }
-        for (int i = 0; i < length; ++i) {
+
+        for (auto i = size_t{0}; i < data.strings.size(); ++i) {
             const auto& str = data.strings[i];
             if (strings[i]) mvFree(rdPtr->rHo.hoAdRunHeader->rh4.rh4Mv, strings[i]);
             strings[i] = nullptr;
