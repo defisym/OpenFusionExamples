@@ -8,6 +8,9 @@ import Objects.CExtension;
 import RunLoop.CCreateObjectInfo;
 import Services.CBinaryFile;
 import _DeLib.FiniNative;
+import _DeLib.FileAccess;
+import _DeLib.FusionInput;
+import _DeLib.AndroidFiles;
 import org.json.*;
 import java.util.*;
 import java.io.*;
@@ -31,13 +34,16 @@ public class CRunFini extends CRunExtension {
         catch(JSONException e) { throw new IllegalArgumentException(e); }
     }
     private String str(String op,Object... a) { return (String)call(op,a); }
-    private String writePath(String path) {return new File(path).isAbsolute()?path:new File(MMFRuntime.inst.getFilesDir(),path).getPath();}
-    private String readBytes(String path) throws IOException {
-        String privatePath=writePath(path);
-        CRunApp.HFile file=rh.rhApp.openHFile(new File(privatePath).isFile()?privatePath:path);
-        if(file==null||file.stream==null)throw new IOException("Open INI input");
-        try {ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[16384];int n;while((n=file.stream.read(buffer))!=-1)bytes.write(buffer,0,n);return Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP);}
-        finally {file.close();}
+    private String writePath(String name) throws IOException {
+        if (name.contains("://") && !name.startsWith("file://")) return "";
+        return FileAccess.target(MMFRuntime.inst.getFilesDir(), AndroidFiles.local(name)).getPath();
+    }
+    private String readBytes(String name) throws IOException {
+        try (InputStream stream=AndroidFiles.input(MMFRuntime.inst,FusionInput.opener(rh.rhApp),name)) {
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            FileAccess.copy(stream,bytes);
+            return Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP);
+        }
     }
     private String objectName() {return ho.hoOiList.oilName;}
     @Override public int getNumberOfConditions(){return 4;}

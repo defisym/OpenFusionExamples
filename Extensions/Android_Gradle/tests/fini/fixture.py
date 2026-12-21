@@ -42,7 +42,9 @@ def create(root):
         public abstract boolean condition(int n,Conditions.CCndExtension c);public abstract void action(int n,Actions.CActExtension a);public abstract Expressions.CValue expression(int n);
     }''',
     'android/util/Base64.java':'''package android.util; public class Base64 {public static final int NO_WRAP=2;public static String encodeToString(byte[] b,int flags){return java.util.Base64.getEncoder().encodeToString(b);}}''',
-    'Runtime/MMFRuntime.java':'''package Runtime; public class MMFRuntime {public static MMFRuntime inst=new MMFRuntime();public java.io.File getFilesDir(){return new java.io.File(System.getProperty("java.io.tmpdir"));}}'''
+    'android/net/Uri.java': 'package android.net; public class Uri {public static Uri parse(String s){throw new UnsupportedOperationException();}public String getHost(){return null;}public String getPath(){return null;}}',
+    'android/content/Context.java': 'package android.content; public class Context {public java.io.File getFilesDir(){return null;}public Context getAssets(){return this;}public Context getContentResolver(){return this;}public java.io.InputStream open(String s)throws java.io.IOException{throw new java.io.FileNotFoundException(s);}public java.io.InputStream openInputStream(android.net.Uri u){return null;}}',
+    'Runtime/MMFRuntime.java':'''package Runtime; public class MMFRuntime extends android.content.Context {public static MMFRuntime inst=new MMFRuntime();public java.io.File getFilesDir(){return new java.io.File(System.getProperty("java.io.tmpdir"));}}'''
     }
     for name,text in files.items():
         p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)
