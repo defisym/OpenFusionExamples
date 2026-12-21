@@ -25,19 +25,66 @@ public class CRunFini extends CRunExtension {
     private int localizationFixed;
     private boolean linked;
     private String section="", item="", sectionLoop="", itemLoop="";
-    // The document moves between native states. Never reparse its INI text.
+
+    // Move the live document without serializing it between frames.
     private static final class Saved implements AutoCloseable {
-        long handle = FiniNative.create();
-        Saved(long source) { FiniNative.transfer(source,handle); }
-        public void close() {
-            if (handle != 0) { FiniNative.destroy(handle); handle=0; }
+        private long handle = FiniNative.create();
+
+        Saved(long source) {
+            try {
+                FiniNative.transfer(source, handle);
+            } catch (RuntimeException error) {
+                close();
+                throw error;
+            }
         }
+
+        @Override
+        public void close() {
+            if (handle == 0) return;
+
+            FiniNative.destroy(handle);
+            handle = 0;
+        }
+
         // A weak application key may disappear without a subsequent frame.
-        @Override protected void finalize() throws Throwable {
-            try { close(); } finally { super.finalize(); }
+        @Override
+        protected void finalize() throws Throwable {
+            try {
+                close();
+            } finally {
+                super.finalize();
+            }
         }
     }
-    private static final Map<Object,Map<String,Saved>> saved = new WeakHashMap<>();
+
+    private static final class FrameData {
+        final String[] generation;
+        final Map<String, Saved> documents = new HashMap<>();
+
+        FrameData(CRunApp app) {
+            generation = app.playerNames;
+        }
+    }
+
+    private static final Map<CRunApp, FrameData> saved = new WeakHashMap<>();
+
+    private static FrameData frameData(CRunApp app) {
+        // initGlobal replaces this array on application restart, including in subapps.
+        FrameData data = saved.get(app);
+        if (data != null && data.generation == app.playerNames) return data;
+
+        if (data != null) {
+            for (Saved document : data.documents.values()) {
+                document.close();
+            }
+        }
+
+        data = new FrameData(app);
+        saved.put(app, data);
+        return data;
+    }
+
     public String lastError="";
 
     private Object call(String op, Object... args) {
@@ -61,25 +108,37 @@ public class CRunFini extends CRunExtension {
     @Override public boolean createRunObject(CBinaryFile file,CCreateObjectInfo cob,int version) {
         cf25p=version>=2&&file.readByte()!=0; allowRVforCS=version>=2&&file.readByte()!=0; keep=version>=3&&file.readByte()!=0;
         state=FiniNative.create();
-        if(keep) {
-            Map<String,Saved> data=saved.get(rh.rhApp);
-            if(data!=null)try(Saved previous=data.remove(objectName())) {
-                if(previous!=null)FiniNative.transfer(previous.handle,state);
+        if (keep) {
+            try (Saved previous = frameData(rh.rhApp).documents.remove(objectName())) {
+                if (previous != null) FiniNative.transfer(previous.handle, state);
             }
         }
-        return state!=0;
+
+        return state != 0;
     }
-    @Override public void destroyRunObject(boolean fast) {
-        if(state==0)return;
-        try {call("flush");}catch(RuntimeException e){lastError=e.getMessage();}
+
+    @Override
+    public void destroyRunObject(boolean fast) {
+        if (state == 0) return;
+
         try {
-            if(keep&&(Boolean)call("initialized")) {
-                Map<String,Saved> data=saved.computeIfAbsent(rh.rhApp,k->new HashMap<>());
-                if(!data.containsKey(objectName())) data.put(objectName(),new Saved(state));
-            }
+            call("flush");
+        } catch (RuntimeException error) {
+            lastError = error.getMessage();
         }
-        finally {FiniNative.destroy(state);state=0;}
+
+        try {
+            if (keep && (Boolean) call("initialized")) {
+                Map<String, Saved> documents = frameData(rh.rhApp).documents;
+                String name = objectName();
+                if (!documents.containsKey(name)) documents.put(name, new Saved(state));
+            }
+        } finally {
+            FiniNative.destroy(state);
+            state = 0;
+        }
     }
+
     private CObject object(int fixed) {CObject o=ho.getObjectFromFixed(fixed);return o!=null&&(o.hoFlags&CObject.HOF_DESTROYED)==0?o:null;}
     private CRunFini linkedObject() {CObject o=object(localizationFixed);if(o instanceof CExtension&&((CExtension)o).ext instanceof CRunFini)return (CRunFini)((CExtension)o).ext;return null;}
     @Override public int handleRunObject() {return 0;}

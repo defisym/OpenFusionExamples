@@ -26,7 +26,24 @@ public class IntegrationTest {
         object.destroyRunObject(false);
     }
 
+    static void checkApplicationRestart() {
+        CRunFini first = create();
+        Application.CRunApp app = first.rh.rhApp;
+        act(first, 5, "A", "key", "old");
+        first.destroyRunObject(false);
+
+        // Fusion keeps CRunApp but initGlobal creates a fresh playerNames array.
+        app.playerNames = new String[4];
+
+        CRunFini restarted = new CRunFini();
+        restarted.rh.rhApp = app;
+        check(restarted.createRunObject(new CBinaryFile(1, 1, 1), null, 3), "Restart");
+        check(!cnd(restarted, 3, "A"), "Restart Application must discard saved frame data");
+        restarted.destroyRunObject(false);
+    }
+
     public static void main(String[] args)throws Exception {
+        checkApplicationRestart();
         checkReadOnlyAssets();
 
         long h=FiniNative.create();String text="中文 😀\u0000end";String q=org.json.JSONObject.quote(text);

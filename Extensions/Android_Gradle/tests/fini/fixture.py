@@ -7,6 +7,7 @@ def create(root):
     'RunLoop/CCreateObjectInfo.java': 'package RunLoop; public class CCreateObjectInfo {}',
     'RunLoop/CObjInfo.java':'package RunLoop; public class CObjInfo {public String oilName="Fini";}',
     'Application/CRunApp.java': '''package Application; public class CRunApp {
+        public String[] playerNames = new String[4];
         public class HFile {public java.io.InputStream stream;public void close(){try{stream.close();}catch(java.io.IOException e){throw new RuntimeException(e);}}}
         public HFile openHFile(String path){try{HFile f=new HFile();f.stream=new java.io.FileInputStream(path);return f;}catch(java.io.IOException e){return null;}}
     }''',
