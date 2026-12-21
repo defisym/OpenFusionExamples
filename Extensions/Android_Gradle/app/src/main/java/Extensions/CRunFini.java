@@ -165,7 +165,23 @@ public class CRunFini extends CRunExtension {
         if(!valuesAllowed(o))return "";
         JSONObject data=new JSONObject();data.put("flags",o.rov.rvValueFlags&0xffffffffL);
         JSONArray values=new JSONArray(),strings=new JSONArray();
-        for(int i=0;i<valueCount(o);i++){CValue v=o.rov.getValue(i);JSONObject value=new JSONObject();value.put("type",v.getType()==CValue.TYPE_INT?0:2);value.put("value",v.getType()==CValue.TYPE_INT?(Object)v.getInt():(Object)v.getDouble());values.put(value);}
+
+        for (int i = 0; i < valueCount(o); i++) {
+            CValue v = o.rov.getValue(i);
+            JSONObject value = new JSONObject();
+
+            if (v.getType() == CValue.TYPE_INT) {
+                value.put("type", 0);
+                value.put("value", v.getInt());
+            } else {
+                // JSON cannot carry NaN or infinities as floating-point numbers.
+                value.put("type", 2);
+                value.put("bits", Double.doubleToRawLongBits(v.getDouble()));
+            }
+
+            values.put(value);
+        }
+
         for(int i=0;i<stringCount(o);i++)strings.put(o.rov.getString(i)==null?"":o.rov.getString(i));
         data.put("values",values);data.put("strings",strings);return str("packValues",data);
     }
@@ -174,7 +190,17 @@ public class CRunFini extends CRunExtension {
         JSONObject data=(JSONObject)call("unpackValues",text,valueCount(o),stringCount(o));
         JSONArray values=data.getJSONArray("values"),strings=data.getJSONArray("strings");
         o.rov.rvValueFlags=(int)data.getLong("flags");
-        for(int i=0;i<values.length();i++){JSONObject v=values.getJSONObject(i);if(v.getInt("type")==0)o.rov.getValue(i).forceInt(v.getInt("value"));else o.rov.getValue(i).forceDouble(v.getDouble("value"));}
+
+        for (int i = 0; i < values.length(); i++) {
+            JSONObject value = values.getJSONObject(i);
+            CValue dst = o.rov.getValue(i);
+
+            if (value.getInt("type") == 0)
+                dst.forceInt(value.getInt("value"));
+            else
+                dst.forceDouble(Double.longBitsToDouble(value.getLong("bits")));
+        }
+
         for(int i=0;i<strings.length();i++)o.rov.setString(i,strings.getString(i));
     }
     @Override public void action(int n,CActExtension a) {

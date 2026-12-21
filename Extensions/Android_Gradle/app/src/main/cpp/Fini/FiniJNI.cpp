@@ -82,7 +82,7 @@ Json request(fini::State& state, const std::string& op, const Json& a) {
             if (v.at("type") == 0)
                 data.numbers.emplace_back(v.at("value").get<int32_t>());
             else if (v.at("type") == 2)
-                data.numbers.emplace_back(v.at("value").get<double>());
+                data.numbers.emplace_back(std::bit_cast<double>(v.at("bits").get<int64_t>()));
             else
                 throw std::invalid_argument("Invalid value type");
         }
@@ -96,7 +96,7 @@ Json request(fini::State& state, const std::string& op, const Json& a) {
             if (auto i = std::get_if<int32_t>(&v))
                 out["values"].push_back({{"type", 0}, {"value", *i}});
             else
-                out["values"].push_back({{"type", 2}, {"value", std::get<double>(v)}});
+                out["values"].push_back({{"type", 2}, {"bits", std::bit_cast<int64_t>(std::get<double>(v))}});
         }
         for (auto& str : data.strings)
             out["strings"].push_back(

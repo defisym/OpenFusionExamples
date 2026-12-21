@@ -59,6 +59,19 @@ public class IntegrationTest {
         for(int zip=0;zip<2;zip++){String value=exp(o,9,"text 中文 😀",zip).getString();check(exp(o,10,value,zip).getString().equals("text 中文 😀"),"String codec");}
         CObject object=new CObject();object.hoX=-42;object.hoY=12;object.rov.rvValueFlags=0x80000001;object.rov.rvValues[0].forceDouble(15.25);object.rov.rvValues[1].forceInt(-2);object.rov.rvStrings[0]="你好 😀";o.ho.objects.put(123,object);
         String values=exp(o,5,123).getString(),position=exp(o,6,123).getString();object.hoX=0;object.hoY=0;object.rov.rvStrings[0]="changed";act(o,13,123,values);act(o,14,123,position);check(object.hoX==-42&&object.hoY==12&&object.rov.rvStrings[0].equals("你好 😀")&&object.rov.rvValueFlags==0x80000001,"Object restore");
+
+        long[] patterns = {0x7ff0000000000000L, 0xfff0000000000000L, 0x7ff8000000000042L,
+                           0x8000000000000000L, 0x3ff0000000000001L};
+        for (long bits : patterns) {
+            object.rov.rvValues[0].forceDouble(Double.longBitsToDouble(bits));
+            String packed = exp(o, 5, 123).getString();
+
+            object.rov.rvValues[0].forceInt(0);
+            act(o, 13, 123, packed);
+            check(Double.doubleToRawLongBits(object.rov.rvValues[0].getDouble()) == bits,
+                  "Preserve double bits through JNI");
+        }
+
         Path file=Files.createTempFile("fini-jni",".ini");Path local=Files.createTempFile("fini-local",".ini");
         act(o,3,file.toString(),"密码 😀");act(o,2,file.toString(),"密码 😀");check(exp(o,1,"A","key").getString().equals("你好 😀"),"Encrypted file");act(o,10,file.toString(),"密码 😀");act(o,11);
         Files.write(local,"[zh]\n你好 😀=翻译\n".getBytes("UTF-8"));act(o,16,local.toString(),"");act(o,17,"zh");check(exp(o,1,"A","key").getString().equals("翻译"),"Localization file");
