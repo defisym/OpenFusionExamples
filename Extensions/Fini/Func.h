@@ -2,26 +2,18 @@
 #include "../_DeLib/EventFiles.h"
 #include "IniCore.h"
 
-inline bool LoadFile(LPINI pIni,LPCTSTR pFilePath,LPCTSTR pKey) {
+inline bool LoadFile(LPINI pIni, LPCTSTR pFilePath, LPCTSTR pKey) {
 	pFilePath = ofe::files::localPath(pFilePath);
-	auto ret = SI_OK;
+	if (StrEmpty(pKey)) return pIni->LoadFile(pFilePath) == SI_OK;
 
-	//Key has value, try to Decry
-	if (!StrEmpty(pKey)) {
-		Encryption Decrypt;
-		Decrypt.GenerateKey(pKey);
+	auto decrypt = Encryption{};
+	decrypt.GenerateKey(pKey);
 
-		Decrypt.OpenFile(pFilePath);
-		Decrypt.Decrypt();
+	if (!decrypt.OpenFile(pFilePath) || !decrypt.Decrypt()) return false;
 
-		ret = pIni->LoadData(Decrypt.GetOutputStr(), Decrypt.GetOutputStrLength());
-		Decrypt.ReleaseOutputStr();
-	}
-	else {
-		ret = pIni->LoadFile(pFilePath);
-	}
-
-	return ret == SI_OK;
+	// A successfully decrypted INI may contain zero bytes.
+	const auto data = reinterpret_cast<const char*>(decrypt.GetOutputData());
+	return pIni->LoadData(data, decrypt.GetOutputDataLength()) == SI_OK;
 }
 
 inline bool SaveFile(LPINI pIni, const wchar_t* pFilePath, const wchar_t* pKey) {
