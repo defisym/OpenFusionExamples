@@ -16,7 +16,7 @@
 #import "../../../_DeLib/EventFiles.h"
 
 static std::string utf8(NSString* s) {
-    if (!s)
+    if (!s.length)
         return {};
     NSData* d = [s dataUsingEncoding:NSUTF8StringEncoding];
     fini::requireValid(d != nil, "Invalid Unicode string");
@@ -26,6 +26,28 @@ static NSString* ns(const std::string& s) {
     return [[[NSString alloc] initWithBytes:s.data() length:s.size()
                                    encoding:NSUTF8StringEncoding] autorelease];
 }
+
+// The exporter ends its read scope before a later manual or automatic save.
+static void writeDocument(fini::Document& ini, const fini::Text& target, const fini::Text& key) {
+    NSString* name = ns(target);
+    NSURL* url = nil;
+    if ([name hasPrefix:@"file://"])
+        url = [NSURL URLWithString:name];
+    else if ([name containsString:@"File Provider Storage"])
+        url = [NSURL fileURLWithPath:name];
+    else
+        return fini::writeDocument(ini, target, key);
+
+    fini::requireValid(url.isFileURL && url.path.length, "Invalid file URL");
+    const BOOL scoped = [url startAccessingSecurityScopedResource];
+    @try {
+        fini::writeDocument(ini, utf8(url.path), key);
+    } @finally {
+        if (scoped)
+            [url stopAccessingSecurityScopedResource];
+    }
+}
+
 static void replace(NSString*& dst, NSString* src) {
     [src retain];
     [dst release];
@@ -72,7 +94,7 @@ static NSMutableDictionary* frameDocuments(CRunApp* app) {
     sectionLoop = [@"" retain];
     itemLoop = [@"" retain];
     try {
-        finiState = new fini::State(fini::writeDocument);
+        finiState = new fini::State(::writeDocument);
         if (keep) {
             auto data = frameDocuments(rh->rhApp);
             auto value = (OFEFiniDocument*)[data objectForKey:ho->hoOiList->oilName];
@@ -132,12 +154,18 @@ static NSMutableDictionary* frameDocuments(CRunApp* app) {
     return 0;
 }
 - (std::string)writePath:(NSString*)path {
+    if ([path hasPrefix:@"file://"])
+        return utf8(path);
+
     return utf8(ofe::files::writePath(rh->rhApp, path));
 }
 - (std::string)readBytes:(NSString*)path {
     // Exporter resolver handles bundled resources as well as sandbox files.
     NSData* bytes = ofe::files::read(rh->rhApp, path, nullptr);
     fini::requireValid(bytes != nil, "Open INI input");
+    if (!bytes.length)
+        return {};
+
     return std::string((const char*)[bytes bytes], [bytes length]);
 }
 - (BOOL)condition:(int)n withCndExtension:(CCndExtension*)c {
@@ -211,7 +239,8 @@ static NSMutableDictionary* frameDocuments(CRunApp* app) {
     if (!finiState)
         return;
     auto s = [&](int i) { return utf8([a getParamExpString:rh withNum:i]); };
-    auto f = [&](int i) { return [a getParamFilename2:rh withNum:i]; };
+    // Reading another expression may reuse Fusion's temporary string.
+    auto f = [&](int i) { return [[[a getParamFilename2:rh withNum:i] copy] autorelease]; };
     auto integer = [&](int i) { return [a getParamExpression:rh withNum:i]; };
     try {
         auto& state = [self state];
