@@ -2,7 +2,6 @@
 #include <array>
 #include <bit>
 #include <variant>
-#include <cmath>
 #include <cstdint>
 #include <format>
 #include <memory>
@@ -154,7 +153,6 @@ inline Values unpackValues(const std::string& text, size_t numbers, size_t strin
             data.numbers.emplace_back(static_cast<int32_t>(low));
         else {
             auto value = std::bit_cast<double>(uint64_t(low) | (uint64_t(high) << 32));
-            requireValid(std::isfinite(value), "Nonfinite value");
             data.numbers.emplace_back(value);
         }
     }

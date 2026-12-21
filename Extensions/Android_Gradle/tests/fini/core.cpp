@@ -84,6 +84,15 @@ int main() {
                  "Flags LE");
     rejects([&] { fini::unpackValues(encoded, 3, 2); });
     rejects([&] { fini::unpackValues(encoded.substr(4), 2, 2); });
+
+    const auto infinity = std::numeric_limits<double>::infinity();
+    const auto nan = std::bit_cast<double>(uint64_t{0x7ff8000000000042});
+    const auto special = fini::Values{0, {infinity, -infinity, nan}, {}};
+
+    const auto packed = fini::packValues(special);
+    const auto unpacked = fini::unpackValues(packed, special.numbers.size(), 0);
+    requireValid(fini::packValues(unpacked) == packed, "Preserve infinity signs and NaN payload");
+
     state.localizeFrom("[zh]\n中文 😀 = 本地文本\n");
     state.language = "zh";
     requireValid(state.get("mixed", "value") == "本地文本", "Localization");
