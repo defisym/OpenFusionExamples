@@ -20,7 +20,7 @@ RULES='-keep class Extensions.CRunFini { *; }\n-keep class _DeLib.FiniNative { *
 
 def source_files():
     changed=['iOS/Files/FusionFiles.h','_DeLib/EventFiles.h','_DeLib/FileAccess.h','Fini/IniCore.h','Fini/IniStorage.h','Fini/Main.h','Fini/Localization.h','Fini/Runtime.cpp','Fini/Func.h','Fini/Main.cpp','Android_Gradle/app/src/main/cpp/Fini/CMakeLists.txt','Android_Gradle/Fini-JNI.md','Android_Gradle/tests/fini/ACE.csv','Android_Gradle/cmake/Fini/toolchain.json','iOS/Fini/build.py','_Script/Encryption/prepare_openssl.py','Android_Gradle/app/src/main/cpp/Encryption/CMakeLists.txt','iOS/Encryption/build.py','Android_Gradle/cmake/Encryption/android_runtime.py','_Script/Encryption/README.md','Android_Gradle/cmake/Encryption/README.md','iOS/Encryption/README.md','iOS/Tools/apple_artifacts.py',
-        '_3rdLib/Base64.h','_3rdLib/Compress/zlibInterface.h','_3rdLib/Compress/zlib/zlib.h','_3rdLib/Compress/zlib/zconf.h','_3rdLib/simpleini/SimpleIni.h','_3rdLib/nlohmann/single_include/nlohmann/json.hpp',
+        '_3rdLib/Base64.h','_3rdLib/simpleini/SimpleIni.h','_3rdLib/nlohmann/single_include/nlohmann/json.hpp',
         '_DeLib/PathUtilities.h','_DeLib/GeneralMacros.h','_DeLib/StringTraits.h','_DeLib/StrNum.h','_DeLib/StringUtilities.h','_DeLib/ArithmeticTraits.h','_DeLib/UnicodeConversion.h','_DeLib/Encryption/Core.h','_DeLib/Encryption/KeyGen.h','_DeLib/Encryption/CAPI.h','_DeLib/Encryption/CAPI.cpp',
         'Android_Gradle/cmake/Fini/CMakeLists.txt','Android_Gradle/app/src/main/cpp/Fini/FiniJNI.cpp',
         'iOS/Fini/Runtime/CRunFini.h','iOS/Fini/Runtime/CRunFini.mm','_Script/Fini.py','_Script/Fini.bat','_Script/FiniNativeTools.py','_Script/FiniIOS.py','iOS/Tools/make_ext.py','iOS/Tools/xcode_project.py']
@@ -42,7 +42,7 @@ def package(destination,abi_dirs,include_sources=True,licenses=None):
         # Owned code and third-party license material only, never the exporter SDK.
         for relative in ('LICENSE','LICENSE.md','LICENSE.txt'):
             if (REPO/relative).is_file():payload['source/'+relative]=(REPO/relative).read_bytes()
-        for folder in ('_3rdLib/simpleini','_3rdLib/nlohmann','_3rdLib/Compress/zlib'):
+        for folder in ('_3rdLib/simpleini','_3rdLib/nlohmann'):
             for path in (EXT/folder).glob('*'):
                 if path.is_file() and ('license' in path.name.lower() or path.name=='README'):
                     payload['source/Extensions/'+str(path.relative_to(EXT))]=path.read_bytes()

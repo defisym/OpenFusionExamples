@@ -13,7 +13,7 @@ Android uses `CRunFini.java` -> `FiniNative.java` -> JNI `libfini.so` -> the sha
 C++ implementation. Java handles only Fusion parameters, runtime objects, events,
 file/resource resolution and lifecycle. INI storage remains SimpleIni. Windows
 and mobile share `Fini/IniCore.h`; native codecs reuse `_3rdLib/Base64.h`,
-`Compress/zlibInterface.h`, `_DeLib/StrNum.h`, and the existing
+`zlib.h`, `_DeLib/StrNum.h`, and the existing
 `Encryption/Core.h` + `Encryption/KeyGen.h`. There is no Java encryption or INI engine.
 JNI native objects have validated registry handles and explicit, idempotent cleanup.
 Requests belong to Fusion's runtime thread. Java UTF-16 is converted explicitly,
@@ -57,9 +57,10 @@ Shared changes in the PR for author review:
   Fusion object access and event delivery stay in each platform adapter.
 - Narrowed `StrNum.h`'s include from the umbrella to its actual StringUtilities
   dependency so native builds do not require iconv for numeric parsing.
-- Narrowed zlibInterface's include to PathUtilities, guarded MSVC linker pragmas,
-  and added an optional output bound plus zero-size/growth checks. The existing
-  four-argument API remains valid; mobile sets a 64 MiB decompression limit.
+- The shared core uses the zlib API directly. Android links ZLIB::ZLIB from
+  the NDK and iOS links libz from the SDK. Mobile limits decompression to 64 MiB.
+  Windows builds static zlib with CMake through _3rdLib/Zlib-build/Zlib.props.
+  The first build downloads the pinned source archive and verifies its SHA-256.
 
 Intentional defensive differences: uninitialized access is safe; malformed
 Base64/object data produces an empty/false result and Android `lastError` (iOS

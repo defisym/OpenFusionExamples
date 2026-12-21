@@ -20,6 +20,7 @@ if(FINI_BUILD_TESTS)
     add_test(NAME fini_core COMMAND fini_tests)
     # The shared state has no JNI, JSON or encryption linkage.
     add_executable(fini_default_ini ../../../../../tests/fini/default_ini.cpp)
+    target_link_libraries(fini_default_ini PRIVATE ZLIB::ZLIB)
     target_compile_features(fini_default_ini PRIVATE cxx_std_20)
     target_include_directories(fini_default_ini PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../../../../_DeLib" "${CMAKE_CURRENT_LIST_DIR}/../../../../../../Fini")
     add_test(NAME fini_default_ini COMMAND fini_default_ini)

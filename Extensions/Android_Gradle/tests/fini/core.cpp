@@ -60,6 +60,9 @@ int main() {
     requireValid(fini::unbase64("AAECA/8=") == std::string("\0\1\2\3\xff", 5), "Base64 binary known answer");
     rejects([] { fini::unbase64("bad"); });
     rejects([] { fini::unbase64("ab=="); });
+    requireValid(fini::decode(fini::encode("", true), true).empty(), "Compressed empty INI");
+    requireValid(fini::decode("eJyLdozlqrA1NOUCAAxeAik=", true) == "[A]\nx=15\n", "Legacy zlib data");
+
     rejects([] { fini::decompress(""); });
     rejects([] { fini::decompress("invalid"); });
     auto zipped = fini::compress(std::string(100000, 'a'));

@@ -13,7 +13,7 @@
 #include "../_3rdLib/simpleini/SimpleIni.h"
 #include "../_DeLib/StrNum.h"
 #include "../_3rdLib/Base64.h"
-#include "../_3rdLib/Compress/zlibInterface.h"
+#include <zlib.h>
 
 namespace fini {
 #if defined(_UNICODE) && !defined(SI_NO_CONVERSION)
@@ -38,20 +38,46 @@ inline std::string unbase64(const std::string& text) {
     return std::string(bytes.begin(), bytes.end());
 }
 inline std::string compress(const std::string& data) {
-    std::string out;
-    requireValid(ZLIBI_Compress(data, out), "Compress failed");
+    requireValid(data.size() <= (std::numeric_limits<uLong>::max)(), "Input too large");
+    const auto size = static_cast<uLong>(data.size());
+    auto length = compressBound(size);
+    requireValid(length >= size, "Compressed buffer too large");
+
+    auto out = std::string(length, '\0');
+    const auto result = ::compress(reinterpret_cast<Bytef*>(out.data()), &length,
+                                   reinterpret_cast<const Bytef*>(data.data()), size);
+    requireValid(result == Z_OK, "Compress failed");
+
+    out.resize(length);
     return out;
 }
+
 inline std::string decompress(const std::string& data) {
-    // Preserve the Windows extension's limit. Constrain expansion on phones.
+    constexpr auto maxSize = (std::numeric_limits<uLong>::max)();
+    requireValid(!data.empty() && data.size() <= maxSize, "Invalid zlib input");
+
 #ifdef _WIN32
-    constexpr size_t limit = (std::numeric_limits<size_t>::max)();
+    constexpr auto limit = maxSize;
 #else
-    constexpr size_t limit = 64 * 1024 * 1024;
+    constexpr auto limit = uLong{64 * 1024 * 1024};
 #endif
-    std::string out;
-    requireValid(ZLIBI_UnCompress(data.data(), data.size(), out, 4, limit), "Invalid or oversized zlib data");
-    return out;
+    const auto size = static_cast<uLong>(data.size());
+    auto capacity = size > limit / 4 ? limit : size * 4;
+    auto out = std::string();
+
+    while (true) {
+        out.resize(capacity);
+        auto length = capacity;
+        const auto result = ::uncompress(reinterpret_cast<Bytef*>(out.data()), &length,
+                                         reinterpret_cast<const Bytef*>(data.data()), size);
+        if (result == Z_OK) {
+            out.resize(length);
+            return out;
+        }
+
+        requireValid(result == Z_BUF_ERROR && capacity < limit, "Invalid or oversized zlib data");
+        capacity = capacity > limit / 2 ? limit : capacity * 2;
+    }
 }
 
 inline std::string encode(const std::string& bytes, bool zipped) {
