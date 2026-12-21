@@ -1,7 +1,9 @@
 #pragma once
+#include "../_DeLib/EventFiles.h"
 #include "IniCore.h"
 
 inline bool LoadFile(LPINI pIni,LPCTSTR pFilePath,LPCTSTR pKey) {
+	pFilePath = ofe::files::localPath(pFilePath);
 	auto ret = SI_OK;
 
 	//Key has value, try to Decry
@@ -23,6 +25,7 @@ inline bool LoadFile(LPINI pIni,LPCTSTR pFilePath,LPCTSTR pKey) {
 }
 
 inline bool SaveFile(LPINI pIni, const wchar_t* pFilePath, const wchar_t* pKey) {
+	pFilePath = ofe::files::writePath(pFilePath);
 	auto ret = true;
 
 	//Key has value, try to Encry

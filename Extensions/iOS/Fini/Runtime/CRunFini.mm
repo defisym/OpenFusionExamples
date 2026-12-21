@@ -12,7 +12,7 @@
 #import "CRMvt.h"
 #import "CRCom.h"
 #include "../../../Fini/IniStorage.h"
-#import "../../Files/FusionFiles.h"
+#import "../../../_DeLib/EventFiles.h"
 
 static std::string utf8(NSString* s) {
     if (!s)
@@ -120,11 +120,11 @@ static NSMapTable* stashed;
     return 0;
 }
 - (std::string)writePath:(NSString*)path {
-    return utf8(ofe::apple::writePath(rh->rhApp, path));
+    return utf8(ofe::files::writePath(rh->rhApp, path));
 }
 - (std::string)readBytes:(NSString*)path {
     // Exporter resolver handles bundled resources as well as sandbox files.
-    NSData* bytes = ofe::apple::read(rh->rhApp, path, nullptr);
+    NSData* bytes = ofe::files::read(rh->rhApp, path, nullptr);
     fini::requireValid(bytes != nil, "Open INI input");
     return std::string((const char*)[bytes bytes], [bytes length]);
 }
