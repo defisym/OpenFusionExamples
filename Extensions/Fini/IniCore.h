@@ -219,17 +219,17 @@ class State {
     }
     void load(const std::string& data) {
         beginLoad();
-        ini->LoadData(data.data(), data.size());
+        requireValid(ini->LoadData(data.data(), data.size()) >= 0, "Parse INI");
     }
     void loadEncoded(const std::string& data, bool zipped) {
         beginLoad();
         auto bytes = decode(data, zipped);
-        ini->LoadData(bytes.data(), bytes.size());
+        requireValid(ini->LoadData(bytes.data(), bytes.size()) >= 0, "Parse INI");
     }
     void localizeFrom(const std::string& data) {
         localization.Reset();
         localization.SetUnicode();
-        localization.LoadData(data.data(), data.size());
+        requireValid(localization.LoadData(data.data(), data.size()) >= 0, "Parse localization INI");
     }
     std::string save() const {
         std::string out;

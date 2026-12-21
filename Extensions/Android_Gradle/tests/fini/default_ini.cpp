@@ -33,6 +33,30 @@ int main() {
     state.erase(L"copy", L"");
     fini::requireValid(!state.hasSection(L"copy"), "delete section");
     state.release();
+
+    state.load("");
+    state.loadEncoded("", false);
+    state.loadEncoded(fini::encode("", true), true);
+    state.localizeFrom("");
+    fini::requireValid(state.ini && state.save().empty() && !state.modified, "empty INI is valid");
+
+    const auto invalid = std::string("[A]\nx=\xff\n");
+    const auto expectFailure = [](auto load) {
+        try {
+            load();
+        } catch (const std::runtime_error&) {
+            return;
+        }
+
+        throw std::runtime_error("Expected SimpleIni conversion failure");
+    };
+
+    expectFailure([&] { state.load(invalid); });
+    expectFailure([&] { state.loadEncoded(fini::encode(invalid, false), false); });
+    expectFailure([&] { state.loadEncoded(fini::encode(invalid, true), true); });
+    expectFailure([&] { state.localizeFrom(invalid); });
+
+    state.release();
     state.flush();
     return writes == 1 ? 0 : 1;
 }
