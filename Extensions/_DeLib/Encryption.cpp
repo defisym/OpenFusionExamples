@@ -112,6 +112,7 @@ bool Encryption::OpenFile(const wchar_t* file) {
         input_ = std::move(next);
         return true;
     } catch (const encryption::Error&) { return false; }
+    catch (const ofe::files::FileError&) { return false; }
     catch (const std::filesystem::filesystem_error&) { return false; }
 }
 
@@ -130,6 +131,7 @@ bool Encryption::SaveFile(const wchar_t* file, std::uint8_t* buffer, std::uint32
         const bool closed = std::fclose(output) == 0;
         return written && closed;
     } catch (const encryption::Error&) { return false; }
+    catch (const ofe::files::FileError&) { return false; }
     catch (const std::filesystem::filesystem_error&) { return false; }
 }
 
@@ -184,6 +186,7 @@ bool Encryption::process_file(const wchar_t* file, encryption::Mode mode, const 
 
         return store(output_, result.data(), result.size());
     } catch (const encryption::Error&) { return false; }
+    catch (const ofe::files::FileError&) { return false; }
     catch (const std::filesystem::filesystem_error&) { return false; }
 }
 

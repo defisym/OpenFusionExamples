@@ -23,6 +23,7 @@
 #include <vector>
 
 #include <openssl/evp.h>
+#include "../FileAccess.h"
 
 namespace encryption {
 
@@ -252,91 +253,28 @@ inline Bytes transform_blocks(const KeyIv& material, Mode mode, const Byte* inpu
     return output;
 }
 
-// Sources must support concurrent read_at calls if shared between decoders.
-class RandomAccessSource {
-public:
-
-    virtual ~RandomAccessSource() = default;
-    virtual std::uint64_t size() const = 0;
-    virtual std::size_t read_at(std::uint64_t offset, Byte* output, std::size_t capacity) = 0;
-
-    void read_exact(std::uint64_t offset, Byte* output, std::size_t size) {
-        while (size) {
-            const auto count = read_at(offset, output, size);
-            require(count != 0 && count <= size, ErrorCode::io, "Truncated source");
-            offset += count; output += count; size -= count;
-        }
-    }
-};
-
-class FileSource final : public RandomAccessSource {
-    struct Close { void operator()(FILE* p) const { std::fclose(p); } };
-    std::unique_ptr<FILE, Close> file_;
-    std::uint64_t size_ = 0;
-    std::mutex mutex_;
-
-    static int seek(FILE* file, std::int64_t offset, int whence) {
-#ifdef _WIN32
-        return _fseeki64(file, offset, whence);
-#else
-        static_assert(sizeof(off_t) >= 8, "Build with _FILE_OFFSET_BITS=64");
-        return fseeko(file, static_cast<off_t>(offset), whence);
-#endif
-    }
-
-public:
-
-    explicit FileSource(const std::filesystem::path& path) {
-#ifdef _WIN32
-        file_.reset(_wfopen(path.c_str(), L"rb"));
-#else
-        file_.reset(std::fopen(path.c_str(), "rb"));
-#endif
-        require(file_ != nullptr, ErrorCode::io, "Open asset");
-        require(seek(file_.get(), 0, SEEK_END) == 0, ErrorCode::io, "Seek asset");
-#ifdef _WIN32
-        const auto size = _ftelli64(file_.get());
-#else
-        const auto size = ftello(file_.get());
-#endif
-        require(size >= 0, ErrorCode::io, "Get asset size");
-        size_ = static_cast<std::uint64_t>(size);
-    }
-
-    std::uint64_t size() const override { return size_; }
-
-    std::size_t read_at(std::uint64_t offset, Byte* output, std::size_t capacity) override {
-        require(offset <= size_, ErrorCode::argument, "Source offset beyond EOF");
-        if (capacity == 0) return 0;
-        require(output != nullptr, ErrorCode::argument, "Null source output");
-        const auto count = static_cast<std::size_t>((std::min)(size_ - offset,
-                                        static_cast<std::uint64_t>(capacity)));
-        if (!count) return 0;
-
-        std::lock_guard<std::mutex> lock(mutex_);
-        require(seek(file_.get(), static_cast<std::int64_t>(offset), SEEK_SET) == 0,
-                ErrorCode::io, "Seek asset");
-        const auto read = std::fread(output, 1, count, file_.get());
-        require(!std::ferror(file_.get()), ErrorCode::io, "Read asset");
-        return read;
-    }
-};
+using RandomAccessSource = ofe::files::RandomAccessSource;
+using FileSource = ofe::files::FileSource;
 
 // Pull-style, independently seekable CBC view for FFmpeg/other decoders.
 // Only the last block is read on construction (padding/size), then a bounded
 // 64 KiB window as requested. CBC has no authenticity; padding is not a MAC.
 class DecryptReader {
     std::shared_ptr<RandomAccessSource> source_;
+    void read_exact(std::uint64_t offset, Byte* output, std::size_t length) {
+        try { source_->read_exact(offset, output, length); }
+        catch (const ofe::files::FileError&) { throw Error(ErrorCode::io, "Read ciphertext"); }
+    }
     KeyIv material_;
     std::uint64_t size_ = 0, position_ = 0, window_start_ = 0;
     Bytes window_;
 
     Bytes decrypt_range(std::uint64_t start, std::size_t length, bool final) {
         auto material = material_;
-        if (start) source_->read_exact(start - 16, material.iv.data(), 16);
+        if (start) read_exact(start - 16, material.iv.data(), 16);
 
         Bytes encrypted(length), plain(length);
-        source_->read_exact(start, encrypted.data(), length);
+        read_exact(start, encrypted.data(), length);
         detail::CbcBlocks cipher(material, Mode::decrypt);
         cipher.process(encrypted.data(), length, plain.data());
 
