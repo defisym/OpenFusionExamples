@@ -23,6 +23,9 @@ class PublisherTest(unittest.TestCase):
         for name in ('IniCore.h','IniStorage.h','Main.cpp','Runtime.cpp'):
             self.assertIn(repo/'Extensions/Fini'/name,sources)
 
+        for header in ('_DeLib/EventFiles.h', '_DeLib/FileAccess.h', 'iOS/Files/FusionFiles.h'):
+            self.assertIn(repo / 'Extensions' / header, sources)
+
     def test_owned_ios_source_inventory_excludes_local_sdk_project(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);private=root/'iOS/Fini/SDK/Private.xcodeproj/project.pbxproj';private.parent.mkdir(parents=True);private.write_text('private export fixture')
