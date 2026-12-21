@@ -101,7 +101,7 @@ Outputs:
 - `Extensions/Fini/ToInstall/Files/Data/Runtime/Android/Fini.zip`
 - `Extensions/Fini_Release.zip`
 
-The runtime ZIP owns the two Java classes, each selected ABI's libfini.so,
+The runtime ZIP includes the Fini Java classes and shared file adapters, each selected ABI's libfini.so,
 additive JNI/R8 rules and the plugin's source/license material. It carries a
 manifest dependency on OFEEncryption/1, not a private crypto or STL implementation.
 The separate common package is
@@ -115,7 +115,10 @@ NDK discovery/preparation follows FTW's workflow: explicit paths, SDK environmen
 variables and local.properties, platform defaults, SDK/VS/PATH CMake/Ninja, then
 sdkmanager for missing pinned components. If Command-line Tools are absent, the
 publisher can fetch the pinned revision using Google metadata and its checksum.
-Run `Fini.py --prepare-only` to verify tool readiness. Existing SDK licenses are
+Run `Fini.py --prepare-only` to verify tool readiness without installing or updating
+runtime packages. Android publication stages the plugin and common packages before
+checking exported-project conflicts and replacing published files. The release ZIP
+includes Apple packages only when the current Mac handoff passes validation. Existing SDK licenses are
 respected; first-time installations need the SDK's license setup. Build logs and
 Android user caches stay under work/. On Unix, absent target OpenSSL prefixes are
 prepared from pinned source by the common library's script. Native Windows builds

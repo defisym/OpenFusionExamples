@@ -22,8 +22,9 @@ def validate_elf(path,abi):
     if not loads:raise RuntimeError(f'ELF has no load segments: {path}')
 
 
-def publish(abi_dirs,licenses):
-    destination=Path(__file__).resolve().parent/'ToInstall/OFEEncryption.zip'
+def publish(abi_dirs, licenses, destination=None):
+    if destination is None:
+        destination = Path(__file__).resolve().parent / 'ToInstall/OFEEncryption.zip'
     destination.parent.mkdir(parents=True,exist_ok=True)
     payload=dict(licenses)
     encryption=EXT/'_DeLib/Encryption'
@@ -54,11 +55,17 @@ def install_once(archive,project):
         manifest=json.loads(zipped.read('OFEEncryption-manifest.json'))
         if manifest.get('runtime')!='OFEEncryption' or manifest.get('abiVersion')!=1:
             raise RuntimeError('Unsupported shared encryption runtime package')
-        for name in zipped.namelist():
-            if not name.startswith('app/src/main/jniLibs/'):continue
-            parts=Path(name).parts
-            if len(parts)!=6 or parts[4] not in ABIS or parts[5] not in ('libofe_encryption.so','libc++_shared.so'):
-                raise RuntimeError('Unexpected common runtime path: '+name)
+        abis = manifest.get('abis', [])
+        if not abis or not set(abis).issubset(ABIS) or len(abis) != len(set(abis)):
+            raise RuntimeError('Invalid shared runtime ABI list')
+
+        expected = {f'app/src/main/jniLibs/{abi}/{library}'
+                    for abi in abis for library in ('libofe_encryption.so', 'libc++_shared.so')}
+        native = [name for name in zipped.namelist() if name.startswith('app/src/main/jniLibs/')]
+        if len(native) != len(expected) or set(native) != expected:
+            raise RuntimeError('Incomplete or unexpected shared runtime libraries')
+
+        for name in native:
             data=zipped.read(name)
             if hashlib.sha256(data).hexdigest()!=manifest['sha256'].get(name):
                 raise RuntimeError('Common runtime hash mismatch: '+name)

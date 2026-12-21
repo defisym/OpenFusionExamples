@@ -1,5 +1,7 @@
 """Synthetic ELF fixtures test validation/ownership, never serve as release binaries."""
 import importlib.util,struct,tempfile,unittest,zipfile,io
+import json
+import sys
 from pathlib import Path
 from unittest.mock import patch
 repo=Path(__file__).resolve().parents[4]
@@ -39,4 +41,66 @@ class PublisherTest(unittest.TestCase):
                 binary.write_bytes(data)
                 with self.assertRaises(RuntimeError):publisher.package(output,{'arm64-v8a':root},False)
                 self.assertEqual(output.read_bytes(),b'old output')
+    def test_prepare_only_does_not_publish(self):
+        with tempfile.TemporaryDirectory() as temp:
+            args = ['Fini.py', '--prepare-only', '--build', temp]
+            tools = {key: key for key in ('sdk', 'ndk', 'cmake', 'ninja')}
+            with patch.object(sys, 'argv', args), patch.object(publisher, 'prepare_apple') as apple:
+                with patch.object(publisher.FiniNativeTools, 'prepare', return_value=tools):
+                    publisher.main()
+                apple.assert_not_called()
+
+    def test_incomplete_shared_archive_does_not_install(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'app').mkdir()
+            archive = root / 'common.zip'
+            manifest = dict(runtime='OFEEncryption', abiVersion=1, abis=['arm64-v8a'], sha256={})
+            with zipfile.ZipFile(archive, 'w') as zipped:
+                zipped.writestr('OFEEncryption-manifest.json', json.dumps(manifest))
+
+            with self.assertRaisesRegex(RuntimeError, 'Incomplete'):
+                publisher.encryption_runtime.install_once(archive, root)
+            self.assertFalse((root / 'app/src').exists())
+
+    def test_conflicting_runtime_preserves_published_packages(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            plugin = root / 'Fini/ToInstall/Files/Data/Runtime/Android/Fini.zip'
+            shared = root / 'Android_Gradle/cmake/Encryption/ToInstall/OFEEncryption.zip'
+            release = root / 'Fini_Release.zip'
+            for path in (plugin, shared, release):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'previous')
+
+            project = root / 'export'
+            installed = project / 'app/src/main/jniLibs/arm64-v8a/libc++_shared.so'
+            installed.parent.mkdir(parents=True)
+            installed.write_bytes(b'conflict')
+            for name in ('libfini.so', 'libofe_encryption.so', 'libc++_shared.so'):
+                (root / name).write_bytes(elf())
+
+            stages = {'arm64-v8a': root}
+            with patch.object(publisher, 'EXT', root), patch.object(publisher, 'source_files', return_value=[]):
+                with self.assertRaisesRegex(RuntimeError, 'Conflicting'):
+                    publisher.publish_android(stages, stages, {}, None, project)
+
+            for path in (plugin, shared, release):
+                self.assertEqual(path.read_bytes(), b'previous')
+            self.assertFalse(installed.with_name('libofe_encryption.so').exists())
+
+    def test_release_excludes_unverified_apple_packages(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            runtime = root / 'Fini/ToInstall/Files/Data/Runtime'
+            (runtime / 'iPhone').mkdir(parents=True)
+            stale = runtime / 'iPhone/Fini.ext'
+            stale.write_bytes(b'old')
+            with patch.object(publisher, 'EXT', root):
+                publisher.publish_release({runtime / 'Android/Fini.zip': b'new'})
+            with zipfile.ZipFile(root / 'Fini_Release.zip') as archive:
+                self.assertEqual(archive.namelist(), ['Data/Runtime/Android/Fini.zip'])
+                self.assertEqual(archive.read('Data/Runtime/Android/Fini.zip'), b'new')
+            self.assertEqual(stale.read_bytes(), b'old')
+
 if __name__=='__main__':unittest.main()

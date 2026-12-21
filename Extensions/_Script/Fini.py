@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Single-entry Fini Android publisher. Fusion exports use default Gradle templates."""
-import argparse,hashlib,io,json,os,platform,shutil,struct,subprocess,tempfile,zipfile,sys,traceback
+import argparse,hashlib,io,json,os,shutil,subprocess,tempfile,zipfile,sys,traceback
 from pathlib import Path
 REPO=Path(__file__).resolve().parents[2]
 EXT=REPO/'Extensions';JAVA=EXT/'Android_Gradle/app/src/main/java'
@@ -59,13 +59,13 @@ def package(destination,abi_dirs,include_sources=True,licenses=None):
         if Path(temporary).exists():Path(temporary).unlink()
 
 
-def sync_apple(fusion=None):
+def prepare_apple(fusion=None):
     plugin=apple_artifacts.validate(EXT/'iOS/Fini/Prebuilt','Fini')
     common=apple_artifacts.validate(EXT/'iOS/Encryption/Prebuilt','OFEEncryption')
     if plugin and not common:raise ValueError('Fini Apple handoff requires the separately committed common encryption artifact')
     if not plugin and not common:
         print('Apple libraries not staged yet; build/push on Mac, then pull and rebuild on Windows.')
-        return []
+        return {}
     if fusion and not (fusion/'Data/Runtime/iPhone').is_dir():raise ValueError('Fusion iPhone runtime directory is missing; set FusionRoot to the installed Fusion directory')
     scratch=REPO/'work';scratch.mkdir(exist_ok=True)
     prepared=[]
@@ -82,11 +82,62 @@ def sync_apple(fusion=None):
             prepared.append((path,staged.read_bytes()))
             extension=path.with_name('Fini.ext');staged=temp/extension.name
             FiniIOS.write(plugin,staged);prepared.append((extension,staged.read_bytes()))
-    for path,data in prepared:
-        apple_artifacts.atomic_write(path,data)
-        if fusion:apple_artifacts.atomic_write(fusion/'Data/Runtime/iPhone'/path.name,data)
-        print('Updated pulled Apple package:',path)
-    return [path for path,_ in prepared]
+    outputs = dict(prepared)
+    if fusion:
+        for path, data in prepared:
+            outputs[fusion / 'Data/Runtime/iPhone' / path.name] = data
+    return outputs
+
+
+def publish_release(outputs):
+    # Build the archive from this run's validated packages, before replacing installed files.
+    files = EXT / 'Fini/ToInstall/Files'
+    archive = EXT / 'Fini_Release.zip'
+    entries = {path for path in files.rglob('*') if path.is_file()}
+    entries.update(path for path in outputs if files in path.parents)
+    apple = files / 'Data/Runtime/iPhone'
+    pending = io.BytesIO()
+    with zipfile.ZipFile(pending, 'w', zipfile.ZIP_DEFLATED) as zipped:
+        for path in sorted(entries):
+            if path in (apple / 'Fini.ext', apple / 'Fini-iOS.zip') and path not in outputs:
+                continue
+
+            name = path.relative_to(files).as_posix()
+            if path in outputs:
+                zipped.writestr(name, outputs[path])
+            else:
+                zipped.write(path, name)
+
+    for path, data in outputs.items():
+        apple_artifacts.atomic_write(path, data)
+    apple_artifacts.atomic_write(archive, pending.getvalue())
+    print('Release archive:', archive)
+
+
+def sync_apple(fusion=None):
+    outputs = prepare_apple(fusion)
+    if outputs:
+        publish_release(outputs)
+
+
+def publish_android(abi_dirs, common_stages, licenses, fusion, project):
+    destination = EXT / 'Fini/ToInstall/Files/Data/Runtime/Android/Fini.zip'
+    common = EXT / 'Android_Gradle/cmake/Encryption/ToInstall/OFEEncryption.zip'
+    with tempfile.TemporaryDirectory(prefix='fini-packages-') as temp:
+        plugin = Path(temp) / destination.name
+        package(plugin, abi_dirs)
+        runtime = encryption_runtime.publish(common_stages, licenses, Path(temp) / common.name)
+
+        outputs = prepare_apple(fusion)
+        outputs[destination] = plugin.read_bytes()
+        outputs[common] = runtime.read_bytes()
+        if fusion:
+            outputs[fusion / 'Data/Runtime/Android/Fini.zip'] = outputs[destination]
+        if project:
+            encryption_runtime.install_once(runtime, project)
+
+        publish_release(outputs)
+    print('Published:', destination, common)
 
 
 def main():
@@ -103,10 +154,12 @@ def main():
     if a.source_bundle:
         package(a.source_bundle,{});print('Source review bundle:',a.source_bundle);return
     fusion=a.fusion or Path(os.environ.get('FusionRoot',r'C:\Steam\steamapps\common\Clickteam Fusion 2.5'))
+    if a.fusion and not fusion.is_dir() and not a.prepare_only:
+        raise ValueError('Missing Fusion installation: ' + str(fusion))
     if not fusion.is_dir():fusion=None
-    sync_apple(fusion)
     if a.ios_only:
-        archive_release();return
+        sync_apple(fusion)
+        return
     a.build=a.build.resolve();a.build.mkdir(parents=True,exist_ok=True)
     log_path=a.build/'publisher.log'
     def run(cmd):
@@ -139,7 +192,6 @@ def main():
     if not ndk_notice.is_file():raise RuntimeError(f'Missing NDK redistribution notice: {ndk_notice}')
     licenses['licenses/NDK-NOTICE.txt']=ndk_notice.read_bytes()
     if (ndk/'NOTICE.toolchain').is_file():licenses['licenses/NDK-TOOLCHAIN-NOTICE.txt']=(ndk/'NOTICE.toolchain').read_bytes()
-    host={'Windows':'windows-x86_64','Linux':'linux-x86_64','Darwin':'darwin-x86_64'}[platform.system()]
     common_stages=encryption_runtime.build(a.abis,REPO/'work/mobile-encryption/android',openssl,ndk,cmake,ninja,TOOLCHAIN['native_api'],run)
     abi_dirs={}
     for abi in a.abis:
@@ -151,21 +203,9 @@ def main():
         stage=a.build/'stage'/abi;stage.mkdir(parents=True,exist_ok=True)
         shutil.copy2(build/'libfini.so',stage/'libfini.so')
         abi_dirs[abi]=stage
-    destination=EXT/'Fini/ToInstall/Files/Data/Runtime/Android/Fini.zip'
-    package(destination,abi_dirs)
-    common=encryption_runtime.publish(common_stages,licenses)
-    if a.android_project:encryption_runtime.install_once(common,a.android_project)
-    if fusion:
-        install=fusion/'Data/Runtime/Android/Fini.zip';install.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(destination,install)
-    archive_release()
-    print('Published:',destination)
+    publish_android(abi_dirs, common_stages, licenses, fusion, a.android_project)
 
-def archive_release():
-    archive=EXT/'Fini_Release.zip';temp=archive.with_suffix('.tmp')
-    with zipfile.ZipFile(temp,'w',zipfile.ZIP_DEFLATED) as z:
-        for path in (EXT/'Fini/ToInstall/Files').rglob('*'):
-            if path.is_file():z.write(path,path.relative_to(EXT/'Fini/ToInstall/Files'))
-    os.replace(temp,archive);print('Release archive:',archive)
+
 if __name__=='__main__':
     try:main()
     except (RuntimeError,OSError,ValueError) as e:raise SystemExit('Fini publish failed: '+str(e))
