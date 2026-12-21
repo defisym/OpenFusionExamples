@@ -392,7 +392,12 @@ long WINAPI DLLExport Expression_GetCurrentItem(LPRDATA rdPtr, long param1) {
 
 long WINAPI DLLExport Expression_SaveToString(LPRDATA rdPtr, long param1) {
 
-	*rdPtr->Str = to_wide_string(rdPtr->state->save());
+	try {
+		*rdPtr->Str = to_wide_string(rdPtr->state->save());
+	} catch (const std::exception&) {
+		rdPtr->Str->clear();
+	}
+
 	rdPtr->rHo.hoFlags |= HOF_STRING;
 	return (long)rdPtr->Str->c_str();
 }

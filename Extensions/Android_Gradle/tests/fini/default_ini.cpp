@@ -41,9 +41,9 @@ int main() {
     fini::requireValid(state.ini && state.save().empty() && !state.modified, "empty INI is valid");
 
     const auto invalid = std::string("[A]\nx=\xff\n");
-    const auto expectFailure = [](auto load) {
+    const auto expectFailure = [](auto operation) {
         try {
-            load();
+            operation();
         } catch (const std::runtime_error&) {
             return;
         }
@@ -55,6 +55,17 @@ int main() {
     expectFailure([&] { state.loadEncoded(fini::encode(invalid, false), false); });
     expectFailure([&] { state.loadEncoded(fini::encode(invalid, true), true); });
     expectFailure([&] { state.localizeFrom(invalid); });
+
+    // Use the C locale converter to fail after writing an ASCII entry.
+    state.reset();
+    state.ini->SetUnicode(false);
+    state.assign(L"A", L"first", L"ok");
+    state.assign(L"A", L"second", L"中文");
+
+    auto partial = std::string();
+    fini::requireValid(state.ini->Save(partial) == SI_FAIL && partial.find("ok") != std::string::npos,
+                       "SimpleIni left partial output");
+    expectFailure([&] { state.save(); });
 
     state.release();
     state.flush();

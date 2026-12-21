@@ -232,9 +232,10 @@ class State {
         requireValid(localization.LoadData(data.data(), data.size()) >= 0, "Parse localization INI");
     }
     std::string save() const {
-        std::string out;
+        auto out = std::string();
         if (ini)
-            ini->Save(out);
+            requireValid(ini->Save(out) >= 0, "Serialize INI");
+
         return out;
     }
     void assign(const Text& section, const Text& item, const Text& value) {
