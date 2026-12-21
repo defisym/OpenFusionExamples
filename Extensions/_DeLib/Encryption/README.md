@@ -72,17 +72,15 @@ ClearEncryptData explicitly clears input, output and cached string/hash results,
 while retaining Key/IV and buffer settings. A cleared input is invalid; a supplied
 zero-length input is valid and has the standard empty-string/file hash.
 
-The FFMpeg extension selects cached memory or a streaming DecryptReader before
-constructing the player. Its thin `DecryptMemBuf : MemBuf` adapter is in
-`Extensions/FFMpeg/DecryptMemBuf.h`; it only translates read/seek and errors.
-The reusable DecryptReader remains independent of FFmpeg. MemBuf remains the
-simple memory implementation and base class, with virtual read/seek/clone.
+The FFMpeg event adapter selects cached memory or a streaming DecryptReader.
+`Extensions/FFMpeg/DecryptMemBuf.h` binds a DecryptReader to the same internal
+cursor interface used by MemBuf for file and memory inputs. MemBuf translates
+FFmpeg seek flags, short reads, EOF and errors. The reusable reader remains
+independent of FFmpeg.
 
-FFMpeg retains responsibility for AVIO allocation, its init_probe stage, format
-opening and cleanup. Probing uses FFmpeg's av_probe_input_buffer2 on AVIO, so it
-can inspect either input without requiring a complete plaintext buffer; FFmpeg
-retains the padded probe bytes for subsequent demuxing. The reader never probes
-formats or owns FFmpeg contexts.
+FFMpeg owns AVIO allocation, format probing, opening and cleanup. Probing reads
+through AVIO without requiring a complete plaintext buffer. FFmpeg retains
+the padded probe bytes for subsequent demuxing.
 
 The existing file/options and memory constructors remain. The optional
 `FFMpegOptions::input` is a `shared_ptr<const MemBuf>` prototype: copies share only
