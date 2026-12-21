@@ -28,6 +28,16 @@ public class FileAccessTest {
         } catch (IOException expected) {
         }
 
+        try {
+            store.acquire(dir, "failed", "foo", false, out -> {
+                out.write(1);
+                throw new IOException("Interrupted copy");
+            });
+            throw new AssertionError("Failed copy returned a lease");
+        } catch (IOException expected) {
+            check(dir.list().length == 1 && file.isFile());
+        }
+
         FileAccess.Lease first = store.acquire(dir, "id", "foo", true, out -> out.write(1));
         store.erase("foo");
 
@@ -37,6 +47,7 @@ public class FileAccessTest {
         store.close();
         first.close();
         first.close();
+        check(!new File(first.path).exists());
         check(new File(next.path).exists());
 
         next.close();

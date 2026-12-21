@@ -25,6 +25,14 @@ public final class AndroidFiles {
         return name;
     }
 
+    // An empty destination lets read-only resources load without enabling auto-save.
+    public static String writePath(Context context, String name) throws IOException {
+        String path = local(name);
+        if (path.contains("://")) return "";
+
+        return FileAccess.target(context.getFilesDir(), path).getPath();
+    }
+
     public static InputStream input(Context context, FileAccess.Opener opener, String name)
             throws IOException {
         String local = local(name);
