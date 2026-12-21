@@ -1,6 +1,7 @@
 #import "CRunFini.h"
 #import "CRun.h"
 #import "CRunApp.h"
+#import <objc/runtime.h>
 #import "CExtension.h"
 #import "CActExtension.h"
 #import "CCndExtension.h"
@@ -37,7 +38,23 @@ static void replace(NSString*& dst, NSString* src) {
 @end
 @implementation OFEFiniDocument
 @end
-static NSMapTable* stashed;
+
+// initGlobal replaces tempGValue on application restart, even for subapps
+// sharing their global values. Normal frame transitions preserve its identity.
+static NSMutableDictionary* frameDocuments(CRunApp* app) {
+    static char documentsKey;
+    static char generationKey;
+
+    auto documents = (NSMutableDictionary*)objc_getAssociatedObject(app, &documentsKey);
+    if (documents && objc_getAssociatedObject(app, &generationKey) == app->tempGValue) {
+        return documents;
+    }
+
+    documents = [NSMutableDictionary dictionary];
+    objc_setAssociatedObject(app, &documentsKey, documents, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(app, &generationKey, app->tempGValue, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return documents;
+}
 
 @implementation CRunFini
 - (fini::State&)state {
@@ -56,11 +73,9 @@ static NSMapTable* stashed;
     itemLoop = [@"" retain];
     try {
         finiState = new fini::State(fini::writeDocument);
-        if (!stashed)
-            stashed = [[NSMapTable weakToStrongObjectsMapTable] retain];
         if (keep) {
-            NSMutableDictionary* data = [stashed objectForKey:rh->rhApp];
-            OFEFiniDocument* value = [data objectForKey:ho->hoOiList->oilName];
+            auto data = frameDocuments(rh->rhApp);
+            auto value = (OFEFiniDocument*)[data objectForKey:ho->hoOiList->oilName];
             if (value) {
                 [self state].ini = std::move(value->ini);
                 [data removeObjectForKey:ho->hoOiList->oilName];
@@ -81,14 +96,11 @@ static NSMapTable* stashed;
         NSLog(@"Fini auto save: %s", e.what());
     }
     if (keep && [self state].ini) {
-        NSMutableDictionary* data = [stashed objectForKey:rh->rhApp];
-        if (!data) {
-            data = [NSMutableDictionary dictionary];
-            [stashed setObject:data forKey:rh->rhApp];
-        }
-        NSString* name = ho->hoOiList->oilName;
+        auto data = frameDocuments(rh->rhApp);
+        auto name = ho->hoOiList->oilName;
+
         if (![data objectForKey:name]) {
-            OFEFiniDocument* value = [[[OFEFiniDocument alloc] init] autorelease];
+            auto value = [[[OFEFiniDocument alloc] init] autorelease];
             value->ini = std::move([self state].ini);
             [data setObject:value forKey:name];
         }
