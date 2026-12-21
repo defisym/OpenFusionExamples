@@ -15,13 +15,19 @@ inline NSString* writePath(CRunApp* app, NSString* name) {
 }
 
 inline NSString* localPath(CRunApp* app, NSString* name) {
+    // External file URLs and provider paths need CRunApp's security scope.
+    // A decoder must not reopen them after the SDK releases that scope.
+    if ([name hasPrefix:@"file://"] || [name containsString:@"File Provider Storage"]) {
+        return nil;
+    }
+
     auto path = writePath(app, name);
     return path && [[NSFileManager defaultManager] fileExistsAtPath:path] ? path : nil;
 }
 
 inline NSData* read(CRunApp* app, NSString* name, NSError** error) {
     auto path = localPath(app, name);
-    if (path && ![name hasPrefix:@"file://"] && ![name containsString:@"File Provider Storage"]) {
+    if (path) {
         return [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:error];
     }
 
