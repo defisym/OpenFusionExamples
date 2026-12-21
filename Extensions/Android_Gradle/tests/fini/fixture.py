@@ -42,8 +42,33 @@ def create(root):
         public abstract boolean condition(int n,Conditions.CCndExtension c);public abstract void action(int n,Actions.CActExtension a);public abstract Expressions.CValue expression(int n);
     }''',
     'android/util/Base64.java':'''package android.util; public class Base64 {public static final int NO_WRAP=2;public static String encodeToString(byte[] b,int flags){return java.util.Base64.getEncoder().encodeToString(b);}}''',
-    'android/net/Uri.java': 'package android.net; public class Uri {public static Uri parse(String s){throw new UnsupportedOperationException();}public String getHost(){return null;}public String getPath(){return null;}}',
-    'android/content/Context.java': 'package android.content; public class Context {public java.io.File getFilesDir(){return null;}public Context getAssets(){return this;}public Context getContentResolver(){return this;}public java.io.InputStream open(String s)throws java.io.IOException{throw new java.io.FileNotFoundException(s);}public java.io.InputStream openInputStream(android.net.Uri u){return null;}}',
+    'android/net/Uri.java': '''package android.net;
+    public class Uri {
+        private final java.net.URI value;
+
+        private Uri(String name) {
+            value = java.net.URI.create(name);
+        }
+
+        public static Uri parse(String name) { return new Uri(name); }
+        public String getHost() { return value.getHost(); }
+        public String getPath() { return value.getPath(); }
+    }''',
+    'android/content/Context.java': r'''package android.content;
+    public class Context {
+        public java.io.File getFilesDir() { return null; }
+        public Context getAssets() { return this; }
+        public Context getContentResolver() { return this; }
+
+        public java.io.InputStream open(String name) throws java.io.IOException {
+            if (!name.equals("sample file.ini")) throw new java.io.FileNotFoundException(name);
+
+            String ini = "[asset]\nkey=packaged\n";
+            return new java.io.ByteArrayInputStream(ini.getBytes("UTF-8"));
+        }
+
+        public java.io.InputStream openInputStream(android.net.Uri uri) { return null; }
+    }''',
     'Runtime/MMFRuntime.java':'''package Runtime; public class MMFRuntime extends android.content.Context {public static MMFRuntime inst=new MMFRuntime();public java.io.File getFilesDir(){return new java.io.File(System.getProperty("java.io.tmpdir"));}}'''
     }
     for name,text in files.items():

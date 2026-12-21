@@ -14,7 +14,21 @@ public class IntegrationTest {
     static CValue exp(CRunFini o,int n,Object... p){expressions.add(n);for(Object v:p)o.ho.params.add(v instanceof String?new CValue((String)v):new CValue(((Number)v).intValue()));return o.expression(n);}
     static boolean cnd(CRunFini o,int n,Object... p){conditions.add(n);return o.condition(n,new CCndExtension(p));}
     static CRunFini create(){CRunFini o=new CRunFini();check(o.createRunObject(new CBinaryFile(1,1,1),null,3),"Create");return o;}
+    static void checkReadOnlyAssets() {
+        CRunFini object = create();
+        act(object, 2, "file:///android_asset/sample%20file.ini", "");
+        check(exp(object, 1, "asset", "key").getString().equals("packaged"), "APK file URL");
+
+        act(object, 5, "asset", "key", "edited");
+        act(object, 2, "asset://sample file.ini", "");
+        check(exp(object, 1, "asset", "key").getString().equals("packaged"), "Read-only asset reload");
+
+        object.destroyRunObject(false);
+    }
+
     public static void main(String[] args)throws Exception {
+        checkReadOnlyAssets();
+
         long h=FiniNative.create();String text="中文 😀\u0000end";String q=org.json.JSONObject.quote(text);
         check(FiniNative.request(h,"decode","["+FiniNative.request(h,"encode","["+q+",false]")+",false]").equals(q),"JNI UTF16/NUL");
         FiniNative.destroy(h);FiniNative.destroy(h);boolean rejected=false;try{FiniNative.request(h,"save","[]");}catch(IllegalArgumentException e){rejected=true;}check(rejected,"Validated closed handle");

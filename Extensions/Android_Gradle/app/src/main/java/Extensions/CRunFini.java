@@ -47,8 +47,7 @@ public class CRunFini extends CRunExtension {
     }
     private String str(String op,Object... a) { return (String)call(op,a); }
     private String writePath(String name) throws IOException {
-        if (name.contains("://") && !name.startsWith("file://")) return "";
-        return FileAccess.target(MMFRuntime.inst.getFilesDir(), AndroidFiles.local(name)).getPath();
+        return AndroidFiles.writePath(MMFRuntime.inst, name);
     }
     private String readBytes(String name) throws IOException {
         try (InputStream stream=AndroidFiles.input(MMFRuntime.inst,FusionInput.opener(rh.rhApp),name)) {
