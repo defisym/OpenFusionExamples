@@ -6,6 +6,9 @@
 
 #include "FFMpegAdapter.h"
 #include "CopyAdapter.h"
+#include "DecryptMemBuf.h"
+#include "../_DeLib/EventFiles.h"
+#include "Encryption/KeyGen.h"
 
 // -----------------------------
 // Forward declaration
@@ -263,7 +266,7 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 				}();
 
 			if (bUrl) {
-				rdPtr->pFFMpeg = new FFMpeg(filePath, opt);
+				rdPtr->pFFMpeg = new FFMpeg(ofe::files::localPath(filePath), opt);
 				break;
 			}
 
@@ -280,13 +283,25 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 
 			// Unencrpyted file
 			if (StrEmpty(key.c_str())) {
-				rdPtr->pFFMpeg = new FFMpeg(filePath, opt);
+				rdPtr->pFFMpeg = new FFMpeg(ofe::files::localPath(filePath), opt);
 				break;
 			}
 
-			// Encrypted file
-			rdPtr->pEncrypt = LoadMemVideo(rdPtr, filePath, key);
-			rdPtr->pFFMpeg = new FFMpeg(rdPtr->pEncrypt->GetOutputData(), rdPtr->pEncrypt->GetOutputDataLength(), opt);
+			// Encrypted file: build the decryption context in the event bridge.
+			if (rdPtr->bCache) {
+				rdPtr->pEncrypt = LoadMemVideo(rdPtr, filePath, key);
+				rdPtr->pFFMpeg = new FFMpeg(rdPtr->pEncrypt->GetOutputData(), rdPtr->pEncrypt->GetOutputDataLength(), opt);
+			} else {
+				auto inputOptions = opt;
+				try {
+					auto source = ofe::files::openRead(std::filesystem::path(filePath));
+					const auto material = encryption::keygen::from_wide(key,
+						encryption::keygen::native_seed_width);
+					inputOptions.input = std::make_shared<DecryptMemBuf>(
+						encryption::DecryptReader(std::move(source), material));
+				} catch (...) { throw FFMpegException(FFMpegException_InitFailed); }
+				rdPtr->pFFMpeg = new FFMpeg(filePath, inputOptions);
+			}
 		} while (false);
 
 		// update state
