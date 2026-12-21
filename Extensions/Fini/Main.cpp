@@ -100,17 +100,13 @@ long WINAPI DLLExport Condition_SecHasItem(LPRDATA rdPtr, long param1, long para
 	LPCTSTR Section = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 	LPCTSTR Item = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 
-    if (StrEmpty(Section) || StrEmpty(Item)) { return FALSE; }
-
-	return rdPtr->ini->SectionExists(Section) && rdPtr->ini->KeyExists(Section, Item);
+	return rdPtr->state->hasItem(Section, Item);
 }
 
 long WINAPI DLLExport Condition_HasSec(LPRDATA rdPtr, long param1, long param2) {
     LPCTSTR Section = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 
-    if (StrEmpty(Section)) { return FALSE; }
-
-    return rdPtr->ini->SectionExists(Section);
+	return rdPtr->state->hasSection(Section);
 }
 
 // ============================================================================
@@ -123,65 +119,47 @@ short WINAPI DLLExport Action_SetAutoSaveOn(LPRDATA rdPtr, long param1, long par
 	LPCTSTR FilePath = (LPCTSTR)param1;
 	LPCTSTR Key = (LPCTSTR)param2;
 
-	rdPtr->AutoSave = true;
-
-	*rdPtr->AutoSaveFilePath = FilePath;
-	*rdPtr->AutoSaveKey = Key;
-
+	rdPtr->state->enableAutoSave(FilePath, Key);
 	return 0;
 }
 short WINAPI DLLExport Action_SetAutoSaveOff(LPRDATA rdPtr, long param1, long param2) {
-	rdPtr->AutoSave = false;
 
+	rdPtr->state->autoSave = false;
 	return 0;
 }
 
 short WINAPI DLLExport Action_New(LPRDATA rdPtr, long param1, long param2) {
-	InitIni(rdPtr);
 
+	rdPtr->state->reset();
 	return 0;
 }
 
 short WINAPI DLLExport Action_Release(LPRDATA rdPtr, long param1, long param2) {
-	ReleaseIni(rdPtr);
 
+	rdPtr->state->release();
 	return 0;
 }
 
 short WINAPI DLLExport Action_LoadFromString(LPRDATA rdPtr, long param1, long param2) {	
 	LPCTSTR String = (LPCTSTR)param1;
 
-	AutoSave(rdPtr);
-	InitIni(rdPtr);
-	
-	rdPtr->ini->LoadData(to_byte_string(String));
-
+	rdPtr->state->load(to_byte_string(String));
 	return 0;
 }
 
 short WINAPI DLLExport Action_LoadFromBase64(LPRDATA rdPtr, long param1, long param2) {
 	LPCTSTR base64 = (LPCTSTR)param1;
 
-	AutoSave(rdPtr);
-	InitIni(rdPtr);
-
-	rdPtr->pB64->base64_decode_callback(base64, [&] (const BYTE* buf, const size_t sz) {
-		rdPtr->ini->LoadData((const char*)buf, sz);
-		});
-
+	try { rdPtr->state->loadEncoded(to_byte_string(base64), false); }
+	catch (const std::exception&) { return 0; }
 	return 0;
 }
 
 short WINAPI DLLExport Action_LoadFromCompressedBase64(LPRDATA rdPtr, long param1, long param2) {
 	LPCTSTR base64 = (LPCTSTR)param1;
 
-	AutoSave(rdPtr);
-	InitIni(rdPtr);
-
-	rdPtr->pB64->base64_decode_callback(base64, [&] (const BYTE* buf, const size_t sz) {
-		rdPtr->ini->LoadData(ZLIBI_UnCompress((const char*)buf, sz));
-		});
-
+	try { rdPtr->state->loadEncoded(to_byte_string(base64), true); }
+	catch (const std::exception&) { return 0; }
 	return 0;
 }
 
@@ -189,24 +167,16 @@ short WINAPI DLLExport Action_LoadFromFile(LPRDATA rdPtr, long param1, long para
 	LPCTSTR FilePath = (LPCTSTR)param1;
 	LPCTSTR Key = (LPCTSTR)param2;
 
-	AutoSave(rdPtr);
-	InitIni(rdPtr);
-
-	if (rdPtr->AutoSave) {
-		*rdPtr->AutoSaveFilePath = FilePath;
-		*rdPtr->AutoSaveKey = Key;
-	}	
-
-	LoadFile(rdPtr->ini, FilePath, Key);
-
+	rdPtr->state->beginFile(FilePath, Key);
+	LoadFile(rdPtr->state->ini.get(), FilePath, Key);
 	return 0;
 }
 
 short WINAPI DLLExport Action_LinkLocalization(LPRDATA rdPtr, long param1, long param2) {
-	const auto pObject = (LPRDATA)LproFromFixed(rdPtr, param1);
 
-	rdPtr->pLocalization->LinkObject(pObject);
-
+	rdPtr->state->localization.Reset();
+	rdPtr->localizationFixed = param1;
+	rdPtr->linked = true;
 	return 0;
 }
 
@@ -214,16 +184,17 @@ short WINAPI DLLExport Action_LoadLocalization(LPRDATA rdPtr, long param1, long 
 	LPCTSTR FilePath = (LPCTSTR)param1;
 	LPCTSTR Key = (LPCTSTR)param2;
 
-	rdPtr->pLocalization->LoadFile(FilePath, Key);	
-
+	rdPtr->linked = false;
+	rdPtr->state->localizeFrom({});
+	if (!LoadFile(&rdPtr->state->localization, FilePath, Key))
+	    rdPtr->state->localization.Reset();
 	return 0;
 }
 
 short WINAPI DLLExport Action_SetLanguageCode(LPRDATA rdPtr, long param1, long param2) {
 	LPCTSTR pLanguageCode = (LPCTSTR)param1;
 
-	rdPtr->pLocalization->SetLanguageCode(pLanguageCode);
-
+	rdPtr->state->language = pLanguageCode;
 	return 0;
 }
 
@@ -231,10 +202,7 @@ short WINAPI DLLExport Action_SaveToFile(LPRDATA rdPtr, long param1, long param2
 	LPCTSTR FilePath = (LPCTSTR)param1;
 	LPCTSTR Key = (LPCTSTR)param2;
 
-    if (rdPtr->ini == nullptr) { return 0; }
-	
-	SaveFile(rdPtr->ini, FilePath, Key);
-
+	rdPtr->state->saveFile(FilePath, Key);
 	return 0;
 }
 
@@ -243,15 +211,9 @@ short WINAPI DLLExport Action_SetSecItem_Value(LPRDATA rdPtr, long param1, long 
 	LPCTSTR Item = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 
     long p = CNC_GetFloatParameter(rdPtr);
-    float Value = *(float*)&p;
+    float Value = std::bit_cast<float>(p);
 
-    if (rdPtr->ini == nullptr) { InitIni(rdPtr); }
-    if (StrEmpty(Section) || StrEmpty(Item)) { return 0; }
-
-	rdPtr->Modified = Modified(rdPtr->ini->SetValue(Section, Item,
-		std::format(L"{}", Value).c_str()))
-		|| rdPtr->Modified;
-
+	rdPtr->state->assignNumber(Section, Item, Value);
 	return 0;
 }
 
@@ -260,12 +222,7 @@ short WINAPI DLLExport Action_SetSecItem_String(LPRDATA rdPtr, long param1, long
 	LPCTSTR Item = (LPCTSTR)CNC_GetStringParameter(rdPtr);
     LPCTSTR String = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 
-    if (rdPtr->ini == nullptr) { InitIni(rdPtr); }
-    if (StrEmpty(Section) || StrEmpty(Item)) { return 0; }
-
-	rdPtr->Modified = Modified(rdPtr->ini->SetValue(Section, Item, String))
-		|| rdPtr->Modified;
-
+	rdPtr->state->assign(Section, Item, String);
 	return 0;
 }
 
@@ -275,26 +232,7 @@ short WINAPI DLLExport Action_CopySection(LPRDATA rdPtr, long param1, long param
 
 	bool DeleteSrc = (bool)CNC_GetIntParameter(rdPtr);
 
-    if (rdPtr->ini == nullptr) { return 0; }
-
-	if (StrEmpty(Src) || StrEmpty(Des)) {
-		return 0;
-	}
-
-	INILIST items;
-	rdPtr->ini->GetAllKeys(Src, items);
-
-	rdPtr->Modified = !items.empty() || rdPtr->Modified;
-
-	for (const auto & it: items) {
-		//need not to check if the value is string or number to set default value, cause src is valid
-		rdPtr->ini->SetValue(Des, it.pItem, rdPtr->ini->GetValue(Src, it.pItem));
-	}
-
-	if (DeleteSrc) {
-		rdPtr->ini->Delete(Src, nullptr, true);
-	}
-
+	rdPtr->state->copySection(Src, Des, DeleteSrc);
 	return 0;
 }
 
@@ -302,29 +240,19 @@ short WINAPI DLLExport Action_DeleteSecItem(LPRDATA rdPtr, long param1, long par
 	LPCTSTR Section = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 	LPCTSTR Item = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 
-    if (rdPtr->ini == nullptr) { return 0; }
-    if (StrEmpty(Section)) { return 0; }
-
-    if (StrEqu(Item, Empty_Str)) { Item = nullptr; }
-
-	rdPtr->Modified = rdPtr->ini->Delete(Section, Item, true)
-		|| rdPtr->Modified;
-
+	rdPtr->state->erase(Section, Item);
 	return 0;
 }
 
 short WINAPI DLLExport Action_Iterate_Section(LPRDATA rdPtr, long param1, long param2) {
 	LPCTSTR LoopName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 
-    if (rdPtr->ini == nullptr) { return 0; }
+    if (!rdPtr->state->ini) { return 0; }
 
 	*rdPtr->SecLoopName = LoopName;
 
-	INILIST sections;
-	rdPtr->ini->GetAllSections(sections);
-
-	for (const auto& it : sections) {
-		*rdPtr->CurrentSec = it.pItem;
+	for (const auto& name : rdPtr->state->names()) {
+		*rdPtr->CurrentSec = name;
 		CallEvent(ONIT_SEC);
 	}
 
@@ -335,7 +263,7 @@ short WINAPI DLLExport Action_Iterate_Item(LPRDATA rdPtr, long param1, long para
 	LPCTSTR SectionName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 	LPCTSTR LoopName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 
-    if (rdPtr->ini == nullptr) { return 0; }
+    if (!rdPtr->state->ini) { return 0; }
 	
 	*rdPtr->ItemLoopName = LoopName;
 
@@ -343,11 +271,8 @@ short WINAPI DLLExport Action_Iterate_Item(LPRDATA rdPtr, long param1, long para
 		*rdPtr->CurrentSec = SectionName;
 	}
 
-	INILIST items;
-	rdPtr->ini->GetAllKeys(rdPtr->CurrentSec->c_str(), items);
-
-	for (const auto& it: items) {
-		*rdPtr->CurrentItem = it.pItem;
+	for (const auto& name : rdPtr->state->names(rdPtr->CurrentSec)) {
+		*rdPtr->CurrentItem = name;
 		CallEvent(ONIT_ITEM);
 	}
 
@@ -366,65 +291,38 @@ short WINAPI DLLExport Action_LoadAlterValue(LPRDATA rdPtr, long param1, long pa
 		return 0;
 	}
 
-	rdPtr->pB64->base64_decode_callback(base64, [&] (const BYTE* buf, const size_t sz) {
-		auto buffer = buf;
-
-		if (rdPtr->cf25p) {
-			rVal* pRV = (rVal*)(((BYTE*)object) + offset);
-
-			pRV->rvValueFlags = ((long*)buffer)[0];
-			buffer += sizeof(long);
-
-			for (int i = 0; i < pRV->rvNumberOfValues; i++) {
-				pRV->rvpValues[i] = ((CValue*)buffer)[0];
-				buffer += sizeof(CValue);
-			}
-
-			for (int i = 0; i < pRV->rvNumberOfStrings; i++) {
-				if (((wchar_t*)buffer)[0] == L'\0') {
-					pRV->rvpStrings[i] = nullptr;
-
-					buffer += sizeof(wchar_t);
-				}
-				else {
-					size_t strlen = (wcslen((wchar_t*)buffer) + 1);
-
-					pRV->rvpStrings[i] = (wchar_t*)mvCalloc(rdPtr->rHo.hoAdRunHeader->rh4.rh4Mv, sizeof(wchar_t) * strlen);
-					wcscpy_s(pRV->rvpStrings[i], strlen, (wchar_t*)buffer);
-
-					buffer += sizeof(wchar_t) * strlen;
-				}
-			}
-		}
-		else {
-			auto pRV = (tagRV20U*)(((BYTE*)object) + offset);
-
-			pRV->rvValueFlags = ((long*)buffer)[0];
-			buffer += sizeof(long);
-
-			for (int i = 0; i < VALUES_NUMBEROF_ALTERABLE; i++) {
-				pRV->rvpValues[i] = ((CValue*)buffer)[0];
-				buffer += sizeof(CValue);
-			}
-
-			for (int i = 0; i < STRINGS_NUMBEROF_ALTERABLE; i++) {
-				if (((wchar_t*)buffer)[0] == L'\0') {
-					pRV->rvStrings[i] = nullptr;
-
-					buffer += sizeof(wchar_t);
-				}
-				else {
-					size_t strlen = (wcslen((wchar_t*)buffer) + 1);
-
-					pRV->rvStrings[i] = (wchar_t*)mvCalloc(rdPtr->rHo.hoAdRunHeader->rh4.rh4Mv, sizeof(wchar_t) * strlen);
-					wcscpy_s(pRV->rvStrings[i], strlen, (wchar_t*)buffer);
-
-					buffer += sizeof(wchar_t) * strlen;
-				}
-			}
-
-		}
-	});	
+	auto restore = [&](auto& flags, CValue* values, wchar_t** strings, int count, int length) {
+        const auto data = fini::unpackValues(to_byte_string(base64), count, length);
+        flags = data.flags;
+        for (int i = 0; i < count; ++i) {
+            values[i] = {};
+            if (auto number = std::get_if<int32_t>(&data.numbers[i])) {
+                values[i].m_type = TYPE_INT;
+                values[i].m_long = *number;
+            } else {
+                values[i].m_type = TYPE_DOUBLE;
+                values[i].m_double = std::get<double>(data.numbers[i]);
+            }
+        }
+        for (int i = 0; i < length; ++i) {
+            const auto& str = data.strings[i];
+            if (strings[i]) mvFree(rdPtr->rHo.hoAdRunHeader->rh4.rh4Mv, strings[i]);
+            strings[i] = nullptr;
+            if (str.empty()) continue;
+            strings[i] = (wchar_t*)mvCalloc(rdPtr->rHo.hoAdRunHeader->rh4.rh4Mv, sizeof(wchar_t) * (str.size() + 1));
+            if (strings[i]) std::copy(str.begin(), str.end(), strings[i]);
+        }
+    };
+    auto address = reinterpret_cast<BYTE*>(object) + offset;
+    try {
+        if (rdPtr->cf25p) {
+            auto rv = reinterpret_cast<rVal*>(address);
+            restore(rv->rvValueFlags, rv->rvpValues, rv->rvpStrings, rv->rvNumberOfValues, rv->rvNumberOfStrings);
+        } else {
+            auto rv = reinterpret_cast<tagRV20U*>(address);
+            restore(rv->rvValueFlags, rv->rvpValues, rv->rvStrings, VALUES_NUMBEROF_ALTERABLE, STRINGS_NUMBEROF_ALTERABLE);
+        }
+    } catch (const std::exception&) { return 0; }
 
 	return 0;
 }
@@ -439,13 +337,11 @@ short WINAPI DLLExport Action_LoadPosition(LPRDATA rdPtr, long param1, long para
 		return 0;
 	}
 
-	rdPtr->pB64->base64_decode_callback(base64, [&] (const BYTE* buf, const size_t sz) {
-		const auto buffer = reinterpret_cast<const int*>(buf);
-
-		object->roHo.hoX = buffer[0];
-		object->roHo.hoY = buffer[1];
-	});	
-
+	try {
+	    const auto xy = fini::unpackPosition(to_byte_string(base64));
+	    object->roHo.hoX = xy[0];
+	    object->roHo.hoY = xy[1];
+	} catch (const std::exception&) { return 0; }
 	return 0;
 }
 
@@ -458,13 +354,9 @@ short WINAPI DLLExport Action_LoadPosition(LPRDATA rdPtr, long param1, long para
 long WINAPI DLLExport Expression_GetSecItem_Value(LPRDATA rdPtr, long param1) {
 	LPCTSTR Section = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
 	LPCTSTR Item = (LPCTSTR)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_STRING);
-	
-    if (rdPtr->ini == nullptr) { return 0; }
-    if (StrEmpty(Section) || StrEmpty(Item)) { return 0; }
-		
-	LPCTSTR String = rdPtr->ini->GetValue(Section, Item, Default_Val);
 
-	return ReturnFloat(_stof(String));
+	if (!rdPtr->state->ini || StrEmpty(Section) || StrEmpty(Item)) return 0;
+	return ReturnFloat(rdPtr->state->number(Section, Item));
 }
 
 long WINAPI DLLExport Expression_GetSecItem_String(LPRDATA rdPtr, long param1) {
@@ -474,13 +366,7 @@ long WINAPI DLLExport Expression_GetSecItem_String(LPRDATA rdPtr, long param1) {
 	//Setting the HOF_STRING flag lets MMF know that you are a string.
 	rdPtr->rHo.hoFlags |= HOF_STRING;
 
-    if (rdPtr->ini == nullptr) { return (long)Default_Str; }
-    if (StrEmpty(Section)) { return (long)Default_Str; }
-
-	const auto pToFind = rdPtr->ini->GetValue(Section, Item, Default_Str);
-	*rdPtr->Str =  rdPtr->pLocalization->GetLocalization(pToFind);
-	
-	//This returns a pointer to the string for MMF.
+	*rdPtr->Str = rdPtr->state->get(Section, Item, LinkedDocument(rdPtr));
 	return (long)rdPtr->Str->c_str();
 }
 
@@ -501,43 +387,25 @@ long WINAPI DLLExport Expression_GetCurrentItem(LPRDATA rdPtr, long param1) {
 }
 
 long WINAPI DLLExport Expression_SaveToString(LPRDATA rdPtr, long param1) {
-	std::string Output;
-	rdPtr->ini->Save(Output);
 
-	*rdPtr->Str = to_wide_string(Output);
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+	*rdPtr->Str = to_wide_string(rdPtr->state->save());
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
 	return (long)rdPtr->Str->c_str();
 }
 
 long WINAPI DLLExport Expression_SaveToBase64(LPRDATA rdPtr, long param1) {
-	std::string Output;
-	rdPtr->ini->Save(Output);
 
-	*rdPtr->b64Str = rdPtr->pB64->base64_encode((BYTE*)(Output.data()), Output.length());
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+	try { *rdPtr->b64Str = to_wide_string(fini::encode(rdPtr->state->save(), false)); }
+	catch (const std::exception&) { rdPtr->b64Str->clear(); }
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
 	return (long)rdPtr->b64Str->c_str();
 }
 
-long WINAPI DLLExport Expression_SaveToCompressedBase64(LPRDATA rdPtr, long param1) {	
-	std::string iniOutput;
-	rdPtr->ini->Save(iniOutput);
+long WINAPI DLLExport Expression_SaveToCompressedBase64(LPRDATA rdPtr, long param1) {
 
-    const auto compressed = ZLIBI_Compress(iniOutput);
-	*rdPtr->b64Str = rdPtr->pB64->base64_encode((const BYTE*)compressed.data(), 
-        compressed.size());
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+	try { *rdPtr->b64Str = to_wide_string(fini::encode(rdPtr->state->save(), true)); }
+	catch (const std::exception&) { rdPtr->b64Str->clear(); }
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
 	return (long)rdPtr->b64Str->c_str();
 }
 
@@ -545,21 +413,9 @@ long WINAPI DLLExport Expression_SaveStringToBase64(LPRDATA rdPtr, long param1) 
 	std::string str = to_byte_string((LPCWSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING));
 	const auto bCompress = (bool)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_INT);
 
-	const auto pData = reinterpret_cast<BYTE*>(str.data());
-	const auto dataSz = str.length();
-
-	if(!bCompress) {
-		*rdPtr->b64Str = rdPtr->pB64->base64_encode(pData, dataSz);
-	}else {
-        const auto compressed = ZLIBI_Compress(str);
-        *rdPtr->b64Str = rdPtr->pB64->base64_encode((const BYTE*)compressed.data(),
-            compressed.size());
-	}
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+	try { *rdPtr->b64Str = to_wide_string(fini::encode(str, bCompress)); }
+	catch (const std::exception&) { rdPtr->b64Str->clear(); }
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
 	return (long)rdPtr->b64Str->c_str();
 }
 
@@ -567,19 +423,9 @@ long WINAPI DLLExport Expression_LoadStringFromBase64(LPRDATA rdPtr, long param1
 	const std::wstring base64 = (LPCWSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
 	const auto bCompress = (bool)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_INT);
 
-	rdPtr->pB64->base64_decode_callback(base64, [&] (const BYTE* buf, const size_t sz) {
-		if (!bCompress) {			
-			*rdPtr->b64Str = to_wide_string(std::string((const char*)buf, sz));
-		}
-		else {           
-			*rdPtr->b64Str = to_wide_string(ZLIBI_UnCompress((const char*)buf, sz));
-		}
-	});
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+	try { *rdPtr->b64Str = to_wide_string(fini::decode(to_byte_string(base64), bCompress)); }
+	catch (const std::exception&) { rdPtr->b64Str->clear(); }
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
 	return (long)rdPtr->b64Str->c_str();
 }
 
@@ -595,113 +441,29 @@ long WINAPI DLLExport Expression_SaveAlterValue(LPRDATA rdPtr, long param1) {
 		return (long)Empty_Str;
 	}
 
-	if (rdPtr->cf25p) {
-		rVal* pRV = (rVal*)(((BYTE*)object) + offset);
+	auto snapshot = [](uint32_t flags, const CValue* values, wchar_t* const* strings, int count, int length) {
+        fini::Values data;
+        data.flags = flags;
+        for (int i = 0; i < count; ++i) {
+            if (values[i].m_type == TYPE_DOUBLE) data.numbers.emplace_back(values[i].m_double);
+            else data.numbers.emplace_back(static_cast<int32_t>(values[i].m_long));
+        }
+        for (int i = 0; i < length; ++i) {
+            std::wstring_view str(strings[i] ? strings[i] : L"");
+            data.strings.emplace_back(str.begin(), str.end());
+        }
+        return to_wide_string(fini::packValues(data));
+    };
+    auto address = reinterpret_cast<BYTE*>(object) + offset;
+    if (rdPtr->cf25p) {
+        auto rv = reinterpret_cast<rVal*>(address);
+        *rdPtr->b64Str = snapshot(rv->rvValueFlags, rv->rvpValues, rv->rvpStrings, rv->rvNumberOfValues, rv->rvNumberOfStrings);
+    } else {
+        auto rv = reinterpret_cast<tagRV20U*>(address);
+        *rdPtr->b64Str = snapshot(rv->rvValueFlags, rv->rvpValues, rv->rvStrings, VALUES_NUMBEROF_ALTERABLE, STRINGS_NUMBEROF_ALTERABLE);
+    }
 
-		size_t sz = sizeof(long) + sizeof(CValue) * pRV->rvNumberOfValues;
-		
-		for (int i = 0; i < pRV->rvNumberOfStrings; i++) {
-			auto ptr = pRV->rvpStrings[i];
-
-			if (ptr == nullptr) {
-				sz += sizeof(wchar_t);
-			}
-			else {
-				sz += sizeof(wchar_t) * (wcslen(ptr) + 1);
-			}
-		}
-
-		BYTE* buf = new BYTE[sz];
-		memset(buf, 0, sz);
-
-		BYTE* buffer = buf;
-
-		((long*)buffer)[0] = pRV->rvValueFlags;
-		buffer += sizeof(long);
-
-		for (int i = 0; i < pRV->rvNumberOfValues; i++) {
-			((CValue*)buffer)[0] = pRV->rvpValues[i];
-
-			auto view = ((CValue*)buffer)[0];
-
-			buffer += sizeof(CValue);
-		}
-
-		for (int i = 0; i < pRV->rvNumberOfStrings; i++) {
-			auto ptr = pRV->rvpStrings[i];
-
-			if (ptr == nullptr) {
-				((wchar_t*)buffer)[0] = L'\0';
-
-				buffer += sizeof(wchar_t);
-			}
-			else {
-				size_t strlen = (wcslen(ptr) + 1);
-				wcscpy_s((wchar_t*)buffer, strlen, ptr);
-
-				buffer += sizeof(wchar_t) * strlen;
-			}
-		}
-
-		*rdPtr->b64Str = rdPtr->pB64->base64_encode(buf, sz);
-
-		delete[] buf;
-	}
-	else {
-		auto pRV = (tagRV20U*)(((BYTE*)object) + offset);
-
-		size_t sz = sizeof(long) + sizeof(CValue) * VALUES_NUMBEROF_ALTERABLE;
-
-		for (int i = 0; i < STRINGS_NUMBEROF_ALTERABLE; i++) {
-			auto ptr = pRV->rvStrings[i];
-
-			if (ptr == nullptr) {
-				sz += sizeof(wchar_t);
-			}
-			else {
-				sz += sizeof(wchar_t) * (wcslen(ptr) + 1);
-			}
-		}
-
-		BYTE* buf = new BYTE[sz];
-		memset(buf, 0, sz);
-
-		BYTE* buffer = buf;
-
-		((long*)buffer)[0] = pRV->rvValueFlags;
-		buffer += sizeof(long);
-
-		for (int i = 0; i < VALUES_NUMBEROF_ALTERABLE; i++) {
-			((CValue*)buffer)[0] = pRV->rvpValues[i];
-
-			auto view = ((CValue*)buffer)[0];
-
-			buffer += sizeof(CValue);
-		}
-
-		for (int i = 0; i < STRINGS_NUMBEROF_ALTERABLE; i++) {
-			auto ptr = pRV->rvStrings[i];
-
-			if (ptr == nullptr) {
-				((wchar_t*)buffer)[0] = L'\0';
-
-				buffer += sizeof(wchar_t);
-			}
-			else {
-				size_t strlen = (wcslen(ptr) + 1);
-				wcscpy_s((wchar_t*)buffer, strlen, ptr);
-
-				buffer += sizeof(wchar_t) * strlen;
-			}
-		}
-
-		*rdPtr->b64Str = rdPtr->pB64->base64_encode(buf, sz);
-
-		delete[] buf;
-	}
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
-	rdPtr->rHo.hoFlags |= HOF_STRING;
+    rdPtr->rHo.hoFlags |= HOF_STRING;
 
 	//This returns a pointer to the string for MMF.
 	return (long)rdPtr->b64Str->c_str();
@@ -717,23 +479,9 @@ long WINAPI DLLExport Expression_SavePosition(LPRDATA rdPtr, long param1) {
 		return (long)nullptr;
 	}
 
-	size_t sz = 2 * sizeof(int);
-	BYTE* buf = new BYTE[sz];
-	memset(buf, 0, sz);
-
-	int* buffer = (int*)buf;
-
-	buffer[0] = object->roHo.hoX;
-	buffer[1] = object->roHo.hoY;
-
-	*rdPtr->b64Str = rdPtr->pB64->base64_encode(buf, sz);
-
-	delete[] buf;
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+	try { *rdPtr->b64Str = to_wide_string(fini::packPosition(object->roHo.hoX, object->roHo.hoY)); }
+	catch (const std::exception&) { rdPtr->b64Str->clear(); }
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
 	return (long)rdPtr->b64Str->c_str();
 }
 

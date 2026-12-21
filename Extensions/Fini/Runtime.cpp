@@ -72,11 +72,7 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
    Also, if you have anything to initialise (e.g. dynamic arrays, surface objects)
    you should do it here, and free your resources in DestroyRunObject.
 */
-	rdPtr->AutoSave = true;
-	rdPtr->Modified = false;
-
-	rdPtr->AutoSaveFilePath = new std::wstring;
-	rdPtr->AutoSaveKey = new std::wstring;
+	rdPtr->state = new fini::State(WriteDocument);
 
 	rdPtr->Str = new std::wstring;
 
@@ -86,10 +82,9 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 	rdPtr->CurrentSec = new std::wstring;
 	rdPtr->CurrentItem = new std::wstring;
 
-	rdPtr->pB64 = new Base64<std::wstring>;
 	rdPtr->b64Str = new std::wstring;
 
-	rdPtr->pLocalization = new Localization;
+	rdPtr->linked = false;
 
 	rdPtr->cf25p = edPtr->cf25p;
 	rdPtr->allowRVforCS = edPtr->allowRVforCS;
@@ -131,18 +126,12 @@ short WINAPI DLLExport DestroyRunObject(LPRDATA rdPtr, long fast)
    the frame) this routine is called. You must free any resources you have allocated!
 */
 	//Auto Save
-	AutoSave(rdPtr);
-	rdPtr->Modified = false;
-
-	if (rdPtr->bKeepOverFrame) {
-		rdPtr->pData->StashData(rdPtr);
-	}
-	else {
-		ReleaseIni(rdPtr);
-	}
-	
-	delete rdPtr->AutoSaveFilePath;
-	delete rdPtr->AutoSaveKey;
+	rdPtr->state->flush();
+    if (rdPtr->bKeepOverFrame) {
+        rdPtr->pData->StashData(rdPtr);
+    }
+    delete rdPtr->state;
+    rdPtr->state = nullptr;
 
 	delete rdPtr->Str;
 
@@ -152,10 +141,8 @@ short WINAPI DLLExport DestroyRunObject(LPRDATA rdPtr, long fast)
 	delete rdPtr->CurrentSec;
 	delete rdPtr->CurrentItem;
 
-	delete rdPtr->pB64;
 	delete rdPtr->b64Str;
 
-	delete rdPtr->pLocalization;
 
 	// No errors
 	return 0;
@@ -200,7 +187,6 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
 	// Will not be called next loop	
 	//return REFLAG_ONESHOT;
 
-	rdPtr->pLocalization->UpdateLink();
 
 	return 0;
 }

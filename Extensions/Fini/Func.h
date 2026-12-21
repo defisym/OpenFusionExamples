@@ -1,40 +1,5 @@
 #pragma once
-
-// ------------------------
-// forward declaration
-// ------------------------
-
-inline void InitIni(LPRDATA rdPtr);
-inline void ReleaseIni(LPRDATA rdPtr);
-
-// ------------------------
-// definition
-// ------------------------
-
-// Default Settings:
-//  m_bStoreIsUtf8: false -> override to true
-//  m_bAllowMultiKey: false
-//  m_bAllowMultiLine: false
-//  m_bSpaces: true
-//  m_bParseQuotes: false
-//  m_bAllowKeyOnly: false
-inline void InitIni(LPRDATA rdPtr) {
-	ReleaseIni(rdPtr);
-
-	rdPtr->ini = new INI;
-	rdPtr->ini->SetUnicode();
-}
-
-inline void ReleaseIni(LPRDATA rdPtr) {
-	rdPtr->Modified = false;
-
-	delete rdPtr->ini;
-	rdPtr->ini = nullptr;
-}
-
-inline bool Modified(SI_Error Input) {
-	return Input == SI_UPDATED || Input == SI_INSERTED;
-}
+#include "IniCore.h"
 
 inline bool LoadFile(LPINI pIni,LPCTSTR pFilePath,LPCTSTR pKey) {
 	auto ret = SI_OK;
@@ -80,10 +45,8 @@ inline bool SaveFile(LPINI pIni, const wchar_t* pFilePath, const wchar_t* pKey) 
 	return ret;
 }
 
-inline void AutoSave(LPRDATA rdPtr) {
-	if (rdPtr->ini != nullptr && rdPtr->AutoSave && rdPtr->Modified) {
-		SaveFile(rdPtr->ini, rdPtr->AutoSaveFilePath->c_str(), rdPtr->AutoSaveKey->c_str());
-	}
+inline void WriteDocument(INI& ini, const std::wstring& path, const std::wstring& key) {
+    SaveFile(&ini, path.c_str(), key.c_str());
 }
 
 inline size_t GetRVOffset(LPRDATA rdPtr, LPRO object) {
@@ -135,7 +98,7 @@ inline void GlobalData::StashData(LPRDATA rdPtr) {
 	const std::wstring objName = GetObjectName(rdPtr);
 
 	if(!pInis.contains(objName)) {
-		pInis[objName] = rdPtr->ini;
+		pInis[objName] = rdPtr->state->ini.release();
 	}
 }
 
@@ -144,7 +107,7 @@ inline void GlobalData::RetrieveData(LPRDATA rdPtr) {
 	const auto it = pInis.find(objName);
 
 	if (it != pInis.end()) {
-		rdPtr->ini = it->second;
+		rdPtr->state->ini.reset(it->second);
 		pInis.erase(it);
 	}
 }
