@@ -34,8 +34,26 @@ def configure(bundle,common=None,target=None,minimum='17.0',dry_run=False):
     destination=root/'Frameworks/OFEEncryption.xcframework';source=Path(common).resolve() if common else destination
     if not (source/'Info.plist').is_file():raise ValueError('Supply the separately built common runtime with --common /path/to/OFEEncryption.xcframework')
     info=plistlib.loads((source/'Info.plist').read_bytes())
-    variants={entry.get('SupportedPlatformVariant','device') for entry in info.get('AvailableLibraries',[]) if entry.get('SupportedPlatform')=='ios' and 'arm64' in entry.get('SupportedArchitectures',[])}
-    if not {'device','simulator'}.issubset(variants):raise ValueError('Shared framework requires arm64 device/simulator slices')
+    variants = {}
+    for entry in info.get('AvailableLibraries', []):
+        variant = entry.get('SupportedPlatformVariant', 'device')
+        if entry.get('SupportedPlatform') != 'ios' or variant not in ('device', 'simulator'):
+            continue
+
+        identifier = entry.get('LibraryIdentifier', '')
+        if (not identifier or Path(identifier).name != identifier or identifier in ('.', '..')
+                or entry.get('LibraryPath') != 'OFEEncryption.framework'):
+            raise ValueError('Invalid OFEEncryption framework slice')
+
+        binary = source / identifier / 'OFEEncryption.framework' / 'OFEEncryption'
+        if not binary.is_file() or not binary.stat().st_size:
+            raise ValueError('Missing shared framework binary: ' + str(binary))
+
+        variants[variant] = entry.get('SupportedArchitectures', [])
+
+    if 'arm64' not in variants.get('device', []) or 'arm64' not in variants.get('simulator', []):
+        raise ValueError('Shared framework requires arm64 device/simulator slices')
+
     changes={};additions={}
     def current(key):return changes.get(key,objects[key])
     def stable(name):return hashlib.sha256(('Fini export '+app_id+' '+name).encode()).hexdigest()[:24].upper()
@@ -62,7 +80,8 @@ def configure(bundle,common=None,target=None,minimum='17.0',dry_run=False):
     app=dict(current(app_id));dependencies=list(app.get('dependencies',[]))
     known={objects[dep].get('target') for dep in dependencies}
     for build_id in objects[framework_phase].get('files',[]):
-        build=objects[build_id];file=objects[build['fileRef']]
+        build = objects[build_id]
+        file = objects.get(build.get('fileRef'), {})
         if not file.get('path','').endswith('.a'):continue
         if 'Weak' in build.get('settings',{}).get('ATTRIBUTES',[]):
             replacement=dict(build);settings=dict(build['settings']);settings['ATTRIBUTES']=[value for value in settings['ATTRIBUTES'] if value!='Weak'];replacement['settings']=settings;changes[build_id]=replacement
@@ -81,19 +100,36 @@ def configure(bundle,common=None,target=None,minimum='17.0',dry_run=False):
     floor=max([minimum]+[objects[key]['buildSettings'].get('IPHONEOS_DEPLOYMENT_TARGET',minimum) for key in set(configs+project_configs)],key=version)
     for key in configs:
         obj=dict(objects[key]);settings=dict(obj['buildSettings'])
-        for sdk in ('iphoneos','iphonesimulator'):
-            name=f'OTHER_LDFLAGS[sdk={sdk}*]';flags=words(settings.get(name));base=words(settings.get('OTHER_LDFLAGS'))
-            if base and not any(flags[index:index+len(base)]==base for index in range(len(flags)-len(base)+1)):flags=base+flags
-            for flag in ('$(inherited)',f'-lFini_{sdk}','-ObjC','-lc++','-lz'):
-                if flag not in flags:flags.append(flag)
-            settings[name]=flags
-        search=words(settings.get('LIBRARY_SEARCH_PATHS'))
-        for item in ('$(inherited)','$(SRCROOT)'):
-            if item not in search:search.append(item)
-        settings['LIBRARY_SEARCH_PATHS']=search
+        if key in app_configs:
+            for sdk in ('iphoneos', 'iphonesimulator'):
+                name = f'OTHER_LDFLAGS[sdk={sdk}*]'
+                flags = words(settings.get(name))
+                base = words(settings.get('OTHER_LDFLAGS'))
+                if base and not any(flags[i:i+len(base)] == base for i in range(len(flags)-len(base)+1)):
+                    flags = base + flags
+
+                for flag in ('$(inherited)', f'-lFini_{sdk}', '-ObjC', '-lc++', '-lz'):
+                    if flag not in flags:
+                        flags.append(flag)
+                settings[name] = flags
+
+            for name, search_path in (
+                ('LIBRARY_SEARCH_PATHS', '$(SRCROOT)'),
+                ('LD_RUNPATH_SEARCH_PATHS', '@executable_path/Frameworks'),
+            ):
+                search = words(settings.get(name))
+                for item in ('$(inherited)', search_path):
+                    if item not in search:
+                        search.append(item)
+                settings[name] = search
+
         for name in list(settings):
             if name.split('[',1)[0] in ('ARCHS','VALID_ARCHS','EXCLUDED_ARCHS','ONLY_ACTIVE_ARCH'):del settings[name]
-        settings['ARCHS']='arm64';settings['ONLY_ACTIVE_ARCH']='NO';settings['EXCLUDED_ARCHS']=''
+        settings['ARCHS'] = '$(ARCHS_STANDARD)'
+        if 'x86_64' not in variants['simulator']:
+            settings['ARCHS[sdk=iphonesimulator*]'] = 'arm64'
+        settings['ONLY_ACTIVE_ARCH'] = 'NO'
+        settings['EXCLUDED_ARCHS'] = ''
         settings['CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]']='NO'
         settings['IPHONEOS_DEPLOYMENT_TARGET']=floor
         obj['buildSettings']=settings

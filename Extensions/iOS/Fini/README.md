@@ -57,7 +57,9 @@ python3 configure_fini_export.py . --common /path/to/OFEEncryption.xcframework
 ```
 
 It links device/simulator archives, adds one shared framework reference and
-Embed & Sign phase, preserves device signing/unrelated flags, fixes stale scheme
+Embed & Sign phase, and adds `@executable_path/Frameworks` to the app runpaths.
+It uses the standard SDK architectures for the universal simulator library,
+preserves device signing and unrelated flags, fixes stale scheme
 references and keeps a higher deployment minimum. Use --dry-run to preview or
 --target for an export with multiple apps. Repeating it is a no-op; it refuses a
 conflicting shared framework. The source form is available at

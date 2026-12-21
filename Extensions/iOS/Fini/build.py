@@ -39,7 +39,8 @@ def main():
             run(['xcrun','--sdk',sdk,'clang++','-std=c++20','-O2','-fno-objc-arc','-fobjc-exceptions','-fexceptions','-isysroot',sysroot,'-target',target,*includes,'-c',source,'-o',directory/'Fini.o'])
             run(['xcrun','libtool','-static','-o',directory/'libFini.a',directory/'Fini.o'])
             slices[(sdk,arch)]=directory/'libFini.a'
-        simulator=out/'libFini-simulator.a'
+        simulator = out / 'simulator/libFini.a'
+        simulator.parent.mkdir(exist_ok=True)
         run(['xcrun','lipo','-create',slices[('iphonesimulator','arm64')],slices[('iphonesimulator','x86_64')],'-output',simulator])
         final=out/'Fini.xcframework';pending=out/'pending.xcframework'
         if pending.exists():shutil.rmtree(pending)

@@ -73,11 +73,31 @@ class ExportTests(unittest.TestCase):
             app.update(name='App',productType='com.apple.product-type.application')
             objects[generate_project.uid('product')]['path']='App.app'
             for key in objects[app['buildConfigurationList']]['buildConfigurations']:
-                objects[key]['buildSettings'].update(DEVELOPMENT_TEAM='keep-team',IPHONEOS_DEPLOYMENT_TARGET='18.0',OTHER_LDFLAGS=['-custom'])
+                objects[key]['buildSettings'].update(DEVELOPMENT_TEAM='keep-team',IPHONEOS_DEPLOYMENT_TARGET='18.0',OTHER_LDFLAGS=['-custom'], LD_RUNPATH_SEARCH_PATHS=['@loader_path/Custom'])
             project=bundle/'project.pbxproj';project.write_text(render(model));before=project.read_bytes()
             for sdk in ('iphoneos','iphonesimulator'):(root/f'libFini_{sdk}.a').write_bytes(b'!<arch>\nfixture')
             common=root/'Common.xcframework';common.mkdir()
-            (common/'Info.plist').write_bytes(plistlib.dumps({'AvailableLibraries':[dict(SupportedPlatform='ios',SupportedArchitectures=['arm64']),dict(SupportedPlatform='ios',SupportedPlatformVariant='simulator',SupportedArchitectures=['arm64'])]}))
+            libraries = []
+            for variant in ('device', 'simulator'):
+                folder = common / variant / 'OFEEncryption.framework'
+                folder.mkdir(parents=True)
+                (folder / 'OFEEncryption').write_bytes(b'fixture')
+                entry = dict(SupportedPlatform='ios', SupportedArchitectures=['arm64'],
+                             LibraryIdentifier=variant, LibraryPath=folder.name)
+                if variant == 'simulator':
+                    entry['SupportedPlatformVariant'] = variant
+                    entry['SupportedArchitectures'].append('x86_64')
+                libraries.append(entry)
+
+            info = common / 'Info.plist'
+            info.write_bytes(plistlib.dumps({'AvailableLibraries': libraries}))
+            binary = common / 'device/OFEEncryption.framework/OFEEncryption'
+            binary.write_bytes(b'')
+            with self.assertRaisesRegex(ValueError, 'Missing shared framework binary'):
+                configure.configure(bundle, common)
+            self.assertEqual(project.read_bytes(), before)
+            binary.write_bytes(b'fixture')
+
             with contextlib.redirect_stdout(io.StringIO()) as preview:
                 self.assertGreater(configure.configure(bundle,common,dry_run=True),0)
             self.assertIn('OTHER_LDFLAGS',preview.getvalue())
@@ -88,6 +108,10 @@ class ExportTests(unittest.TestCase):
             for value in settings:
                 self.assertEqual(value['DEVELOPMENT_TEAM'],'keep-team');self.assertEqual(value['IPHONEOS_DEPLOYMENT_TARGET'],'18.0')
                 self.assertIn('-custom',value['OTHER_LDFLAGS[sdk=iphoneos*]'])
+                self.assertEqual(value['ARCHS'], '$(ARCHS_STANDARD)')
+                self.assertNotIn('ARCHS[sdk=iphonesimulator*]', value)
+                self.assertEqual(value['LD_RUNPATH_SEARCH_PATHS'],
+                                 ['@loader_path/Custom', '$(inherited)', '@executable_path/Frameworks'])
             self.assertEqual(sum(parsed.plain(key).get('isa')=='PBXCopyFilesBuildPhase' for key in parsed.objects),1)
             header=common/'public.h';header.write_bytes(b'interface\n')
             destination=root/'Frameworks/OFEEncryption.xcframework/public.h';destination.write_bytes(b'interface\r\n')
