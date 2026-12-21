@@ -28,13 +28,13 @@ inline bool SaveFile(LPINI pIni, const wchar_t* pFilePath, const wchar_t* pKey) 
 	//Key has value, try to Encry
 	if (!StrEmpty(pKey)) {
 		std::string Output;
-		pIni->Save(Output);
+		if (pIni->Save(Output) < 0) return false;
 
 		Encryption Encrypt;
 		Encrypt.GenerateKey(pKey);
 
 		Encrypt.SetEncryptStr(Output);
-		Encrypt.Encrypt();
+		if (!Encrypt.Encrypt()) return false;
 
 		ret = Encrypt.SaveFile(pFilePath);
 	}
@@ -46,7 +46,7 @@ inline bool SaveFile(LPINI pIni, const wchar_t* pFilePath, const wchar_t* pKey) 
 }
 
 inline void WriteDocument(INI& ini, const std::wstring& path, const std::wstring& key) {
-    SaveFile(&ini, path.c_str(), key.c_str());
+    fini::requireValid(SaveFile(&ini, path.c_str(), key.c_str()), "Save INI file");
 }
 
 inline size_t GetRVOffset(LPRDATA rdPtr, LPRO object) {

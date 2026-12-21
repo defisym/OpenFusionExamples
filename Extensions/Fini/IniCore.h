@@ -237,7 +237,7 @@ class State {
         }
         modified |= !keys.empty();
         if (remove)
-            ini->Delete(src.c_str(), nullptr, true);
+            modified |= ini->Delete(src.c_str(), nullptr, true);
     }
     bool hasSection(const Text& section) const {
         return ini && !section.empty() && ini->SectionExists(section.c_str());

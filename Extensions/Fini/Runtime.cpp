@@ -126,7 +126,8 @@ short WINAPI DLLExport DestroyRunObject(LPRDATA rdPtr, long fast)
    the frame) this routine is called. You must free any resources you have allocated!
 */
 	//Auto Save
-	rdPtr->state->flush();
+	try { rdPtr->state->flush(); }
+	catch (const std::exception&) { OutputDebugStringW(L"Fini auto-save failed\n"); }
     if (rdPtr->bKeepOverFrame) {
         rdPtr->pData->StashData(rdPtr);
     }

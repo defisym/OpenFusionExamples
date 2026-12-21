@@ -3,12 +3,7 @@
 using fini::requireValid;
 namespace fini {
 inline std::string read(const std::string& path, const std::string& key) {
-    std::ifstream in(
-        std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size())),
-        std::ios::binary);
-    requireValid(bool(in), "Open INI file");
-    std::string data((std::istreambuf_iterator<char>(in)), {});
-    requireValid(!in.bad(), "Read INI file");
+    auto data=ofe::files::readAll(*ofe::files::openRead(path));
     return key.empty() ? data : crypt(data, key, false);
 }
 } // namespace fini
@@ -23,6 +18,13 @@ template <class F> void rejects(F f) {
     requireValid(caught, "Expected failure");
 }
 int main() {
+    fini::State failed([](auto&, const auto&, const auto&) { throw std::runtime_error("disk full"); });
+    failed.load("[empty]\n[other]\nx=1\n");
+    failed.copySection("empty", "dest", true);
+    requireValid(failed.modified && !failed.hasSection("empty"), "Deleting an empty section is a change");
+    failed.enableAutoSave("old", "");
+    rejects([&] { failed.beginFile("new", ""); });
+    requireValid(failed.path=="old" && failed.modified && failed.hasSection("other"), "Failed flush retains document and target");
     fini::State state(fini::writeDocument);
     requireValid(!state.hasSection("A"), "Uninitialized section");
     requireValid(!state.hasItem("A", "B"), "Uninitialized item");

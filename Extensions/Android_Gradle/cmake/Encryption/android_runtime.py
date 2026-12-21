@@ -28,7 +28,7 @@ def publish(abi_dirs,licenses):
     payload=dict(licenses)
     encryption=EXT/'_DeLib/Encryption'
     sources=[encryption/name for name in ('CAPI.h','CAPI.cpp','Core.h','KeyGen.h')]
-    sources += [encryption.parent/'UnicodeConversion.h',Path(__file__).resolve(),
+    sources += [encryption.parent/'FileAccess.h',encryption.parent/'UnicodeConversion.h',Path(__file__).resolve(),
         EXT/'Android_Gradle/app/src/main/cpp/Encryption/CMakeLists.txt',
         Path(__file__).with_name('README.md'),
         EXT/'_Script/Encryption/prepare_openssl.py',EXT/'_Script/Encryption/README.md']

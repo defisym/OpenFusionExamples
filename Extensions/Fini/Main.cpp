@@ -143,7 +143,8 @@ short WINAPI DLLExport Action_Release(LPRDATA rdPtr, long param1, long param2) {
 short WINAPI DLLExport Action_LoadFromString(LPRDATA rdPtr, long param1, long param2) {	
 	LPCTSTR String = (LPCTSTR)param1;
 
-	rdPtr->state->load(to_byte_string(String));
+	try { rdPtr->state->load(to_byte_string(String)); }
+	catch (const std::exception&) { return 0; }
 	return 0;
 }
 
@@ -167,7 +168,8 @@ short WINAPI DLLExport Action_LoadFromFile(LPRDATA rdPtr, long param1, long para
 	LPCTSTR FilePath = (LPCTSTR)param1;
 	LPCTSTR Key = (LPCTSTR)param2;
 
-	rdPtr->state->beginFile(FilePath, Key);
+	try { rdPtr->state->beginFile(FilePath, Key); }
+	catch (const std::exception&) { return 0; }
 	LoadFile(rdPtr->state->ini.get(), FilePath, Key);
 	return 0;
 }
@@ -202,7 +204,8 @@ short WINAPI DLLExport Action_SaveToFile(LPRDATA rdPtr, long param1, long param2
 	LPCTSTR FilePath = (LPCTSTR)param1;
 	LPCTSTR Key = (LPCTSTR)param2;
 
-	rdPtr->state->saveFile(FilePath, Key);
+	try { rdPtr->state->saveFile(FilePath, Key); }
+	catch (const std::exception&) { return 0; }
 	return 0;
 }
 

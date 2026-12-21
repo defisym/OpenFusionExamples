@@ -1,5 +1,6 @@
 #pragma once
 #include "IniCore.h"
+#include "../_DeLib/FileAccess.h"
 #include "../_DeLib/Encryption/CAPI.h"
 #include "../_DeLib/UnicodeConversion.h"
 #include <filesystem>
@@ -33,18 +34,12 @@ inline std::string crypt(const std::string& data, const std::string& password, b
 inline void write(const std::string& path, const std::string& key, const std::string& data) {
     requireValid(!path.empty(), "Empty INI path");
     auto bytes = key.empty() ? data : crypt(data, key, true);
-    std::ofstream out(
-        std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size())),
-        std::ios::binary | std::ios::trunc);
-    requireValid(bool(out), "Open INI output");
-    out.write(bytes.data(), bytes.size());
-    out.close();
-    requireValid(bool(out), "Write INI output");
+    ofe::files::writeAll(std::filesystem::u8path(path), bytes);
 }
 
 inline void writeDocument(Document& ini, const Text& file, const Text& password) {
     std::string bytes;
-    ini.Save(bytes);
+    requireValid(ini.Save(bytes) >= 0, "Serialize INI");
     write(file, password, bytes);
 }
 inline void loadBytes(Document& ini, const std::string& bytes, const std::string& password) {
