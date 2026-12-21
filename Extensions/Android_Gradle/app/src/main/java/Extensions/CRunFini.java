@@ -25,7 +25,19 @@ public class CRunFini extends CRunExtension {
     private int localizationFixed;
     private boolean linked;
     private String section="", item="", sectionLoop="", itemLoop="";
-    private static final Map<Object,Map<String,String>> saved = new WeakHashMap<>();
+    // The document moves between native states. Never reparse its INI text.
+    private static final class Saved implements AutoCloseable {
+        long handle = FiniNative.create();
+        Saved(long source) { FiniNative.transfer(source,handle); }
+        public void close() {
+            if (handle != 0) { FiniNative.destroy(handle); handle=0; }
+        }
+        // A weak application key may disappear without a subsequent frame.
+        @Override protected void finalize() throws Throwable {
+            try { close(); } finally { super.finalize(); }
+        }
+    }
+    private static final Map<Object,Map<String,Saved>> saved = new WeakHashMap<>();
     public String lastError="";
 
     private Object call(String op, Object... args) {
@@ -50,13 +62,23 @@ public class CRunFini extends CRunExtension {
     @Override public boolean createRunObject(CBinaryFile file,CCreateObjectInfo cob,int version) {
         cf25p=version>=2&&file.readByte()!=0; allowRVforCS=version>=2&&file.readByte()!=0; keep=version>=3&&file.readByte()!=0;
         state=FiniNative.create();
-        if(keep) {Map<String,String> data=saved.get(rh.rhApp);if(data!=null){String value=data.remove(objectName());if(value!=null)call("load",value);}}
+        if(keep) {
+            Map<String,Saved> data=saved.get(rh.rhApp);
+            if(data!=null)try(Saved previous=data.remove(objectName())) {
+                if(previous!=null)FiniNative.transfer(previous.handle,state);
+            }
+        }
         return state!=0;
     }
     @Override public void destroyRunObject(boolean fast) {
         if(state==0)return;
         try {call("flush");}catch(RuntimeException e){lastError=e.getMessage();}
-        try {if(keep&&(Boolean)call("initialized")) saved.computeIfAbsent(rh.rhApp,k->new HashMap<>()).putIfAbsent(objectName(),str("save"));}
+        try {
+            if(keep&&(Boolean)call("initialized")) {
+                Map<String,Saved> data=saved.computeIfAbsent(rh.rhApp,k->new HashMap<>());
+                if(!data.containsKey(objectName())) data.put(objectName(),new Saved(state));
+            }
+        }
         finally {FiniNative.destroy(state);state=0;}
     }
     private CObject object(int fixed) {CObject o=ho.getObjectFromFixed(fixed);return o!=null&&(o.hoFlags&CObject.HOF_DESTROYED)==0?o:null;}

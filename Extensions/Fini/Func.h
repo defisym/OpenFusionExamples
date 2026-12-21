@@ -98,7 +98,7 @@ inline void GlobalData::StashData(LPRDATA rdPtr) {
 	const std::wstring objName = GetObjectName(rdPtr);
 
 	if(!pInis.contains(objName)) {
-		pInis[objName] = rdPtr->state->ini.release();
+		pInis[objName] = std::move(rdPtr->state->ini);
 	}
 }
 
@@ -107,7 +107,7 @@ inline void GlobalData::RetrieveData(LPRDATA rdPtr) {
 	const auto it = pInis.find(objName);
 
 	if (it != pInis.end()) {
-		rdPtr->state->ini.reset(it->second);
+		rdPtr->state->ini = std::move(it->second);
 		pInis.erase(it);
 	}
 }

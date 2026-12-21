@@ -34,7 +34,7 @@ inline std::string crypt(const std::string& data, const std::string& password, b
 inline void write(const std::string& path, const std::string& key, const std::string& data) {
     requireValid(!path.empty(), "Empty INI path");
     auto bytes = key.empty() ? data : crypt(data, key, true);
-    ofe::files::writeAll(std::filesystem::u8path(path), bytes);
+    ofe::files::writeAll(std::filesystem::path(std::u8string(path.begin(), path.end())), bytes);
 }
 
 inline void writeDocument(Document& ini, const Text& file, const Text& password) {

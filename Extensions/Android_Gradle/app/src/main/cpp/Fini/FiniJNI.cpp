@@ -169,3 +169,12 @@ extern "C" JNIEXPORT jstring JNICALL Java__1DeLib_FiniNative_request(JNIEnv* env
         return nullptr;
     }
 }
+
+extern "C" JNIEXPORT void JNICALL Java__1DeLib_FiniNative_transfer(JNIEnv* env, jclass, jlong from, jlong to) {
+    try {
+        auto source = retain(from);
+        auto target = retain(to);
+        fini::requireValid(!target->ini && from != to, "Document destination in use");
+        target->ini = std::move(source->ini);
+    } catch (const std::exception& e) { fail(env, e); }
+}

@@ -5,6 +5,7 @@ public final class FiniNative {
     static { System.loadLibrary("fini"); }
     private FiniNative() {}
     public static native long create();
+    public static native void transfer(long from, long to);
     public static native void destroy(long state);
     public static native String request(long state, String operation, String arguments);
 }

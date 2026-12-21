@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ranges>
+#include <memory>
 
 typedef CSimpleIni INI;
 typedef CSimpleIni* LPINI;
@@ -51,14 +51,7 @@ typedef tagRDATA RUNDATA;
 typedef RUNDATA* LPRDATA;
 
 struct GlobalData {
-	std::map<std::wstring, LPINI> pInis;
-
-	GlobalData() = default;
-	~GlobalData() {
-		for(const auto& pIni : pInis | std::views::values) {
-			delete pIni;
-		}
-	}
+	std::map<std::wstring, std::unique_ptr<INI>> pInis;
 
 	inline void StashData(LPRDATA rdPtr);
 	inline void RetrieveData(LPRDATA rdPtr);

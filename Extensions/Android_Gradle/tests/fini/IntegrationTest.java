@@ -36,7 +36,8 @@ public class IntegrationTest {
         check(!o.lastError.isEmpty()&&!cnd(o,3,"A"),"Failed open must discard the old INI");
         act(o,5,"A","before","bad input");
         o.action(15,new CActExtension("invalid"));check(!o.lastError.isEmpty(),"Bad input recorded");check(!cnd(o,3,"A"),"Reset before decode");act(o,5,"A","recovery","OK");
-        Object app=o.rh.rhApp;o.destroyRunObject(false);o.destroyRunObject(false);CRunFini next=new CRunFini();next.rh.rhApp=(Application.CRunApp)app;next.createRunObject(new CBinaryFile(1,1,1),null,3);check(exp(next,1,"A","recovery").getString().equals("OK"),"Cross-frame state");next.destroyRunObject(false);
+        act(o,5,"A","multiline","  first\nsecond  ");
+        Object app=o.rh.rhApp;o.destroyRunObject(false);o.destroyRunObject(false);CRunFini next=new CRunFini();next.rh.rhApp=(Application.CRunApp)app;next.createRunObject(new CBinaryFile(1,1,1),null,3);check(exp(next,1,"A","recovery").getString().equals("OK"),"Cross-frame state");check(exp(next,1,"A","multiline").getString().equals("  first\nsecond  "),"Lossless frame transfer");next.destroyRunObject(false);
         // Reentrant event may destroy its own runtime object safely.
         CRunFini destroyed=create();act(destroyed,5,"A","B","C");destroyed.ho.listener=n->destroyed.destroyRunObject(false);act(destroyed,7,"destroy");
         check(actions.size()==20&&expressions.size()==11&&conditions.size()==4,"Complete ACE coverage");

@@ -30,6 +30,13 @@ static void replace(NSString*& dst, NSString* src) {
     [dst release];
     dst = src;
 }
+@interface OFEFiniDocument : NSObject {
+@public
+    std::unique_ptr<fini::Document> ini;
+}
+@end
+@implementation OFEFiniDocument
+@end
 static NSMapTable* stashed;
 
 @implementation CRunFini
@@ -53,9 +60,9 @@ static NSMapTable* stashed;
             stashed = [[NSMapTable weakToStrongObjectsMapTable] retain];
         if (keep) {
             NSMutableDictionary* data = [stashed objectForKey:rh->rhApp];
-            NSString* value = [data objectForKey:ho->hoOiList->oilName];
+            OFEFiniDocument* value = [data objectForKey:ho->hoOiList->oilName];
             if (value) {
-                [self state].load(utf8(value));
+                [self state].ini = std::move(value->ini);
                 [data removeObjectForKey:ho->hoOiList->oilName];
             }
         }
@@ -80,8 +87,11 @@ static NSMapTable* stashed;
             [stashed setObject:data forKey:rh->rhApp];
         }
         NSString* name = ho->hoOiList->oilName;
-        if (![data objectForKey:name])
-            [data setObject:ns([self state].save()) forKey:name];
+        if (![data objectForKey:name]) {
+            OFEFiniDocument* value = [[[OFEFiniDocument alloc] init] autorelease];
+            value->ini = std::move([self state].ini);
+            [data setObject:value forKey:name];
+        }
     }
     delete static_cast<fini::State*>(finiState);
     finiState = nullptr;
