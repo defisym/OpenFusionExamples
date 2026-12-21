@@ -1,3 +1,9 @@
+#include "../EventFiles.h"
+#ifdef _WIN32
+constexpr auto nativeName = L"https://example.invalid/movie.mp4";
+static_assert(ofe::files::localPath(nativeName) == nativeName);
+static_assert(ofe::files::writePath(nativeName) == nativeName);
+#endif
 #include "../FileAccess.h"
 #include <future>
 #include <iostream>
