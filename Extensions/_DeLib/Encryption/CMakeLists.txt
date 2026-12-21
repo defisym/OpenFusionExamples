@@ -35,7 +35,15 @@ install(TARGETS encryption
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES ../Encryption.h ../EncryptionStream.h ../UnicodeConversion.h
+install(FILES ../FileAccess.h ../Encryption.h ../EncryptionStream.h ../UnicodeConversion.h
     DESTINATION include/encryption)
 install(FILES Core.h KeyGen.h CAPI.h
     DESTINATION include/encryption/Encryption)
+
+if(ENCRYPTION_BUILD_TESTS)
+    find_package(Threads REQUIRED)
+    add_executable(file_access_tests ../tests/FileAccess.cpp)
+    target_compile_features(file_access_tests PRIVATE cxx_std_17)
+    target_link_libraries(file_access_tests PRIVATE Threads::Threads)
+    add_test(NAME file_access COMMAND file_access_tests "${CMAKE_CURRENT_BINARY_DIR}/file-access.bin")
+endif()
