@@ -6,7 +6,8 @@
 
 #include "FFMpegAdapter.h"
 #include "CopyAdapter.h"
-#include "DecryptMemBuf.h"
+#include "MemBuf.h"
+#include "Encryption/Core.h"
 #include "../_DeLib/EventFiles.h"
 #include "Encryption/KeyGen.h"
 
@@ -308,8 +309,9 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 				auto source = ofe::files::openRead(std::filesystem::path(filePath));
 				const auto material = encryption::keygen::from_wide(key,
 					encryption::keygen::native_seed_width);
-				inputOptions.input = std::make_shared<DecryptMemBuf>(
-					encryption::DecryptReader(std::move(source), material));
+				auto reader = encryption::DecryptReader(std::move(source), material);
+
+				inputOptions.input = std::make_shared<MemBuf>(std::in_place, std::move(reader));
 			} catch (...) {
 				throw FFMpegException(FFMpegException_InitFailed);
 			}

@@ -1,4 +1,5 @@
-#include "DecryptMemBuf.h"
+#include "MemBuf.h"
+#include "Encryption/Core.h"
 #include "Encryption/KeyGen.h"
 extern "C" {
 #include <libavcodec/packet.h>
@@ -115,12 +116,12 @@ void seek_contract(MemBuf& input, const Bytes& plain) {
 
 void failure_contract(const KeyIv& key, const Bytes& wav) {
     auto source = std::make_shared<MemorySource>(transform_buffer(key, Mode::encrypt, wav.data(), wav.size()));
-    DecryptMemBuf input(DecryptReader(source, key));
+    auto input = MemBuf(std::in_place, DecryptReader(source, key));
     source->fail = true;
     Byte bytes[16];
     CHECK(input.read(bytes, 16) == AVERROR(EIO)); // No exception crosses the AVIO callback.
     {
-        Demuxer failed(std::make_unique<DecryptMemBuf>(DecryptReader(
+        Demuxer failed(std::make_unique<MemBuf>(std::in_place, DecryptReader(
             std::make_shared<MemorySource>(transform_buffer(key, Mode::encrypt, bytes, 16)), key)));
         CHECK(!failed.open()); // Unknown format fails during consumer-side probe.
         CHECK(failed.format == nullptr);
@@ -152,7 +153,7 @@ int main() {
         for (std::uint32_t i = 0; i < samples; ++i) word(wav, i % 100, 2);
         const auto key = keygen::from_utf16(u"abc");
         auto source = std::make_shared<MemorySource>(transform_buffer(key, Mode::encrypt, wav.data(), wav.size()));
-        auto encrypted = std::make_unique<DecryptMemBuf>(DecryptReader(source, key));
+        auto encrypted = std::make_unique<MemBuf>(std::in_place, DecryptReader(source, key));
         CHECK(source->transferred == 32); // No full plaintext loading during construction.
         CHECK(encrypted->getSrc() == nullptr);
         seek_contract(*encrypted, wav);
@@ -167,7 +168,7 @@ int main() {
         seek_contract(*direct, wav);
         demux(std::move(direct), wav, samples);
         failure_contract(key, wav);
-        std::cout << "PASS: MemBuf-derived decryption, explicit probe, memory/encrypted WAV payload, seek, independent preview and IO failures\n";
+        std::cout << "PASS: streaming decryption, explicit probe, memory/encrypted WAV payload, seek, independent preview and IO failures\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n'; return 1;

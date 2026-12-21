@@ -33,8 +33,8 @@ The exported `Encryption_*` C function names are unchanged.
   It reads only the last ciphertext block and its predecessor to validate padding
   and determine size, then caches at most 64 KiB of plaintext on demand. FileSource
   serializes positioned reads so clones can serve separate decoders safely.
-- The FFmpeg integration lives in the FFMpeg plugin. Its `DecryptMemBuf` derives
-  from the existing `MemBuf` and forwards read/seek to a DecryptReader. Neither
+- The FFmpeg integration lives in the FFMpeg plugin. The plugin passes
+  a DecryptReader directly to `MemBuf` using `std::in_place`. Neither
   the core nor its installed headers depend on FFmpeg.
 - `CAPI.h` exposes C functions with opaque, explicitly destroyed
   contexts, caller-owned buffers and exception-to-result translation. The C ABI
@@ -76,8 +76,8 @@ The Windows FFMpeg event adapter streams encrypted files through DecryptReader.
 Set OFE_FFMPEG_LEGACY_CACHE=1 when building the extension to restore the Cache
 property and preload/erase actions. With that build, Cache must also be enabled
 on the object to use full-file caching.
-`Extensions/FFMpeg/DecryptMemBuf.h` binds a DecryptReader to the same internal
-cursor interface used by MemBuf for file and memory inputs. MemBuf translates
+`MemBuf` uses the same internal cursor interface for file, memory and
+decryption readers. MemBuf translates
 FFmpeg seek flags, short reads, EOF and errors. The reusable reader remains
 independent of FFmpeg.
 

@@ -724,7 +724,7 @@ private:
 	}
 #endif //  AUDIO_TEMPO
 
-    // Probe through AVIO so the same stage works with memory and derived readers.
+    // Probe through AVIO so the same stage works with memory and streaming readers.
     // FFmpeg retains probe bytes for avformat_open_input, including padding.
     static inline const AVInputFormat* init_probe(AVIOContext* context) {
         const AVInputFormat* format = nullptr;
@@ -757,7 +757,7 @@ private:
 		return true;
 	}
 
-	// from memory or a derived MemBuf; probe/open/AVIO belong to FFMpeg
+	// from a MemBuf input; probe/open/AVIO belong to FFMpeg
 	static inline bool init_formatContext(AVFormatContext** ppFormatContext, AVIOContext** ppAvioContext,
 		MemBuf* pBuffer, const AVInputFormat* fmt = nullptr) {
 		if (pBuffer == nullptr) { return false; }

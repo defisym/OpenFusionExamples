@@ -4,8 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
-#include <limits>
+#include <utility>
 #include <memory>
 #include <stdexcept>
 extern "C" {
@@ -18,7 +17,7 @@ constexpr auto MEM_BUFFER_SIZE = 4 * 1024;
 
 // Only the AVIO boundary knows FFmpeg flags and error codes. Each instance
 // owns a cursor, while clones may share the same backing file or buffer.
-class MemBuf {
+class MemBuf final {
     struct Cursor {
         virtual ~Cursor() = default;
         virtual std::uint64_t size() const = 0;
@@ -44,9 +43,7 @@ class MemBuf {
         : cursor(std::move(c)), memory(data) {
         if (cursor->size() > std::uint64_t(INT64_MAX)) throw std::length_error("AVIO input too large");
     }
-protected:
-    template<class Reader> MemBuf(Reader r, std::in_place_t)
-        : MemBuf(std::unique_ptr<Cursor>(new Adapter<Reader>(std::move(r))), static_cast<const std::uint8_t*>(nullptr)) {}
+
     static std::int64_t seekPosition(std::int64_t offset, int whence,
                                     std::int64_t position, std::int64_t size) noexcept {
         if (whence == AVSEEK_SIZE || whence == (AVSEEK_SIZE | AVSEEK_FORCE)) return size;
@@ -60,12 +57,17 @@ protected:
         if (offset < -base || offset > size - base) return AVERROR(EINVAL);
         return base + offset;
     }
+
 public:
+    template<class Reader>
+    explicit MemBuf(std::in_place_t, Reader reader)
+        : MemBuf(std::make_unique<Adapter<Reader>>(std::move(reader)), nullptr) {}
+
     MemBuf(const std::uint8_t* data, std::size_t size)
         : MemBuf(std::make_shared<ofe::files::MemorySource>(data,size)) { memory=data; }
     explicit MemBuf(ofe::files::Source source)
-        : MemBuf(ofe::files::Reader(std::move(source)), std::in_place) {}
-    virtual ~MemBuf() = default;
+        : MemBuf(std::in_place, ofe::files::Reader(std::move(source))) {}
+
     const std::uint8_t* getSrc() const { return memory; }
     std::int64_t getSrcSize() const { return static_cast<std::int64_t>(cursor->size()); }
     int read(std::uint8_t* output, int capacity) noexcept {
