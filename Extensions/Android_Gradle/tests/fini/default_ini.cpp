@@ -26,6 +26,10 @@ int main() {
     state.beginFile(L"new", L"");
     fini::requireValid(writes == 1 && state.path == L"new" && !state.modified && state.ini, "load order");
     state.load(bytes);
+
+    state.copySection(L"copy", L"COPY", true);
+    fini::requireValid(!state.modified && state.hasItem(L"copy", L"key"), "wide case-only move");
+
     state.erase(L"copy", L"");
     fini::requireValid(!state.hasSection(L"copy"), "delete section");
     state.release();

@@ -48,6 +48,13 @@ int main() {
     requireValid(!snapshot.empty(), "Owned iteration snapshot");
     auto original = std::string("[Mixed]\r\nvalue = 中文 😀\r\nnum=1.00000\r\n");
     state.load(original);
+
+    state.copySection("Mixed", "Mixed", false);
+    requireValid(!state.modified, "Copy to self leaves the document clean");
+
+    state.copySection("Mixed", "mixed", true);
+    requireValid(!state.modified && state.get("Mixed", "value") == "中文 😀", "Case-only move keeps source");
+
     fini::State other(fini::writeDocument);
     other.load(state.save());
     requireValid(other.get("mixed", "VALUE") == "中文 😀", "Save/load");

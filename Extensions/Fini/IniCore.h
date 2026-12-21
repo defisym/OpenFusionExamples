@@ -256,6 +256,10 @@ class State {
     void copySection(const Text& src, const Text& dst, bool remove) {
         if (!ini || src.empty() || dst.empty())
             return;
+
+        if (ini->GetSection(src.c_str()) == ini->GetSection(dst.c_str()))
+            return;
+
         auto keys = names(&src);
         for (const auto& name : keys) {
             Text value = ini->GetValue(src.c_str(), name.c_str());
