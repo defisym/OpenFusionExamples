@@ -296,6 +296,7 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
     <ClInclude Include="Common.h" />
     <ClInclude Include="Definition.h" />
     <ClInclude Include="Func.h" />
+    <ClInclude Include="IniCore.h" />
     <ClInclude Include="Localization.h" />
     <ClInclude Include="Main.h" />
     <ClInclude Include="Resource.h" />
@@ -308,4 +309,10 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Run_Only Unicode'">
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+  <Target Name="PublishFiniAndroid" AfterTargets="Build" Condition="'$(Configuration)'=='Run_Only Unicode'">
+    <Exec Command="&quot;$(ProjectDir)..\_Script\Fini.bat&quot;" />
+  </Target>
 </Project>
