@@ -90,6 +90,10 @@ inline size_t GetRVOffset(LPRDATA rdPtr, LPRO object) {
 }
 
 inline void GlobalData::StashData(LPRDATA rdPtr) {
+	if (!rdPtr->state->ini) {
+		return;
+	}
+
 	const std::wstring objName = GetObjectName(rdPtr);
 
 	if(!pInis.contains(objName)) {
