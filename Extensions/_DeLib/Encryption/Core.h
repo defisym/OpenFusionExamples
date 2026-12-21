@@ -261,10 +261,15 @@ using FileSource = ofe::files::FileSource;
 // 64 KiB window as requested. CBC has no authenticity; padding is not a MAC.
 class DecryptReader {
     std::shared_ptr<RandomAccessSource> source_;
+
     void read_exact(std::uint64_t offset, Byte* output, std::size_t length) {
-        try { source_->read_exact(offset, output, length); }
-        catch (const ofe::files::FileError&) { throw Error(ErrorCode::io, "Read ciphertext"); }
+        try {
+            source_->read_exact(offset, output, length);
+        } catch (const ofe::files::FileError&) {
+            throw Error(ErrorCode::io, "Read ciphertext");
+        }
     }
+
     KeyIv material_;
     std::uint64_t size_ = 0, position_ = 0, window_start_ = 0;
     Bytes window_;
@@ -275,6 +280,7 @@ class DecryptReader {
 
         Bytes encrypted(length), plain(length);
         read_exact(start, encrypted.data(), length);
+
         detail::CbcBlocks cipher(material, Mode::decrypt);
         cipher.process(encrypted.data(), length, plain.data());
 
