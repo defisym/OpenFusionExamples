@@ -96,6 +96,20 @@ public class CRunFini extends CRunExtension {
     private String writePath(String name) throws IOException {
         return AndroidFiles.writePath(MMFRuntime.inst, name);
     }
+
+    private void setFileTarget(String operation, String name, String key) throws IOException {
+        String path;
+        try {
+            path = writePath(name);
+        } catch (IOException | SecurityException | IllegalArgumentException error) {
+            // Let beginFile flush the previous document before clearing its target.
+            call(operation, "", "");
+            throw error;
+        }
+
+        call(operation, path, key);
+    }
+
     private String readBytes(String name) throws IOException {
         try (InputStream stream=AndroidFiles.input(MMFRuntime.inst,FusionInput.opener(rh.rhApp),name)) {
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();
@@ -206,7 +220,14 @@ public class CRunFini extends CRunExtension {
     @Override public void action(int n,CActExtension a) {
         try {lastError="";switch(n){
             case 0:call("new");break;case 1:call("release");break;
-            case 2:{String file=a.getParamFilename2(rh,0),key=a.getParamExpString(rh,1);call("beginFile",writePath(file),key);call("fileData",readBytes(file),key);break;}
+            case 2: {
+                String file = a.getParamFilename2(rh, 0);
+                String key = a.getParamExpString(rh, 1);
+
+                setFileTarget("beginFile", file, key);
+                call("fileData", readBytes(file), key);
+                break;
+            }
             case 3:call("fileSave",writePath(a.getParamFilename2(rh,0)),a.getParamExpString(rh,1));break;
             case 4:call("setNumber",a.getParamExpString(rh,0),a.getParamExpString(rh,1),a.getParamExpFloat(rh,2));break;
             case 5:call("set",a.getParamExpString(rh,0),a.getParamExpString(rh,1),a.getParamExpString(rh,2));break;
@@ -214,7 +235,9 @@ public class CRunFini extends CRunExtension {
             case 7:{sectionLoop=a.getParamExpString(rh,0);JSONArray names=(JSONArray)call("sections");String loop=sectionLoop;for(int i=0;i<names.length()&&state!=0;i++){sectionLoop=loop;section=names.getString(i);ho.generateEvent(0,0);}break;}
             case 8:{String sec=a.getParamExpString(rh,0);itemLoop=a.getParamExpString(rh,1);if(!sec.isEmpty())section=sec;sec=section;String loop=itemLoop;JSONArray names=(JSONArray)call("items",sec);for(int i=0;i<names.length()&&state!=0;i++){section=sec;itemLoop=loop;item=names.getString(i);ho.generateEvent(1,0);}break;}
             case 9:call("load",a.getParamExpString(rh,0));break;
-            case 10:call("autoOn",writePath(a.getParamFilename2(rh,0)),a.getParamExpString(rh,1));break;
+            case 10:
+                setFileTarget("autoOn", a.getParamFilename2(rh, 0), a.getParamExpString(rh, 1));
+                break;
             case 11:call("autoOff");break;
             case 12:call("copy",a.getParamExpString(rh,0),a.getParamExpString(rh,1),a.getParamExpression(rh,2)!=0);break;
             case 13:{int fixed=a.getParamExpression(rh,0);String text=a.getParamExpString(rh,1);unpackValues(object(fixed),text);break;}

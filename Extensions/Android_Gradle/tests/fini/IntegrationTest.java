@@ -26,6 +26,31 @@ public class IntegrationTest {
         object.destroyRunObject(false);
     }
 
+    static void checkInvalidTarget(int action, String name) throws Exception {
+        Path old = Files.createTempFile("fini-old", ".ini");
+        CRunFini o = create();
+
+        try {
+            act(o, 2, old.toString(), "");
+            act(o, 5, "A", "key", "before");
+            o.action(action, new CActExtension(name, ""));
+
+            check(!o.lastError.isEmpty(), "Report invalid target");
+            check(cnd(o, 3, "A") == (action == 10), "Only loading replaces the document");
+
+            byte[] saved = Files.readAllBytes(old);
+            if (action == 2)
+                check(new String(saved, "UTF-8").contains("before"), "Flush before failed load");
+
+            act(o, 5, "A", "key", "after");
+            o.destroyRunObject(false);
+            check(Arrays.equals(saved, Files.readAllBytes(old)), "Do not write back to the previous target");
+        } finally {
+            o.destroyRunObject(false);
+            Files.deleteIfExists(old);
+        }
+    }
+
     static void checkApplicationRestart() {
         CRunFini first = create();
         Application.CRunApp app = first.rh.rhApp;
@@ -45,6 +70,11 @@ public class IntegrationTest {
     public static void main(String[] args)throws Exception {
         checkApplicationRestart();
         checkReadOnlyAssets();
+
+        for (String name : new String[]{"", "../invalid.ini"}) {
+            checkInvalidTarget(2, name);
+            checkInvalidTarget(10, name);
+        }
 
         long h=FiniNative.create();String text="中文 😀\u0000end";String q=org.json.JSONObject.quote(text);
         check(FiniNative.request(h,"decode","["+FiniNative.request(h,"encode","["+q+",false]")+",false]").equals(q),"JNI UTF16/NUL");
