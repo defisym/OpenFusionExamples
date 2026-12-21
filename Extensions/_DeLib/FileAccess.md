@@ -28,3 +28,9 @@ Run the Encryption CMake project with ENCRYPTION_BUILD_TESTS=ON and run CTest.
 For the JVM test compile Android_Gradle/app/src/main/java/_DeLib/FileAccess.java
 and Android_Gradle/tests/files/FileAccessTest.java with javac -d followed by
 a temporary classes directory, then run FileAccessTest from that classpath.
+
+Include EventFiles.h only at the event boundary. On Windows its two constexpr
+functions preserve the caller's pointer, including URLs and UNC names. No
+resource manager, filesystem lookup or stream is required. Android resolves
+names in Java before JNI. iOS events pass the Fusion app to the Objective-C++
+overloads. FileAccess.h remains available separately for explicit stream I/O.
