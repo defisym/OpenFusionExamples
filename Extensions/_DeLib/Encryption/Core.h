@@ -324,10 +324,13 @@ public:
     std::size_t read(Byte* output, std::size_t capacity) {
         require(output || capacity == 0, ErrorCode::argument, "Null asset output");
 
-        std::size_t total = 0;
-        while (capacity && position_ < size_) {
-            if (window_.empty() || position_ < window_start_ || position_ - window_start_ >= window_.size()) {
-                const auto start = position_ / 16 * 16;
+        // A failed refill must leave the caller at the start of this read.
+        auto position = position_;
+        auto total = std::size_t{0};
+
+        while (capacity && position < size_) {
+            if (window_.empty() || position < window_start_ || position - window_start_ >= window_.size()) {
+                const auto start = position / 16 * 16;
                 const auto length = static_cast<std::size_t>((std::min)(
                     std::uint64_t{65536}, source_->size() - start));
                 auto window = decrypt_range(start, length, start + length == source_->size());
@@ -335,12 +338,17 @@ public:
                 window_ = std::move(window);
             }
 
-            const auto offset = static_cast<std::size_t>(position_ - window_start_);
+            const auto offset = static_cast<std::size_t>(position - window_start_);
             const auto count = (std::min)(capacity, window_.size() - offset);
+
             std::memcpy(output, window_.data() + offset, count);
-            output += count; capacity -= count; total += count; position_ += count;
+            output += count;
+            capacity -= count;
+            total += count;
+            position += count;
         }
 
+        position_ = position;
         return total;
     }
 };

@@ -118,8 +118,22 @@ void failure_contract(const KeyIv& key, const Bytes& wav) {
     auto source = std::make_shared<MemorySource>(transform_buffer(key, Mode::encrypt, wav.data(), wav.size()));
     auto input = MemBuf(std::in_place, DecryptReader(source, key));
     source->fail = true;
-    Byte bytes[16];
+    Byte bytes[16]{};
     CHECK(input.read(bytes, 16) == AVERROR(EIO)); // No exception crosses the AVIO callback.
+
+    source->fail = false;
+    CHECK(input.read(bytes, 1) == 1);
+    constexpr auto start = 65536 - 6;
+    CHECK(input.seek(start, SEEK_SET) == start);
+
+    source->fail = true;
+    CHECK(input.read(bytes, 16) == AVERROR(EIO));
+    CHECK(input.seek(0, SEEK_CUR) == start);
+
+    source->fail = false;
+    CHECK(input.read(bytes, 16) == 16);
+    CHECK(std::memcmp(bytes, wav.data() + start, 16) == 0);
+
     {
         Demuxer failed(std::make_unique<MemBuf>(std::in_place, DecryptReader(
             std::make_shared<MemorySource>(transform_buffer(key, Mode::encrypt, bytes, 16)), key)));

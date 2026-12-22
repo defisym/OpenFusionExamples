@@ -180,6 +180,36 @@ void streaming_and_seeking() {
     failing_source->max_read = 100;
     CHECK(failing_reader.read(&first, 1) == 1); // No stale window after an I/O failure.
 }
+
+void retry_across_window() {
+    constexpr auto boundary = 64u * 1024;
+    constexpr auto start = boundary - 6;
+    const auto key = keygen::from_utf16(u"abc");
+
+    auto plain = Bytes(boundary + 32);
+    for (auto i = start; i < plain.size(); ++i) {
+        plain[i] = static_cast<Byte>(i);
+    }
+
+    auto source = std::make_shared<MemorySource>(
+        transform_buffer(key, Mode::encrypt, plain.data(), plain.size()));
+    auto reader = DecryptReader(source, key);
+    auto output = std::array<Byte, 16>{};
+
+    // Prime the first window so six bytes are available before the I/O failure.
+    CHECK(reader.read(output.data(), 1) == 1);
+    reader.seek(start);
+
+    source->max_read = 0;
+    fails([&] { reader.read(output.data(), output.size()); }, ErrorCode::io);
+    CHECK(reader.tell() == start);
+
+    source->max_read = boundary;
+    CHECK(reader.read(output.data(), output.size()) == output.size());
+    CHECK(std::equal(output.begin(), output.end(), plain.begin() + start));
+    CHECK(reader.tell() == start + output.size());
+}
+
 void large_offsets() {
     class SparseSource final : public RandomAccessSource {
         Block tail_;
@@ -318,7 +348,9 @@ void facade_defaults_and_failures() {
 
 int main(int argc, char** argv) {
     try {
-        test_windows_headers(); known_answers(); keygen_strings(); streaming_and_seeking(); large_offsets(); compatibility();
+        test_windows_headers(); known_answers(); keygen_strings(); streaming_and_seeking();
+        retry_across_window();
+        large_offsets(); compatibility();
         facade_defaults_and_failures();
         CHECK(test_c_api() == 0);
         test_existing_asset(argc, argv);
