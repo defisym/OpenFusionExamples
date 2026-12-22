@@ -179,34 +179,28 @@ inline bool GetVideoFinishState(LPRDATA rdPtr) {
 
 #if OFE_FFMPEG_LEGACY_CACHE
 inline Encryption* LoadMemVideo(LPRDATA rdPtr, const std::wstring& filePath, const std::wstring& key) {
-	const auto pMemVideoLib = rdPtr->pData->pMemVideoLib;
+    auto cache = rdPtr->pData->pMemVideoLib;
+    const auto it = cache->GetItem(filePath);
+    if (cache->ItemExist(it)) return it->second;
 
-	if (rdPtr->bCache) {
-		auto it = pMemVideoLib->GetItem(filePath);
+    try {
+        auto video = std::make_unique<Encryption>();
+        video->GenerateKey(key.c_str());
 
-		if (pMemVideoLib->ItemExist(it)) {
-			return it->second;
-		}
-	}
+        try {
+            if (!video->DecryptFileDirectly(filePath.c_str())) return nullptr;
+        } catch (const std::bad_alloc&) {
+            CleanCache(rdPtr, true);
+            if (!video->DecryptFileDirectly(filePath.c_str())) return nullptr;
+        }
 
-	const auto pEncrypt = new Encryption;
-	pEncrypt->GenerateKey(key.c_str());
+        if (!video->GetOutputDataLength()) return nullptr;
 
-	try {		
-		pEncrypt->DecryptFileDirectly(filePath.c_str());
-	}
-	catch ([[maybe_unused]] std::bad_alloc& e) {
-		if (rdPtr->bCache) {
-			CleanCache(rdPtr, true);
-			pEncrypt->DecryptFileDirectly(filePath.c_str());			
-		}
-	}
-	
-	if (rdPtr->bCache) {
-		pMemVideoLib->PutItem(filePath, pEncrypt);
-	}
-
-	return pEncrypt;
+        cache->PutItem(filePath, video.get());
+        return video.release();
+    } catch (const std::exception&) {
+        return nullptr;
+    }
 }
 #endif
 
@@ -323,6 +317,8 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 #if OFE_FFMPEG_LEGACY_CACHE
 			if (rdPtr->bCache) {
 				rdPtr->pEncrypt = LoadMemVideo(rdPtr, filePath, key);
+				if (!rdPtr->pEncrypt) throw FFMpegException(FFMpegException_InitFailed);
+
 				rdPtr->pFFMpeg = new FFMpeg(rdPtr->pEncrypt->GetOutputData(), rdPtr->pEncrypt->GetOutputDataLength(), opt);
 				break;
 			}
