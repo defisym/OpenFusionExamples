@@ -209,10 +209,7 @@ inline void CloseGeneral(LPRDATA rdPtr) {
 	rdPtr->pFFMpeg = nullptr;
 
 #if OFE_FFMPEG_LEGACY_CACHE
-	if (!rdPtr->bCache) {
-		delete rdPtr->pEncrypt;
-	}
-
+	// Only cached videos use this pointer. The cache owns the decrypted data.
 	rdPtr->pEncrypt = nullptr;
 #endif
 

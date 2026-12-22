@@ -74,7 +74,7 @@ Here follows all dlls needed by this object:
     - *do not copy hardware frame to memory from GPU, then copy to fusion bitmap surface, instead, use the hardware frame directly*
     - *Only supported in D3D11 mode, when check this, Hardware Device will be set to D3D11VA. In this case, extension will utilize D3D11 pipeline to render the texture directly to fusion HWA surface, which can significantly boost the performance*
   - Hardware Device
-    - *set the device you want object to use. object will try using the device you set, if not supported, it will try using other hardware devices. if all devices are not supported, it will fallback to software decode*
+    - *The object tries the requested device and can fall back to software decoding for this video. The next open uses your configured device and codec preferences again.*
     - *due to fusion limitation, by default hardware frame needs to be copied to memory from GPU, then copy to fusion surface, so usually it's slower comparing to software decode if you are using modern hardwares*
 
 ## Action
@@ -86,7 +86,7 @@ Here follows all dlls needed by this object:
 - Open Video
   - *If open failed, extension will keep previous frame*
   - *If filename is an URL, e.g., [Apple iPhone X](https://www.apple.com/105/media/us/iphone-x/2017/01df5b43-28e4-4848-bf20-490c34a926a7/films/feature/iphone-x-feature-tpl-cc-us-20170912_1920x1080h.mp4), the key will be ignored. Note that player may freeze if play over a bad network connection. This lag can be reduced by moving queue to another thread, which is not implemented*
-  - *If filename and key can be convert to number and it's non-zero, then filename will be treat to the data address, key is size of data. Note that extension will not check if the address is valid, and you should not release it before you close the video.*
+  - *For memory playback pass a nonzero decimal address as the filename and a positive decimal byte count as the key. Both must be complete numbers. Signed Fusion addresses are supported. Keep the buffer valid until the video closes.*
   - *If key is not empty, extension will treat it as an encrypted file. Decode a normal file in encrypted way usually will crash. You can encrypt files by [Encrypter](https://github.com/defisym/OpenFusionExamples/tree/master/Extensions/Encrypter/ToInstall/Files). Encrypt & decrypt are based on AES so without your key no one can get your file, unless they dump it from memory. Encrypted local files use seekable streaming decryption by default*
 - Open Video To
   - *Open video to a given timestamp*
