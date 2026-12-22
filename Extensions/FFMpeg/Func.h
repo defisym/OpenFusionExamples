@@ -3,6 +3,8 @@
 #pragma once
 
 #include <functional>
+#include <limits>
+#include <string_view>
 
 #include "FFMpegAdapter.h"
 #include "CopyAdapter.h"
@@ -252,6 +254,31 @@ inline FFMpegOptions GetOptions(LPRDATA rdPtr) {
 	return opt;
 }
 
+// Fusion can pass a pointer as a signed decimal integer. Only complete
+// decimal arguments designate memory, never a numeric prefix of a path/key.
+inline size_t ParseVideoMemoryValue(std::wstring_view text, bool address) {
+    if (text.empty()) return 0;
+
+    const auto negative = text.front() == L'-';
+    if (negative && !address) return 0;
+    if (negative || text.front() == L'+') text.remove_prefix(1);
+
+    constexpr auto maxValue = (std::numeric_limits<size_t>::max)();
+    const auto limit = negative ? maxValue / 2 + 1 : maxValue;
+    auto value = size_t{0};
+
+    for (const auto ch : text) {
+        if (ch < L'0' || ch > L'9') return 0;
+
+        const auto digit = static_cast<size_t>(ch - L'0');
+        if (value > (limit - digit) / 10) return 0;
+
+        value = value * 10 + digit;
+    }
+
+    return negative ? size_t{0} - value : value;
+}
+
 inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key,
 	const FFMpegOptions& opt = FFMpegOptions(), const size_t ms = 0) {
 	CloseGeneral(rdPtr);
@@ -278,18 +305,16 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 				break;
 			}
 
-			// Pointer address
-			//	validation of address is not granteed
-			const auto pData = reinterpret_cast<uint8_t*>(ston<size_t>(filePath.c_str()));  // NOLINT(performance-no-int-to-ptr)
-			const auto sz = ston<size_t>(key.c_str());
-			const auto bFromMem = pData != nullptr && sz != 0;
+			const auto address = ParseVideoMemoryValue(filePath, true);
+			const auto sz = ParseVideoMemoryValue(key, false);
 
-			if(bFromMem) {
+			if (address && sz) {
+				auto pData = reinterpret_cast<uint8_t*>(address);
 				rdPtr->pFFMpeg = new FFMpeg(pData, sz, opt);
 				break;
 			}
 
-			// Unencrpyted file
+			// Unencrypted file
 			if (StrEmpty(key.c_str())) {
 				rdPtr->pFFMpeg = new FFMpeg(ofe::files::localPath(filePath), opt);
 				break;
