@@ -273,6 +273,14 @@ inline size_t ParseVideoMemoryValue(std::wstring_view text, bool address) {
     return negative ? size_t{0} - value : value;
 }
 
+inline void ReportOpenFailure(LPRDATA rdPtr, const std::wstring& filePath) {
+    *rdPtr->pFilePath = filePath;
+    CallEvent(ON_OPENFAILED);
+
+    // The event may have synchronously opened a replacement video.
+    if (!rdPtr->bOpen) rdPtr->pFilePath->clear();
+}
+
 inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key,
 	const FFMpegOptions& opt = FFMpegOptions(), const size_t ms = 0) {
 	CloseGeneral(rdPtr);
@@ -317,7 +325,7 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 #if OFE_FFMPEG_LEGACY_CACHE
 			if (rdPtr->bCache) {
 				rdPtr->pEncrypt = LoadMemVideo(rdPtr, filePath, key);
-				if (!rdPtr->pEncrypt) throw FFMpegException(FFMpegException_InitFailed);
+				if (!rdPtr->pEncrypt) throw FFMpegException::InputFailure();
 
 				rdPtr->pFFMpeg = new FFMpeg(rdPtr->pEncrypt->GetOutputData(), rdPtr->pEncrypt->GetOutputDataLength(), opt);
 				break;
@@ -334,7 +342,7 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 
 				inputOptions.createInput = ofe::avio::makeInput<encryption::DecryptReader>(source, material);
 			} catch (...) {
-				throw FFMpegException(FFMpegException_InitFailed);
+				throw FFMpegException::InputFailure();
 			}
 
 			rdPtr->pFFMpeg = new FFMpeg(filePath, inputOptions);
@@ -372,32 +380,19 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 
 		ReDisplay(rdPtr);
 	}
-	catch ([[maybe_unused]] FFMpegException& e) {
-		CloseGeneral(rdPtr);
+    catch (const FFMpegException& error) {
+        CloseGeneral(rdPtr);
 
-        // fallback to software decode
-        if (rdPtr->hwDeviceType != AV_HWDEVICE_TYPE_NONE || rdPtr->bCopyToTexture) {
-            rdPtr->hwDeviceType = AV_HWDEVICE_TYPE_NONE;
-            rdPtr->bCopyToTexture = false;
-
-            OpenGeneral(rdPtr, filePath, key, GetOptions(rdPtr), ms);
+        if (!error.inputFailed) {
+            auto retry = opt;
+            if (retry.TryNextDecoder()) {
+                OpenGeneral(rdPtr, filePath, key, retry, ms);
+                return;
+            }
         }
-        // fallback to default decoder
-        else if (!opt.NoOverride()) {
-            FFMpegOptions newOpt = opt;
-            newOpt.ResetOverride();
 
-            OpenGeneral(rdPtr, filePath, key, newOpt, ms);
-        }
-        else {
-            // update path for condition to check
-            *rdPtr->pFilePath = filePath;
-
-            CallEvent(ON_OPENFAILED);
-
-            *rdPtr->pFilePath = L"";
-        }
-	}
+        ReportOpenFailure(rdPtr, filePath);
+    }
 }
 
 #if OFE_FFMPEG_LEGACY_CACHE

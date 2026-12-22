@@ -113,6 +113,14 @@ constexpr auto FFMpegException_FilterInitFailed = -5;
 
 struct FFMpegException final :std::exception {
 	int _flag = 0;
+    bool inputFailed = false;
+
+    static FFMpegException InputFailure() {
+        auto error = FFMpegException(FFMpegException_InitFailed);
+        error.inputFailed = true;
+        return error;
+    }
+
 	static const char* GetInfo(int errorCode) {
         switch (errorCode) {
         case FFMpegException_InitFailed:
@@ -224,6 +232,23 @@ public:
     ofe::avio::Factory createInput;
 
 	FFMpegOptions() = default;
+
+    bool UsesHardware() const {
+        return (flag & (FFMpegFlag_HWDeviceMask | FFMpegFlag_CopyToTexture)) != 0;
+    }
+
+    // Advance only this open attempt, leaving the object's preferences intact.
+    bool TryNextDecoder() {
+        if (UsesHardware()) {
+            flag &= ~(FFMpegFlag_HWDeviceMask | FFMpegFlag_CopyToTexture | FFMpegFlag_SharedHardWareDevice);
+            return true;
+        }
+
+        if (NoOverride()) return false;
+
+        ResetOverride();
+        return true;
+    }
 
 	inline void ResetOverride() {
 		videoCodecName.clear();
@@ -828,7 +853,7 @@ private:
 		pFormatContext->probesize = PROBE_SIZE;
 
 		if (avformat_find_stream_info(pFormatContext, nullptr) < 0) {
-			return FFMpegException_InitFailed;
+			throw FFMpegException::InputFailure();
 		}
 
 		//---------------------
@@ -839,7 +864,7 @@ private:
 		video_stream_index = av_find_best_stream(pFormatContext, AVMEDIA_TYPE_VIDEO, -1, -1, &pVCodec, 0);
 		
 		if (video_stream_index < 0) {
-			return FFMpegException_InitFailed;
+			throw FFMpegException::InputFailure();
 		}
 
 		pVideoStream = pFormatContext->streams[video_stream_index];
@@ -1762,7 +1787,7 @@ public:
             } else {
                 opened = init_formatContext(&pFormatContext, filePath);
             }
-            if (!opened) throw FFMpegException(FFMpegException_InitFailed);
+            if (!opened) throw FFMpegException::InputFailure();
             if (const auto result = init_general(); result != 0) throw FFMpegException(result);
         } catch (const FFMpegException&) {
             throw;
