@@ -70,20 +70,33 @@ public:
 
     const std::uint8_t* getSrc() const { return memory; }
     std::int64_t getSrcSize() const { return static_cast<std::int64_t>(cursor->size()); }
+
     int read(std::uint8_t* output, int capacity) noexcept {
         if (!output || capacity <= 0) return AVERROR(EINVAL);
+
         try {
-            const auto n=cursor->read(output,static_cast<std::size_t>(capacity));
+            const auto n = cursor->read(output, static_cast<std::size_t>(capacity));
             return n ? static_cast<int>(n) : AVERROR_EOF;
-        } catch (...) { return AVERROR(EIO); }
+        } catch (...) {
+            return AVERROR(EIO);
+        }
     }
+
     std::int64_t seek(std::int64_t offset, int whence) noexcept {
         try {
-            const auto result=seekPosition(offset,whence,static_cast<std::int64_t>(cursor->tell()),getSrcSize());
-            if (result >= 0 && !(whence & AVSEEK_SIZE)) cursor->seek(static_cast<std::uint64_t>(result));
+            const auto result = seekPosition(offset, whence,
+                static_cast<std::int64_t>(cursor->tell()), getSrcSize());
+
+            if (result >= 0 && !(whence & AVSEEK_SIZE)) {
+                cursor->seek(static_cast<std::uint64_t>(result));
+            }
+
             return result;
-        } catch (...) { return AVERROR(EIO); }
+        } catch (...) {
+            return AVERROR(EIO);
+        }
     }
+
     std::unique_ptr<MemBuf> clone() const {
         return std::unique_ptr<MemBuf>(new MemBuf(cursor->clone(),memory));
     }
