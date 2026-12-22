@@ -415,7 +415,7 @@ inline auto GetToRemove(LPRDATA rdPtr, const std::vector<const uint8_t*>& pBufs)
 		return toRemove;
 	}
 
-	toRemove.reserve((std::max)(0u, rdPtr->pData->pMemVideoLib->data.size() - pBufs.size()));
+	toRemove.reserve(rdPtr->pData->pMemVideoLib->data.size());
 
 	for (auto& [name, pEncrypt] : rdPtr->pData->pMemVideoLib->data) {
 		auto it = std::ranges::find(pBufs, pEncrypt->GetOutputData());
