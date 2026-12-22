@@ -6,7 +6,7 @@
 
 #include "FFMpegAdapter.h"
 #include "CopyAdapter.h"
-#include "MemBuf.h"
+#include "FFMpegAVIO.h"
 #include "Encryption/Core.h"
 #include "../_DeLib/EventFiles.h"
 #include "Encryption/KeyGen.h"
@@ -50,18 +50,19 @@ inline void ReDisplay(LPRDATA rdPtr) {
 	}
 }
 
-inline void BlitVideoFrame(LPRDATA rdPtr, size_t ms, const LPSURFACE& pSf) {
-	if (rdPtr->pFFMpeg == nullptr) {
-		return;
-	}
+inline bool BlitVideoFrame(LPRDATA rdPtr, size_t ms, const LPSURFACE& pSf) {
+    if (!rdPtr->pFFMpeg) return false;
 
-    rdPtr->pFFMpeg->get_videoFrame(ms, rdPtr->bAccurateSeek,
+    auto copied = false;
+    const auto result = rdPtr->pFFMpeg->get_videoFrame(ms, rdPtr->bAccurateSeek,
         [&] (const unsigned char* pData, const int stride, const int height) {
             if (rdPtr->pFFMpeg->get_copyToTextureState()) { rdPtr->pFFMpeg->gpu_wait(); }
 
-            rdPtr->pCopyAdapter->CopyTexture(pSf, pData, stride, height);
-            ReDisplay(rdPtr);
+            copied = rdPtr->pCopyAdapter->CopyTexture(pSf, pData, stride, height);
+            if (copied) ReDisplay(rdPtr);
         });
+
+    return result >= 0 && copied;
 }
 
 inline void NextVideoFrame(LPRDATA rdPtr) {
@@ -309,9 +310,8 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 				auto source = ofe::files::openRead(std::filesystem::path(filePath));
 				const auto material = encryption::keygen::from_wide(key,
 					encryption::keygen::native_seed_width);
-				auto reader = encryption::DecryptReader(std::move(source), material);
 
-				inputOptions.input = std::make_shared<MemBuf>(std::in_place, std::move(reader));
+				inputOptions.createInput = ofe::avio::makeInput<encryption::DecryptReader>(source, material);
 			} catch (...) {
 				throw FFMpegException(FFMpegException_InitFailed);
 			}

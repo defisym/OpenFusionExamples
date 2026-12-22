@@ -6,7 +6,7 @@ on:
       - 'Extensions/_DeLib/UnicodeConversion.h'
       - 'Extensions/_DeLib/Encryption/**'
       - 'Extensions/_3rdLib/FFMpeg.h'
-      - 'Extensions/_3rdLib/MemBuf.h'
+      - 'Extensions/_3rdLib/FFMpegAVIO.h'
       - 'Extensions/FFMpeg/**'
       - 'Extensions/_3rdLib/Encrypt-build/**'
       - '.github/workflows/encryption.yml'

@@ -34,7 +34,7 @@ The exported `Encryption_*` C function names are unchanged.
   and determine size, then caches at most 64 KiB of plaintext on demand. FileSource
   serializes positioned reads so clones can serve separate decoders safely.
 - The FFmpeg integration lives in the FFMpeg plugin. The plugin passes
-  a DecryptReader directly to `MemBuf` using `std::in_place`. Neither
+  a DecryptReader directly to the AVIO callbacks. Neither
   the core nor its installed headers depend on FFmpeg.
 - `CAPI.h` exposes C functions with opaque, explicitly destroyed
   contexts, caller-owned buffers and exception-to-result translation. The C ABI
@@ -76,26 +76,16 @@ The Windows FFMpeg event adapter streams encrypted files through DecryptReader.
 Set OFE_FFMPEG_LEGACY_CACHE=1 when building the extension to restore the Cache
 property and preload/erase actions. With that build, Cache must also be enabled
 on the object to use full-file caching.
-`MemBuf` uses the same internal cursor interface for file, memory and
-decryption readers. MemBuf translates
-FFmpeg seek flags, short reads, EOF and errors. The reusable reader remains
-independent of FFmpeg.
 
-FFMpeg owns AVIO allocation, format probing, opening and cleanup. Probing reads
-through AVIO without requiring a complete plaintext buffer. FFmpeg retains
-the padded probe bytes for subsequent demuxing.
+`FFMpegOptions::createInput` holds a factory capturing the source and reader
+constructor arguments. Each playback, preview or decoder retry gets its own
+reader and AVIO context. The callbacks in `FFMpegAVIO.h` handle seek flags,
+short reads, EOF and exceptions. Native files and URLs use FFmpeg protocols.
 
-The existing file/options and memory constructors remain. The optional
-`FFMpegOptions::input` is a `shared_ptr<const MemBuf>` prototype: copies share only
-the prototype, while playback and preview clone independent cursors and own
-separate AVIO contexts. No new general input interface or AVIO wrapper is added.
-Without a custom MemBuf, file/URL input uses FFmpeg's normal protocols.
-
-Fusion actions, expressions and file/key parameters retain their interface.
-Explicit memory caching retains its full-buffer behavior. MemBuf borrows source
-memory, which must outlive playback and preview; get_memBufSrc() continues to
-provide its identity for cache-reference tracking. The player closes demuxers
-before freeing AVIO buffers and readers, including failed initialization.
+The memory constructor borrows the exact address and length until playback
+and preview close. The caller keeps that storage alive. Legacy cache tracking
+uses the original address. The player closes each demuxer before freeing the
+current AVIO buffer, context and reader.
 
 ## Existing asset compatibility
 

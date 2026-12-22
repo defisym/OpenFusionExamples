@@ -1,4 +1,4 @@
-#include "MemBuf.h"
+#include "FFMpegAVIO.h"
 #include "Encryption/Core.h"
 #include "Encryption/KeyGen.h"
 extern "C" {
@@ -30,39 +30,31 @@ void word(Bytes& data, std::uint32_t value, int count) {
 }
 // Consumer-side fixture: the player owns AVIO/probing, the reader only read/seek.
 struct Demuxer {
-    std::unique_ptr<MemBuf> reader;
-    AVIOContext* io = nullptr;
+    ofe::avio::Context io;
     AVFormatContext* format = nullptr;
-    explicit Demuxer(std::unique_ptr<MemBuf> source) : reader(std::move(source)) {
-        auto* buffer = static_cast<Byte*>(av_malloc(MEM_BUFFER_SIZE));
-        if (!buffer) throw std::bad_alloc();
-        io = avio_alloc_context(buffer, MEM_BUFFER_SIZE, 0, reader.get(),
-            [](void* opaque, Byte* output, int capacity) { return static_cast<MemBuf*>(opaque)->read(output, capacity); },
-            nullptr,
-            [](void* opaque, std::int64_t offset, int whence) { return static_cast<MemBuf*>(opaque)->seek(offset, whence); });
-        if (!io) { av_free(buffer); throw std::bad_alloc(); }
-    }
+
+    explicit Demuxer(const ofe::avio::Factory& create) : io(create()) {}
+
     ~Demuxer() {
         avformat_close_input(&format);
-        av_freep(&io->buffer);
-        avio_context_free(&io);
     }
+
     bool open(const AVInputFormat* type = nullptr) {
         if (!type) {
-            if (av_probe_input_buffer2(io, &type, "", nullptr, 0, 0) < 0) return false;
+            if (av_probe_input_buffer2(io.get(), &type, "", nullptr, 0, 0) < 0) return false;
             CHECK(type && std::string(type->name) == "wav");
-            CHECK(avio_tell(io) == 0); // Probe bytes remain available to open/read.
+            CHECK(avio_tell(io.get()) == 0); // Probe bytes remain available to open/read.
         }
         format = avformat_alloc_context();
         if (!format) return false;
         format->iformat = type;
-        format->pb = io;
+        format->pb = io.get();
         format->flags |= AVFMT_FLAG_CUSTOM_IO;
         return avformat_open_input(&format, nullptr, type, nullptr) >= 0;
     }
 };
-void demux(std::unique_ptr<MemBuf> source, const Bytes& wav, std::uint32_t samples) {
-    Demuxer input(std::move(source));
+void demux(const ofe::avio::Factory& create, const Bytes& wav, std::uint32_t samples) {
+    auto input = Demuxer(create);
     CHECK(input.open());
     auto* format = input.format;
     CHECK(avformat_find_stream_info(format, nullptr) >= 0);
@@ -85,7 +77,7 @@ void demux(std::unique_ptr<MemBuf> source, const Bytes& wav, std::uint32_t sampl
     CHECK(av_seek_frame(format, 0, 12000, AVSEEK_FLAG_BACKWARD) >= 0);
     CHECK(av_read_frame(format, packet.get()) >= 0 && packet->pts == 12000);
     av_packet_unref(packet.get());
-    Demuxer preview(input.reader->clone());
+    auto preview = Demuxer(create);
     CHECK(preview.open(format->iformat));
     CHECK(avformat_find_stream_info(preview.format, nullptr) >= 0);
     CHECK(av_read_frame(preview.format, packet.get()) >= 0);
@@ -93,67 +85,93 @@ void demux(std::unique_ptr<MemBuf> source, const Bytes& wav, std::uint32_t sampl
     CHECK(av_read_frame(format, packet.get()) >= 0 && packet->pts > 12000);
 }
 
-void seek_contract(MemBuf& input, const Bytes& plain) {
+void seek_contract(const ofe::avio::Factory& create, const Bytes& plain) {
+    auto input = create();
     const auto size = static_cast<std::int64_t>(plain.size());
-    CHECK(input.seek(7, SEEK_SET) == 7);
-    CHECK(input.seek(0, AVSEEK_SIZE | AVSEEK_FORCE) == size);
-    CHECK(input.seek(0, SEEK_CUR) == 7); // Size queries never move the cursor.
-    CHECK(input.seek((std::numeric_limits<std::int64_t>::min)(), SEEK_CUR) < 0);
-    CHECK(input.seek((std::numeric_limits<std::int64_t>::max)(), SEEK_END) < 0);
-    CHECK(input.seek(1, AVSEEK_SIZE | SEEK_CUR) < 0);
-    CHECK(input.seek(0, SEEK_CUR) == 7); // Rejected seeks also preserve position.
-    CHECK(input.seek(-3, SEEK_END | AVSEEK_FORCE) == size - 3);
+    CHECK(input->seek(input->opaque, 7, SEEK_SET) == 7);
+    CHECK(input->seek(input->opaque, 0, AVSEEK_SIZE | AVSEEK_FORCE) == size);
+    CHECK(input->seek(input->opaque, 0, SEEK_CUR) == 7); // Size queries never move the cursor.
+    CHECK(input->seek(input->opaque, (std::numeric_limits<std::int64_t>::min)(), SEEK_CUR) < 0);
+    CHECK(input->seek(input->opaque, (std::numeric_limits<std::int64_t>::max)(), SEEK_END) < 0);
+    CHECK(input->seek(input->opaque, 1, AVSEEK_SIZE | SEEK_CUR) < 0);
+    CHECK(input->seek(input->opaque, 0, SEEK_CUR) == 7); // Rejected seeks also preserve position.
+    CHECK(input->seek(input->opaque, -3, SEEK_END | AVSEEK_FORCE) == size - 3);
     Byte tail[3];
-    CHECK(input.read(tail, 3) == 3);
+    CHECK(input->read_packet(input->opaque, tail, 3) == 3);
     CHECK(std::memcmp(tail, plain.data() + plain.size() - 3, 3) == 0);
-    CHECK(input.read(tail, 3) == AVERROR_EOF);
-    CHECK(input.seek(1, SEEK_END) < 0);
-    auto other = input.clone();
-    CHECK(other->seek(0, SEEK_CUR) == 0);
-    CHECK(input.seek(0, SEEK_CUR) == size);
-    CHECK(input.seek(-size, SEEK_CUR) == 0);
+    CHECK(input->read_packet(input->opaque, tail, 3) == AVERROR_EOF);
+    CHECK(input->seek(input->opaque, 1, SEEK_END) < 0);
+    auto other = create();
+    CHECK(other->seek(other->opaque, 0, SEEK_CUR) == 0);
+    CHECK(input->seek(input->opaque, 0, SEEK_CUR) == size);
+    CHECK(input->seek(input->opaque, -size, SEEK_CUR) == 0);
 }
 
 void failure_contract(const KeyIv& key, const Bytes& wav) {
     auto source = std::make_shared<MemorySource>(transform_buffer(key, Mode::encrypt, wav.data(), wav.size()));
-    auto input = MemBuf(std::in_place, DecryptReader(source, key));
+    auto create = ofe::avio::makeInput<DecryptReader>(source, key);
+    auto input = create();
+
+    auto preview = ofe::avio::Context{nullptr, nullptr};
+    source->fail = true;
+    CHECK(ofe::avio::open(create, preview) == AVERROR_EXTERNAL);
+    CHECK(!preview);
+
+    source->fail = false;
+    CHECK(ofe::avio::open(create, preview) == 0);
+    CHECK(preview->opaque != input->opaque);
+
     source->fail = true;
     Byte bytes[16]{};
-    CHECK(input.read(bytes, 16) == AVERROR(EIO)); // No exception crosses the AVIO callback.
+    CHECK(input->read_packet(input->opaque, bytes, 16) == AVERROR(EIO)); // No exception crosses the AVIO callback.
 
     source->fail = false;
-    CHECK(input.read(bytes, 1) == 1);
+    CHECK(input->read_packet(input->opaque, bytes, 1) == 1);
     constexpr auto start = 65536 - 6;
-    CHECK(input.seek(start, SEEK_SET) == start);
+    CHECK(input->seek(input->opaque, start, SEEK_SET) == start);
 
     source->fail = true;
-    CHECK(input.read(bytes, 16) == AVERROR(EIO));
-    CHECK(input.seek(0, SEEK_CUR) == start);
+    CHECK(input->read_packet(input->opaque, bytes, 16) == AVERROR(EIO));
+    CHECK(input->seek(input->opaque, 0, SEEK_CUR) == start);
 
     source->fail = false;
-    CHECK(input.read(bytes, 16) == 16);
+    CHECK(input->read_packet(input->opaque, bytes, 16) == 16);
     CHECK(std::memcmp(bytes, wav.data() + start, 16) == 0);
 
     {
-        Demuxer failed(std::make_unique<MemBuf>(std::in_place, DecryptReader(
-            std::make_shared<MemorySource>(transform_buffer(key, Mode::encrypt, bytes, 16)), key)));
+        auto invalid = std::make_shared<MemorySource>(transform_buffer(key, Mode::encrypt, bytes, 16));
+        auto failed = Demuxer(ofe::avio::makeInput<DecryptReader>(invalid, key));
         CHECK(!failed.open()); // Unknown format fails during consumer-side probe.
         CHECK(failed.format == nullptr);
     }
-    MemBuf empty(nullptr, 0);
-    Byte byte;
-    CHECK(empty.seek(0, AVSEEK_SIZE) == 0);
-    CHECK(empty.read(&byte, 1) == AVERROR_EOF);
-    CHECK(empty.seek(1, SEEK_SET) < 0);
-    // Copyable option storage retains the prototype, not an AVIO or live cursor.
-    std::shared_ptr<const MemBuf> original = std::make_shared<MemBuf>(wav.data(), wav.size());
-    auto copy = original;
-    original.reset();
-    auto first = copy->clone();
-    auto second = copy->clone();
-    copy.reset();
-    CHECK(first->seek(9, SEEK_SET) == 9);
-    CHECK(second->seek(0, SEEK_CUR) == 0);
+
+    auto empty = ofe::avio::fromMemory(nullptr, 0)();
+    auto byte = Byte{};
+    CHECK(empty->seek(empty->opaque, 0, AVSEEK_SIZE) == 0);
+    CHECK(empty->read_packet(empty->opaque, &byte, 1) == AVERROR_EOF);
+    CHECK(empty->seek(empty->opaque, 1, SEEK_SET) < 0);
+}
+
+void retained_input(const Bytes& wav) {
+    auto data = std::make_shared<Bytes>(wav);
+    auto token = std::weak_ptr<Bytes>(data);
+    auto source = std::make_shared<ofe::files::MemorySource>(data->data(), data->size(), data);
+    auto create = ofe::avio::makeInput<ofe::files::Reader>(source);
+    auto copy = create;
+    data.reset();
+    source.reset();
+    create = {};
+
+    auto first = copy();
+    auto second = copy();
+    copy = {};
+    CHECK(first->seek(first->opaque, 9, SEEK_SET) == 9);
+    first.reset();
+
+    CHECK(!token.expired());
+    CHECK(second->seek(second->opaque, 0, SEEK_CUR) == 0);
+    second.reset();
+    CHECK(token.expired());
 }
 
 int main() {
@@ -167,20 +185,24 @@ int main() {
         for (std::uint32_t i = 0; i < samples; ++i) word(wav, i % 100, 2);
         const auto key = keygen::from_utf16(u"abc");
         auto source = std::make_shared<MemorySource>(transform_buffer(key, Mode::encrypt, wav.data(), wav.size()));
-        auto encrypted = std::make_unique<MemBuf>(std::in_place, DecryptReader(source, key));
-        CHECK(source->transferred == 32); // No full plaintext loading during construction.
-        CHECK(encrypted->getSrc() == nullptr);
-        seek_contract(*encrypted, wav);
-        demux(std::move(encrypted), wav, samples);
-        auto memory = std::make_unique<MemBuf>(wav.data(), wav.size());
-        CHECK(memory->getSrc() == wav.data()); // Existing cache-reference identity.
-        CHECK(memory->clone()->getSrc() == wav.data());
-        seek_contract(*memory, wav);
-        demux(std::move(memory), wav, samples);
-        auto plain = std::make_shared<MemorySource>(wav);
-        auto direct = std::make_unique<MemBuf>(plain);
-        seek_contract(*direct, wav);
-        demux(std::move(direct), wav, samples);
+        auto encrypted = ofe::avio::makeInput<DecryptReader>(source, key);
+        CHECK(source->transferred == 0);
+        seek_contract(encrypted, wav);
+        CHECK(source->transferred < wav.size());
+        demux(encrypted, wav, samples);
+
+        auto padded = Bytes(37, 0xab);
+        padded.insert(padded.end(), wav.begin(), wav.end());
+        padded.resize(padded.size() + 50, 0xcd);
+        auto memory = ofe::avio::fromMemory(padded.data() + 37, wav.size());
+        seek_contract(memory, wav);
+        demux(memory, wav, samples);
+
+        auto direct = ofe::avio::makeInput<ofe::files::Reader>(std::make_shared<MemorySource>(wav));
+        seek_contract(direct, wav);
+        demux(direct, wav, samples);
+
+        retained_input(wav);
         failure_contract(key, wav);
         std::cout << "PASS: streaming decryption, explicit probe, memory/encrypted WAV payload, seek, independent preview and IO failures\n";
         return 0;

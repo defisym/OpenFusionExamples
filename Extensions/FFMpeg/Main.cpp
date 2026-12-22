@@ -433,7 +433,7 @@ long WINAPI DLLExport Expression_GetGrabbedVideoFramePointer(LPRDATA rdPtr,long 
 
     rdPtr->pCopyAdapter->InitTexture(rdPtr->pGrabbedFrame,
          rdPtr->pFFMpeg->get_width(), rdPtr->pFFMpeg->get_height());
-	BlitVideoFrame(rdPtr, ms, rdPtr->pGrabbedFrame);
+	if (!BlitVideoFrame(rdPtr, ms, rdPtr->pGrabbedFrame)) return 0;
 	//__SavetoClipBoard(rdPtr->pGrabbedFrame);
 
 	return ReturnVideoFrame(rdPtr, bWantHWA, rdPtr->pGrabbedFrame, rdPtr->pReturnSf);

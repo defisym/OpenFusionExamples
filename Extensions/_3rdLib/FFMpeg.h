@@ -22,7 +22,7 @@
 #include <functional>
 #include <inttypes.h>
 
-#include "MemBuf.h"
+#include "FFMpegAVIO.h"
 #include "LockHelper.h"
 #include "PacketQueue.h"
 
@@ -220,9 +220,8 @@ public:
 	std::string audioCodecName;
     int threadCount = 0;
 
-    // Optional MemBuf prototype. Copies share the prototype, while each player
-    // and preview clones an independent cursor and owns its AVIO separately.
-    std::shared_ptr<const MemBuf> input;
+    // Leave empty for native files and URLs.
+    ofe::avio::Factory createInput;
 
 	FFMpegOptions() = default;
 
@@ -319,11 +318,9 @@ class FFMpeg {
 	bool bNoAudio = false;
 	bool bForceNoAudio = false;
 
-	AVIOContext* pAvioContext = nullptr;
-	AVIOContext* pSeekAvioContext = nullptr;
-
-	std::unique_ptr<MemBuf> pMemBuf;
-	std::unique_ptr<MemBuf> pSeekMemBuf;
+    ofe::avio::Context playbackIO{nullptr, nullptr};
+    ofe::avio::Context previewIO{nullptr, nullptr};
+    const uint8_t* borrowedMemory = nullptr;
 
 	AVFormatContext* pFormatContext = nullptr;
 	AVFormatContext* pSeekFormatContext = nullptr;
@@ -731,13 +728,6 @@ private:
         return av_probe_input_buffer2(context, &format, "", nullptr, 0, 0) < 0 ? nullptr : format;
     }
 
-    static inline void free_avioContext(AVIOContext** context) {
-        if (!*context) return;
-        // Probing may replace the buffer allocated in init_formatContext.
-        av_freep(&(*context)->buffer);
-        avio_context_free(context);
-    }
-
 	// from file
 	static inline bool init_formatContext(AVFormatContext** ppFormatContext, const std::wstring& filePath,
 		const AVInputFormat* fmt = nullptr) {
@@ -757,44 +747,27 @@ private:
 		return true;
 	}
 
-	// from a MemBuf input; probe/open/AVIO belong to FFMpeg
-	static inline bool init_formatContext(AVFormatContext** ppFormatContext, AVIOContext** ppAvioContext,
-		MemBuf* pBuffer, const AVInputFormat* fmt = nullptr) {
-		if (pBuffer == nullptr) { return false; }
+    int init_formatContext(AVFormatContext** format, ofe::avio::Context& owner,
+        const AVInputFormat* fmt = nullptr) {
+        auto io = ofe::avio::Context{nullptr, nullptr};
+        const auto result = ofe::avio::open(options.createInput, io);
+        if (result < 0) return result;
 
-		auto* buffer = static_cast<uint8_t*>(av_malloc(MEM_BUFFER_SIZE));
-		if (!buffer) { return false; }
-		*ppAvioContext = avio_alloc_context(buffer, MEM_BUFFER_SIZE, 0, pBuffer,
-			[] (void* opaque, uint8_t* buf, const int buf_size) {
-				const auto pMemBuf = static_cast<MemBuf*>(opaque);
-				return pMemBuf->read(buf, buf_size);
-			},
-			nullptr,
-			[] (void* opaque, const int64_t offset, const int whence) {
-				const auto pMemBuf = static_cast<MemBuf*>(opaque);
-				return pMemBuf->seek(offset, whence);
-			});
+        if (!fmt) fmt = init_probe(io.get());
+        if (!fmt) return AVERROR_INVALIDDATA;
 
-		if (!*ppAvioContext) { av_free(buffer); return false; }
-		(*ppAvioContext)->seekable = AVIO_SEEKABLE_NORMAL;
-		if (!fmt) { fmt = init_probe(*ppAvioContext); }
-		if (!fmt) { free_avioContext(ppAvioContext); return false; }
+        *format = avformat_alloc_context();
+        if (!*format) return AVERROR(ENOMEM);
 
-		*ppFormatContext = avformat_alloc_context();
-		if (!*ppFormatContext) { free_avioContext(ppAvioContext); return false; }
+        (*format)->iformat = fmt;
+        (*format)->pb = io.get();
+        (*format)->flags |= AVFMT_FLAG_CUSTOM_IO;
 
-		// Set the probed format before opening the custom IO context.
-		(*ppFormatContext)->iformat = fmt;
-		(*ppFormatContext)->pb = *ppAvioContext;
-		(*ppFormatContext)->flags |= AVFMT_FLAG_CUSTOM_IO;
+        const auto status = avformat_open_input(format, nullptr, fmt, nullptr);
+        if (status >= 0) owner = std::move(io);
 
-		if (avformat_open_input(ppFormatContext, nullptr, fmt, nullptr) < 0) {
-			free_avioContext(ppAvioContext);
-			return false;
-		}
-
-		return true;
-	}
+        return status;
+    }
 
 	// init the given AVCodecContext by pVCodec, which must be valid before calling this
     inline int init_videoCodecContext(AVCodecContext** ppVCodecContext, AVCodecCtxOpaque* pOpaque = nullptr) {
@@ -1774,7 +1747,7 @@ private:
     explicit FFMpeg(const FFMpegOptions& opt) : options(opt) {}
     static FFMpegOptions memoryOptions(unsigned char* data, size_t size, const FFMpegOptions& opt) {
         auto result = opt;
-        result.input = std::make_shared<MemBuf>(data, size);
+        result.createInput = ofe::avio::fromMemory(data, size);
         return result;
     }
 
@@ -1784,9 +1757,8 @@ public:
         : FFMpeg(opt) {
         try {
             bool opened = false;
-            if (options.input) {
-                pMemBuf = options.input->clone();
-                opened = init_formatContext(&pFormatContext, &pAvioContext, pMemBuf.get());
+            if (options.createInput) {
+                opened = init_formatContext(&pFormatContext, playbackIO) >= 0;
             } else {
                 opened = init_formatContext(&pFormatContext, filePath);
             }
@@ -1801,7 +1773,9 @@ public:
 
     // Retain the original memory entry point; it now sets the input option.
     FFMpeg(unsigned char* pBuffer, const size_t bfSz, const FFMpegOptions& opt = FFMpegOptions())
-        : FFMpeg(std::wstring{}, memoryOptions(pBuffer, bfSz, opt)) {}
+        : FFMpeg(std::wstring{}, memoryOptions(pBuffer, bfSz, opt)) {
+        borrowedMemory = pBuffer;
+    }
 
 	~FFMpeg() {
 		bExit = true;
@@ -1865,8 +1839,8 @@ public:
 #endif // HW_DECODE		
 
         // AVFormatContext must close before its custom AVIO and input.
-        free_avioContext(&pSeekAvioContext);
-        free_avioContext(&pAvioContext);
+        previewIO.reset();
+        playbackIO.reset();
 
 		delete[] p_global_bgr_buffer;
 
@@ -1926,7 +1900,7 @@ public:
 	// ------------------------------------
 
     inline const uint8_t* get_memBufSrc() const {
-        return pMemBuf ? pMemBuf->getSrc() : nullptr;
+        return borrowedMemory;
     }
 
 	inline int64_t get_videoPosition() const {
@@ -2137,15 +2111,12 @@ public:
 	inline int get_videoFrame(const size_t ms, const bool bAccurateSeek, const FrameDataCallBack& callBack) {
 		// update context
         if (!pSeekFormatContext) {
-            bool success = false;
-            if (pMemBuf) {
-                pSeekMemBuf = pMemBuf->clone();
-                success = init_formatContext(&pSeekFormatContext, &pSeekAvioContext,
-                    pSeekMemBuf.get(), pFormatContext->iformat);
-            } else {
-                success = init_formatContext(&pSeekFormatContext, pFormatContext->url, pFormatContext->iformat);
+            if (options.createInput) {
+                const auto result = init_formatContext(&pSeekFormatContext, previewIO, pFormatContext->iformat);
+                if (result < 0) return result;
+            } else if (!init_formatContext(&pSeekFormatContext, pFormatContext->url, pFormatContext->iformat)) {
+                return FFMpegException_InitFailed;
             }
-            if (!success) return FFMpegException_InitFailed;
         }
 
         if (!pVGetCodecContext ) {
