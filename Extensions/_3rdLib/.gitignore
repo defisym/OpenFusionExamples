@@ -2,9 +2,7 @@
 _FFMpeg_Ref/*
 
 # Libs
-Compress/lz4/*
-Compress/zlib/*
-Compress/zpaq/*
+/Zlib-build/out/
 
 Eigen/*
 

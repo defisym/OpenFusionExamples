@@ -34,3 +34,10 @@ For iOS Runtime and object helper changes, follow
 Keep generic ObjectBase, ObjectSelection and ObjectCreation classes separate
 from plugin adapters. Compare their portable APIs with the current Windows and
 Android helpers, and validate generic helpers without linking a plugin core.
+
+# Shared encryption runtime
+
+For plugin encryption or shared encryption packaging, follow
+[`fusion-shared-encryption`](../.agents/skills/fusion-shared-encryption/SKILL.md).
+Use the shared component for each platform and preserve the Mac build and
+Windows RunOnly handoff for Apple artifacts.

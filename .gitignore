@@ -29,3 +29,6 @@ __pycache__/
 
 # Platform crypto SDK uses the Windows version pin with Android binaries.
 /Extensions/_3rdLib/Encrypt-sdk-Android/
+
+# Local builds, toolchains, downloads and verification logs
+/work/

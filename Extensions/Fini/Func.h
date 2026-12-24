@@ -1,75 +1,35 @@
 #pragma once
+#include "../_DeLib/EventFiles.h"
+#include "IniCore.h"
 
-// ------------------------
-// forward declaration
-// ------------------------
+inline bool LoadFile(LPINI pIni, LPCTSTR pFilePath, LPCTSTR pKey) {
+	pFilePath = ofe::files::localPath(pFilePath);
+	if (StrEmpty(pKey)) return pIni->LoadFile(pFilePath) == SI_OK;
 
-inline void InitIni(LPRDATA rdPtr);
-inline void ReleaseIni(LPRDATA rdPtr);
+	auto decrypt = Encryption{};
+	decrypt.GenerateKey(pKey);
 
-// ------------------------
-// definition
-// ------------------------
+	if (!decrypt.OpenFile(pFilePath) || !decrypt.Decrypt()) return false;
 
-// Default Settings:
-//  m_bStoreIsUtf8: false -> override to true
-//  m_bAllowMultiKey: false
-//  m_bAllowMultiLine: false
-//  m_bSpaces: true
-//  m_bParseQuotes: false
-//  m_bAllowKeyOnly: false
-inline void InitIni(LPRDATA rdPtr) {
-	ReleaseIni(rdPtr);
-
-	rdPtr->ini = new INI;
-	rdPtr->ini->SetUnicode();
-}
-
-inline void ReleaseIni(LPRDATA rdPtr) {
-	rdPtr->Modified = false;
-
-	delete rdPtr->ini;
-	rdPtr->ini = nullptr;
-}
-
-inline bool Modified(SI_Error Input) {
-	return Input == SI_UPDATED || Input == SI_INSERTED;
-}
-
-inline bool LoadFile(LPINI pIni,LPCTSTR pFilePath,LPCTSTR pKey) {
-	auto ret = SI_OK;
-
-	//Key has value, try to Decry
-	if (!StrEmpty(pKey)) {
-		Encryption Decrypt;
-		Decrypt.GenerateKey(pKey);
-
-		Decrypt.OpenFile(pFilePath);
-		Decrypt.Decrypt();
-
-		ret = pIni->LoadData(Decrypt.GetOutputStr(), Decrypt.GetOutputStrLength());
-		Decrypt.ReleaseOutputStr();
-	}
-	else {
-		ret = pIni->LoadFile(pFilePath);
-	}
-
-	return ret == SI_OK;
+	// A successfully decrypted INI may contain zero bytes.
+	const auto data = reinterpret_cast<const char*>(decrypt.GetOutputData());
+	return pIni->LoadData(data, decrypt.GetOutputDataLength()) == SI_OK;
 }
 
 inline bool SaveFile(LPINI pIni, const wchar_t* pFilePath, const wchar_t* pKey) {
+	pFilePath = ofe::files::writePath(pFilePath);
 	auto ret = true;
 
 	//Key has value, try to Encry
 	if (!StrEmpty(pKey)) {
 		std::string Output;
-		pIni->Save(Output);
+		if (pIni->Save(Output) < 0) return false;
 
 		Encryption Encrypt;
 		Encrypt.GenerateKey(pKey);
 
 		Encrypt.SetEncryptStr(Output);
-		Encrypt.Encrypt();
+		if (!Encrypt.Encrypt()) return false;
 
 		ret = Encrypt.SaveFile(pFilePath);
 	}
@@ -80,10 +40,8 @@ inline bool SaveFile(LPINI pIni, const wchar_t* pFilePath, const wchar_t* pKey) 
 	return ret;
 }
 
-inline void AutoSave(LPRDATA rdPtr) {
-	if (rdPtr->ini != nullptr && rdPtr->AutoSave && rdPtr->Modified) {
-		SaveFile(rdPtr->ini, rdPtr->AutoSaveFilePath->c_str(), rdPtr->AutoSaveKey->c_str());
-	}
+inline void WriteDocument(INI& ini, const std::wstring& path, const std::wstring& key) {
+    fini::requireValid(SaveFile(&ini, path.c_str(), key.c_str()), "Save INI file");
 }
 
 inline size_t GetRVOffset(LPRDATA rdPtr, LPRO object) {
@@ -132,10 +90,14 @@ inline size_t GetRVOffset(LPRDATA rdPtr, LPRO object) {
 }
 
 inline void GlobalData::StashData(LPRDATA rdPtr) {
+	if (!rdPtr->state->ini) {
+		return;
+	}
+
 	const std::wstring objName = GetObjectName(rdPtr);
 
 	if(!pInis.contains(objName)) {
-		pInis[objName] = rdPtr->ini;
+		pInis[objName] = std::move(rdPtr->state->ini);
 	}
 }
 
@@ -144,7 +106,7 @@ inline void GlobalData::RetrieveData(LPRDATA rdPtr) {
 	const auto it = pInis.find(objName);
 
 	if (it != pInis.end()) {
-		rdPtr->ini = it->second;
+		rdPtr->state->ini = std::move(it->second);
 		pInis.erase(it);
 	}
 }

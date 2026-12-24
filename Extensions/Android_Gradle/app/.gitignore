@@ -34,3 +34,5 @@
 !/src/main/java/Extensions/CRunFFMpeg.java
 
 !/src/main/java/Extensions/CRunSDL_Mixer.java
+
+!/src/main/java/Extensions/CRunFini.java
