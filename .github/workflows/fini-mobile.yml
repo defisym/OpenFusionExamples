@@ -27,13 +27,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Fetch Fini headers
+        run: git submodule update --init --depth 1 Extensions/_3rdLib/simpleini Extensions/_3rdLib/nlohmann
       - name: Check Android publishing and iOS project generation and handoff
         run: |
+          unset ANDROID_NDK_HOME
           python3 -m unittest discover -s Extensions/Android_Gradle/tests/fini
           python3 -m unittest discover -s Extensions/iOS/Fini/tests
           python3 -m unittest discover -s Extensions/iOS/tests -p test_ext_codec.py
       - name: Build Fini and the shared encryption runtime for all Android ABIs
         run: |
+          unset ANDROID_NDK_HOME
           python3 Extensions/_Script/Fini.py --sdk "$ANDROID_HOME"
           python3 Extensions/Android_Gradle/tests/fini/audit_native.py
       - name: Show build diagnostics
