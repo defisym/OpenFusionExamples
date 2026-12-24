@@ -114,9 +114,6 @@ constexpr auto AV_NOSYNC_THRESHOLD = 10.0;
 constexpr auto MAX_AUDIOQ_SIZE = 5 * 16 * 1024;
 constexpr auto MAX_VIDEOQ_SIZE = 5 * 256 * 1024;
 
-// Queue state
-constexpr auto END_OF_QUEUE = -5;
-
 // time base
 constexpr AVRational time_base_q = { 1, AV_TIME_BASE };
 
@@ -301,7 +298,7 @@ class FFMpeg {
 
 #pragma region value
 #pragma region control
-	bool bExit = false;
+	std::atomic_bool bExit{false};
 
 	bool bLoop = false;
 	bool bPause = true;	// used in audio
@@ -309,12 +306,13 @@ class FFMpeg {
 	double pausePts = 0;
 	double unPausePts = 0;
 
-	bool bReadFinish = false;
+	std::atomic_bool bReadFinish{false};
 	bool bVideoFinish = false;
 	bool bAudioFinish = false;
 
-	bool bVideoSendEAgain = false;
-	bool bAudioSendEAgain = false;
+    enum class Input : uint8_t { read, retry, flush, drain };
+    Input videoInput = Input::read;
+    Input audioInput = Input::read;
 
 	bool bFinish = false;
 
@@ -340,20 +338,13 @@ class FFMpeg {
 		SYNC_SYNC,
 	};
 
-	bool bSeeking = false;
-	double seekingTargetPts = 0.0;
-
-    // update audio clock when seeking, or the video clock is used
-//#define UPDATE_AUDIOCLOCK_WHEN_SEEKING
-#ifdef UPDATE_AUDIOCLOCK_WHEN_SEEKING
-    // actually decode audio and update clock, or estimate by packet pts
-#define DECODE_AUDIO_WHEN_SEEKING
-#endif
-
-#ifdef UPDATE_AUDIOCLOCK_WHEN_SEEKING
-    double seekingAudioClock = 0.0;
-    double prevAudioClockOffset = 0.0;
-#endif
+    struct FrameSeek {
+        bool preview;
+        double pts = 0;
+        double clock = 0;
+    };
+    FrameSeek* frameSeek = nullptr;
+    uint64_t seekGeneration = 0;
 
 #pragma endregion
 
@@ -429,7 +420,7 @@ private:
 
 	AVPacket* pPacket = nullptr;
 
-	SDL_SpinLock queueLock = 0;
+	std::mutex queueLock;
 
 	PacketQueue audioQueue;
 	PacketQueue videoQueue;
@@ -629,7 +620,7 @@ private:
 		}
 
 		this->bAudioCallbackPause = true;
-		this->audioQueue.pause();
+
 
 		SDL_AtomicLock(&audioLock);
 		
@@ -764,8 +755,7 @@ private:
 		avfilter_inout_free(&outputs);
 
 		SDL_AtomicUnlock(&audioLock);
-		
-		this->audioQueue.restore();
+
 		this->bAudioCallbackPause = false;
 
 		return ret;
@@ -1125,9 +1115,11 @@ private:
 			AVFrame* pFrame = nullptr;
 			AVFrame* pLastFrame = nullptr;
 
-			TempFrame() {
-				pPacket = av_packet_alloc();
-				if (!pPacket) { return; }
+			explicit TempFrame(bool preview) {
+				if (preview) {
+					pPacket = av_packet_alloc();
+					if (!pPacket) { return; }
+				}
 
 				pFrame = av_frame_alloc();
 				if (!pFrame) { return; }
@@ -1145,74 +1137,45 @@ private:
 			}
 		};
 
-		const TempFrame frames;
-		if (!frames.bValid) { return -1; }
+        // Preview decoding uses scratch clocks. Never roll back live playback on return.
+        FrameSeek seek{ pFormatContext == pSeekFormatContext };
+        const TempFrame frames{ seek.preview };
+        if (!frames.bValid) return AVERROR(ENOMEM);
 
-		this->bSeeking = true;
-		this->seekingTargetPts = targetPts;
+        const auto holdSeek = HoldHelper{ &frameSeek };
+        frameSeek = &seek;
+        const auto& clock = frameSeek->preview ? frameSeek->clock : videoClock;
 
-		//how many packet processed
-		//int count = 0;
-
-		int response = 0;
-
-		while (av_read_frame(pFormatContext, frames.pPacket) >= 0) {
-			// if it's the video stream
-			if (frames.pPacket->stream_index == video_stream_index) {
-				// decode
-				response = avcodec_send_packet(pCodecContext, frames.pPacket);
-
-				if (response < 0 && response != AVERROR(EAGAIN) && response != AVERROR_EOF) {
-#ifdef _DEBUG
-					auto err = getErrorStr(response);
-#endif // _DEBUG
-					av_packet_unref(frames.pPacket);
-
-					break;
-				}
-
-				response = decode_vpacket(pCodecContext, frames.pPacket, frames.pFrame, frames.pLastFrame);
-
-				// wait until receive enough packets
-                if (response == AVERROR(EAGAIN)) { continue; }
-				if (response < 0) { break; }
-
-				// goto target
-				if (!bAccurateSeek) { break; }
-                if (videoClock > targetPts || NearlyEqualDBL(videoClock, targetPts)) { break; }
-
-				//count++;
-			}
-#ifdef UPDATE_AUDIOCLOCK_WHEN_SEEKING
-            // if it's the audio stream
-            if (frames.pPacket->stream_index == audio_stream_index) {
-#ifdef DECODE_AUDIO_WHEN_SEEKING
-                // main codec
-                if (pCodecContext != pVCodecContext) { continue; }
-
-                response = decode_apacket(pCodecContext, frames.pPacket, frames.pFrame, nullptr);
-
-                // wait until receive enough packets
-                if (response == AVERROR(EAGAIN)) { continue; }
-                if (response < 0) { break; }
-#else
-                // do not decode packet, just update audio clock
-                if (frames.pPacket != nullptr && frames.pPacket->pts != AV_NOPTS_VALUE) {
-                    seekingAudioClock = av_q2d(pAudioStream->time_base) * static_cast<double>(frames.pPacket->pts);
-                }
-#endif
+        int response = 0;
+        // A main seek can finish with a rejected packet or delayed frames still pending.
+        // Keep that input with the playback decoder. Independent previews use local storage.
+        Input previewInput = Input::read;
+        auto& input = seek.preview ? previewInput : videoInput;
+        auto* packet = seek.preview ? frames.pPacket : pVPacket;
+        for (;;) {
+            if (input == Input::read) {
+                response = av_read_frame(pFormatContext, packet);
+                if (response == AVERROR_EOF) {
+                    if (!seek.preview) finishInput();
+                    input = Input::flush;
+                } else if (response < 0) return response;
             }
-#endif
 
-			av_packet_unref(frames.pPacket);
+            if (input != Input::read || packet->stream_index == video_stream_index) {
+                response = decode_packet(input, pCodecContext, packet, frames.pFrame,
+                    frames.pLastFrame, &FFMpeg::decode_vpacket);
+                if (response == AVERROR(EAGAIN) && input == Input::read) continue;
+                if (response < 0) return response;
+                // Match queued opening: the next frame owns the end boundary.
+                if (bAccurateSeek && (clock < targetPts || NearlyEqualDBL(clock, targetPts))) continue;
+                break;
+            }
+
+            av_packet_unref(packet);
 		}
 
-		this->bSeeking = false;
-        convert_frame(pCodecContext, frames.pLastFrame, callBack);
-
-		av_packet_unref(frames.pPacket);
-
-		return response;
+        frameSeek = nullptr; // Callbacks can seek or decode another frame.
+        return convert_frame(pCodecContext, frames.pLastFrame, callBack);
 	}
 
 	// ------------------------------------
@@ -1224,7 +1187,8 @@ private:
 			int response = decode();
 
 			if (response == QUEUE_WAITING) {
-				fill_queueonce();
+				const int read = fill_queueonce();
+				if (read < 0 && read != AVERROR_EOF) return read;
 				continue;
 			}
 
@@ -1236,17 +1200,17 @@ private:
 		} while (true);
 	}
 
+    void finishInput() {
+        bReadFinish = true;
+        videoQueue.finish();
+        audioQueue.finish();
+    }
+
 	inline int fill_queueonce() {
-		SpinLockHelper lockHelper(&queueLock);
+		std::lock_guard lockHelper(queueLock);
 		const auto response = av_read_frame(pFormatContext, pPacket);
 
-		bReadFinish = (response == AVERROR_EOF);
-
-		const bool bStop = videoQueue.readFinish() && audioQueue.readFinish();
-		if (bReadFinish && !bStop) {
-			videoQueue.stopBlock();
-			audioQueue.stopBlock();
-		}
+        if (response == AVERROR_EOF) finishInput();
 
 		if (response < 0) {
 			av_packet_unref(pPacket);
@@ -1391,6 +1355,9 @@ private:
 					return decode_videoFrame(pVLastFrame);
 				});
 
+                // The source can temporarily have no data. Retry on the next tick.
+                if (response == AVERROR(EAGAIN)) return 0;
+
 				if (response < 0) {
 					//auto e1 = AVERROR_EOF;
 					//auto e2 = AVERROR(EINVAL);
@@ -1414,123 +1381,82 @@ private:
 	// - Call avcodec_receive_frame() (decoding) or avcodec_receive_packet() (encoding) in a loop until AVERROR_EOF is returned. The functions will not return AVERROR(EAGAIN), unless you forgot to enter draining mode.
 	// - Before decoding can be resumed again, the codec has to be reset with avcodec_flush_buffers().
 
-	using Decoder = int(FFMpeg::*)(AVCodecContext*, const AVPacket*, AVFrame*, AVFrame*);
+	using Decoder = int(FFMpeg::*)(AVCodecContext*, AVFrame*, AVFrame*);
 
-	// pFrame: frame to receive data
-	// pLastFrame: frame to ref latest updated pFrame
-	// This function will handle the av_packet_unref
-	inline int decode_frameCore(bool& bFinishState, bool& bSendEAgain,
-		const bool& bBlockState, PacketQueue& queue,
+    // Send first. A rejected packet (including a null flush) must survive the receive.
+    // After an accepted flush, receive only until the decoder reports EOF.
+    int decode_packet(Input& input, AVCodecContext* codec, AVPacket* packet,
+                      AVFrame* frame, AVFrame* output, Decoder decoder) {
+        const bool eof = input == Input::flush || input == Input::drain;
+        const auto* data = eof ? nullptr : packet;
+        if (input != Input::drain) {
+            const int ret = avcodec_send_packet(codec, data);
+            if (ret == AVERROR(EAGAIN)) {
+                input = eof ? Input::flush : Input::retry;
+            } else if (ret < 0 && ret != AVERROR_EOF) {
+                av_packet_unref(packet);
+                input = Input::read;
+                return ret;
+            } else {
+                input = eof ? Input::drain : Input::read;
+            }
+        }
+
+        const int result = (this->*decoder)(codec, frame, output);
+        if (input == Input::read) av_packet_unref(packet);
+        return result;
+    }
+
+    inline int decode_frameCore(Input& input, PacketQueue& queue,
 		AVCodecContext* pCodecContext, AVPacket* pPacket, AVFrame* pFrame, AVFrame* pLastFrame,
 		Decoder decoder) {
-		BOOL bRespond = true;
-		
-		if (!bSendEAgain) {
-			bRespond = queue.get(pPacket, bBlockState);
-
-			if (bRespond == QUEUE_WAITING) {
-				return QUEUE_WAITING;
-			}
-		}
-
-		const auto bNoPacket = bRespond == false;
-		const auto pInputPacket = !bNoPacket ? pPacket : nullptr;
-
-		// Supply raw packet data as input to a decoder
-		// https://ffmpeg.org/doxygen/trunk/group__lavc__decoding.html#ga58bc4bf1e0ac59e27362597e467efff3
-		int response = avcodec_send_packet(pCodecContext, pPacket);
-		bSendEAgain = (response == AVERROR(EAGAIN));
-
-		if (response < 0 && !bSendEAgain && response != AVERROR_EOF) {
-			av_packet_unref(pPacket);
-			return response;
-		}
-
-		response = (this->*decoder)(pCodecContext, pInputPacket, pFrame, pLastFrame);
-
-		bFinishState = (response == AVERROR_EOF);
-
-		// won't release if current packed didn't use
-		if (!bSendEAgain) {
-			av_packet_unref(pPacket);
-		}
-
-		if (bFinishState) {
-			return END_OF_QUEUE;
-		}
-
-		return response;
+        if (input == Input::read) {
+            const int status = queue.get(pPacket);
+            if (status == QUEUE_WAITING) return status;
+            if (!status) input = Input::flush;
+        }
+        return decode_packet(input, pCodecContext, pPacket, pFrame, pLastFrame, decoder);
 	}
 
 	inline int decode_videoFrame(AVFrame* pLastFrame) {
-		return decode_frameCore(bVideoFinish, bVideoSendEAgain,
-			false, videoQueue,
-			pVCodecContext, pVPacket, pVFrame, pLastFrame
-			, &FFMpeg::decode_vpacket);
+		const int result = decode_frameCore(videoInput, videoQueue,
+			pVCodecContext, pVPacket, pVFrame, pLastFrame,
+			&FFMpeg::decode_vpacket);
+		if (result != QUEUE_WAITING) bVideoFinish = result == AVERROR_EOF;
+		return result;
 	}
 
 	inline int decode_audioFrame() {
-		return decode_frameCore(bAudioFinish, bAudioSendEAgain,
-			!bReadFinish && !bAudioCallbackPause, audioQueue,
+		const int result = decode_frameCore(audioInput, audioQueue,
 			pACodecContext, pAPacket, pAFrame, nullptr,
 			&FFMpeg::decode_apacket);
+		if (result != QUEUE_WAITING) bAudioFinish = result == AVERROR_EOF;
+		return result;
 	}
 
 	// This function will handle the av_frame_unref
 	// av_packet_unref is handled by caller
-	inline int decode_vpacket(AVCodecContext* pVCodecContext, const AVPacket* pVPacket,
-		AVFrame* pFrame, AVFrame* pLastFrame) {
+	inline int decode_vpacket(AVCodecContext* pVCodecContext, AVFrame* pFrame, AVFrame* pLastFrame) {
 		// Return decoded output data (into a frame) from a decoder
 		// https://ffmpeg.org/doxygen/trunk/group__lavc__decoding.html#ga11e6542c4e66d3028668788a1a74217c
 		int response = avcodec_receive_frame(pVCodecContext, pFrame);
 
-		if (response == AVERROR(EAGAIN) || response == AVERROR_EOF) {
-			av_frame_unref(pFrame);
-			return response;
-		}
+        if (response < 0) return response;
 
-		if (response < 0) {
-			av_frame_unref(pFrame);
-			return response;
-		}
-
-		videoPts = static_cast<double>(pFrame->best_effort_timestamp);
-
-		if (pVPacket != nullptr) {
-			if (pVPacket->dts == AV_NOPTS_VALUE
-				&& pFrame->opaque
-				&& *static_cast<int64_t*>(pFrame->opaque) != AV_NOPTS_VALUE) {
-				videoPts = static_cast<double>(*static_cast<uint64_t*>(pFrame->opaque));
-			}
-			else {
-				videoPts = static_cast<double>(pVPacket->dts != AV_NOPTS_VALUE
-					? pFrame->best_effort_timestamp
-					: 0);
-			}
-		}
-
-		videoPts *= av_q2d(pVideoStream->time_base);
+        const bool preview = frameSeek && frameSeek->preview;
+        auto& pts = preview ? frameSeek->pts : videoPts;
+        auto& clock = preview ? frameSeek->clock : videoClock;
+        pts = sourceVideoPts(pFrame, clock);
 
 #ifdef _CONSOLE
 		if (bJumped) {
-			printf("Cur video pts: %f\n", videoPts);
+			printf("Cur video pts: %f\n", pts);
 		}
 #endif
-		videoPts = synchronize_video(pFrame, videoPts);
+        clock = pts + frameDuration(pFrame);
 
-#ifdef _CONSOLE
-		if (bJumped) {
-			printf("Cur synced video pts: %f\n", videoPts);
-		}
-#endif
-
-		// update laset frame by moving ref
-		if (!bSeeking || (bSeeking && (videoClock >= seekingTargetPts))) {
-			av_frame_unref(pLastFrame);
-			av_frame_move_ref(pLastFrame, pFrame);
-		}
-
-		av_frame_unref(pFrame);
+        av_frame_unref(pLastFrame);
+        av_frame_move_ref(pLastFrame, pFrame);
 
 		return response;
 	}
@@ -1539,8 +1465,7 @@ private:
 	// av_packet_unref is handled by caller
 	// return the decoded audio data length when success
 	//https://github.com/brookicv/FFMPEG-study/blob/master/FFmpeg-playAudio.cpp
-	inline int decode_apacket(AVCodecContext* pACodecContext, const AVPacket* pAPacket,
-		AVFrame* pFrame, AVFrame* pLastFrame) {
+	inline int decode_apacket(AVCodecContext* pACodecContext, AVFrame* pFrame, AVFrame* pLastFrame) {
 		int response = avcodec_receive_frame(pACodecContext, pFrame);
 
 		if (response == AVERROR(EAGAIN) || response == AVERROR_EOF) {
@@ -1640,21 +1565,13 @@ private:
 	// Synchronize
 	// ------------------------------------
 
-	inline double synchronize_video(const AVFrame* pVFrame, double videoPts) {		
-		if (!NearlyEqualDBL(videoPts, 0.0)) {
-			videoClock = videoPts;
-		}
-		else {
-			videoPts = videoClock;
-		}
-
-		double frameDelay = av_q2d(pVideoStream->time_base);
-		frameDelay += pVFrame->repeat_pict * (frameDelay * 0.5);
-
-		videoClock += frameDelay;
-
-		return videoPts;
-	}
+    double frameDuration(const AVFrame* frame) const {
+        if (frame->duration > 0) return frame->duration * av_q2d(pVideoStream->time_base);
+        const auto rate = pVideoStream->avg_frame_rate;
+        const double nominal = rate.num > 0 && rate.den > 0 ? av_q2d(av_inv_q(rate)) : 0.04;
+        // Use repeated fields only when the frame has no explicit duration.
+        return nominal * (1.0 + 0.5 * frame->repeat_pict);
+    }
 
 	inline double get_externalClock() {
 		const auto curTime = get_curTime();
@@ -1761,18 +1678,14 @@ private:
 		bReadFinish = false;
 		bAudioFinish = false;
 		bVideoFinish = false;
+        av_packet_unref(pVPacket);
+        av_packet_unref(pAPacket);
+        videoInput = audioInput = Input::read;
+		bFinish = false;
 	}
 
 	static inline double get_curTime() {
-		return static_cast<double>(av_gettime()) / 1000000.0;
-	}
-
-	static inline double get_ptsMS(const AVPacket* pPacket, const AVStream* pStream) {
-		return static_cast<double>(pPacket->pts) * av_q2d(pStream->time_base) * 1000;
-	}
-
-	static inline double get_dtsMS(const AVPacket* pPacket, const AVStream* pStream) {
-		return static_cast<double>(pPacket->dts) * av_q2d(pStream->time_base) * 1000;
+		return static_cast<double>(av_gettime_relative()) / 1000000.0;
 	}
 
 	// ------------------------------------
@@ -1788,6 +1701,16 @@ private:
 
 		return response;
 	}
+
+    double sourceVideoPts(const AVFrame* frame, double clock) const {
+        const auto timestamp = frame->best_effort_timestamp != AV_NOPTS_VALUE
+            ? frame->best_effort_timestamp : frame->pts;
+        return timestamp == AV_NOPTS_VALUE ? clock
+            : static_cast<double>(timestamp) * av_q2d(pVideoStream->time_base)
+                - timelineOriginSeconds;
+    }
+
+
 
 private:
     // Only construction translates native errors into playback exceptions.
@@ -1839,12 +1762,6 @@ public:
 		// must be flushed before free the context
 		audioQueue.flush();
 		videoQueue.flush();
-
-		// flush will restart queue and may cause deadlock
-		// so pause again here
-		// as call destructor directly is UB
-		audioQueue.pause();
-		videoQueue.pause();
 
 		delete[] audio_buf;
 
@@ -2142,18 +2059,8 @@ public:
 		const auto targetPts = ms / 1000.0;
 		const auto response = forwardFrame(pFormatContext, pVCodecContext, targetPts, callBack);
 
-        // reset sync, or video will be treat as faster and playback won't continue
-        // until audio thread catches up, which causes a "jump" of video frame finally
-        // the frame will change in a very fast speed which is not demanded
-#ifndef UPDATE_AUDIOCLOCK_WHEN_SEEKING
         audioPts = videoPts;
         audioClock = videoClock;
-#else
-#ifndef DECODE_AUDIO_WHEN_SEEKING
-        audioPts = seekingAudioClock;
-        audioClock = seekingAudioClock + prevAudioClockOffset;   
-#endif
-#endif
 
 		return response;
 	}
@@ -2185,16 +2092,7 @@ public:
 
 		int response = seekFrame(pSeekFormatContext, video_stream_index, ms);
 
-		if (response < 0) {
-			return -1;
-		}
-
-		// keep current pts & clock
-        const auto clockHelper = HoldHelper{ &videoClock };
-        const auto ptsHelper = HoldHelper{ &videoPts };
-
-		videoClock = 0;
-		videoPts = 0;
+        if (response < 0) return response;
 
         gpu_flushCodecAndWait(pVGetCodecContext);
 		response = forwardFrame(pSeekFormatContext, pVGetCodecContext, ms / 1000.0, callBack, bAccurateSeek);
@@ -2203,22 +2101,25 @@ public:
 	}
 
 	// read next frame and handle loop automatically
-	inline int get_nextFrame(const FrameDataCallBack& callBack) {
-		int response = handleLoop();
-
-		if (!bFinish) { response = decode_frame(callBack); }
-
-		//do not wait audio finish to get fluent loop
-		//bFinish = bReadFinish && bVideoFinish && bAudioFinish;
-		bFinish = bReadFinish && bVideoFinish;
-
+    inline int get_nextFrame(const FrameDataCallBack& callBack) {
+        int response = handleLoop();
+        const unsigned char* presented = nullptr;
+        int stride = 0, height = 0;
+        bool updated = false;
+        {
+            SpinLockHelper lockHelper(&audioLock);
+            if (!bFinish) response = decode_frame([&](const unsigned char* data, int pitch, int rows) {
+                presented = data; stride = pitch; height = rows; updated = true;
+            });
+            // Preserve Windows' existing video-only fluent-loop policy.
+            bFinish = bReadFinish && bVideoFinish;
 #ifdef _CONSOLE
-		bJumped = false;
+            bJumped = false;
 #endif
-
-		return response;
-	}
-
+        }
+        if (updated) callBack(presented, stride, height);
+        return response;
+    }
 	// ------------------------------------
 	// Volume
 	// ------------------------------------
@@ -2308,7 +2209,7 @@ public:
 		this->audio_stream_len = len;
 		setter(stream, 0, len);
 
-		bool bValid = !bNoAudio && !bExit && !bPause && !bSeeking;
+		bool bValid = !bNoAudio && !bExit && !bPause;
 		if (!bValid) { return 0; }
 
 		this->audioCallbackStartPts = audioClock;
