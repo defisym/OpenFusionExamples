@@ -1051,7 +1051,6 @@ private:
 
 #pragma region AudioInit	
 		if (!bNoAudio) {
-
 			audio_buf.resize(AUDIO_BUFFER_SIZE);
 
             av_channel_layout_default(&targetChannelLayout, TARGET_CHANNEL_NUMBER);
@@ -1404,7 +1403,7 @@ private:
 	}
 
 	inline int decode_videoFrame(AVFrame* pLastFrame) {
-		const int result = decode_frameCore(videoInput, videoQueue,
+        const int result = decode_frameCore(videoInput, videoQueue,
 			pVCodecContext, pVPacket, pVFrame, pLastFrame,
 			&FFMpeg::decode_vpacket);
 		if (result != QUEUE_WAITING) bVideoFinish = result == AVERROR_EOF;
@@ -1412,7 +1411,7 @@ private:
 	}
 
 	inline int decode_audioFrame() {
-		const int result = decode_frameCore(audioInput, audioQueue,
+        const int result = decode_frameCore(audioInput, audioQueue,
 			pACodecContext, pAPacket, pAFrame, nullptr,
 			&FFMpeg::decode_apacket);
 		if (result != QUEUE_WAITING) bAudioFinish = result == AVERROR_EOF;
@@ -1697,6 +1696,86 @@ private:
 		return response;
 	}
 
+    int receiveVideoFrame(AVCodecContext* codec, AVFrame*, AVFrame* output) {
+        return avcodec_receive_frame(codec, output);
+    }
+
+public:
+    struct VideoTiming {
+        double pts;      // Seconds relative to the stream origin; NaN if unavailable.
+        double duration;
+    };
+
+    enum class VideoAction { wait, skip, display };
+
+    void interruptVideoRead(bool interrupt) { interruptVideo = interrupt; }
+    void pauseForVideoPreroll(bool pending) { audioPreroll = pending; }
+
+    int readVideoSlot(AVFrame* frame, VideoTiming& timing, bool& decoderFailed) {
+        int decoded = 0;
+        const int result = fill_decode([&] {
+            if (interruptVideo.load()) return AVERROR_EXIT;
+            decoded = decode_frameCore(videoInput, videoQueue,
+                pVCodecContext, pVPacket, pVFrame, frame, &FFMpeg::receiveVideoFrame);
+            return decoded;
+        });
+        // A demux failure follows QUEUE_WAITING, even when it has the same error code.
+        decoderFailed = decoded < 0 && decoded != AVERROR_EOF && decoded != AVERROR(EAGAIN);
+        if (result >= 0) {
+            // The slot owns the decoder output, including pts, pkt_dts and best_effort_timestamp.
+            timing.pts = sourceVideoPts(frame, std::numeric_limits<double>::quiet_NaN());
+            timing.duration = frameDuration(frame);
+        }
+        return result;
+    }
+
+    // The queue may sample the clock, but only the playback owner presents frames.
+    // Never block a queue cancellation behind audio I/O.
+    bool videoClockSnapshot(double& seconds, double& speed) {
+        std::unique_lock lock(audioLock, std::try_to_lock);
+        if (!lock) return false;
+        const bool running = !bPause && !audioPreroll && !audioState.awaitingSeekPts();
+        if (running) {
+            speed = atempo;
+            seconds = get_masterClock();
+        }
+        if (!running) speed = 0;
+        return true;
+    }
+
+    template<class Schedule>
+    VideoAction consumeVideoSlot(AVFrame* frame, const VideoTiming& timing, bool preview,
+                                 double fallback, Schedule schedule) {
+        std::unique_lock lock(audioLock, std::defer_lock);
+        if (preview) lock.lock();
+        else if (!lock.try_lock()) return VideoAction::wait;
+        const double pts = std::isnan(timing.pts) ? (preview ? fallback : videoClock) : timing.pts;
+        const bool anchor = audioState.awaitingSeekPts() && !std::isnan(timing.pts);
+        const auto action = schedule(pts, anchor ? pts : get_masterClock());
+        if (action == VideoAction::wait || (preview && action == VideoAction::skip)) return action;
+        if (anchor && audioState.anchorByteSeek()) reset_sync(pts);
+        videoPts = pts;
+        videoClock = pts + timing.duration;
+        if (preview) { audioPts = pts; audioClock = videoClock; }
+        if (action == VideoAction::display) {
+            av_frame_unref(pVLastFrame);
+            av_frame_move_ref(pVLastFrame, frame);
+        }
+        return action;
+    }
+
+    int deliverVideoSlot(const FrameDataCallBack& callback) {
+        return convert_frame(pVCodecContext, pVLastFrame, callback);
+    }
+
+    void finishVideoSlots() {
+        std::lock_guard lock(audioLock);
+        bVideoFinish = true;
+        bFinish = bReadFinish.load();
+    }
+
+    bool holdingPreviewImage() const { return heldPreviewImage; }
+
 private:
     bool isImageFormat() const {
         const std::string_view name = pFormatContext->iformat->name;
@@ -1760,7 +1839,6 @@ public:
 		bExit = true;
 
 		// Wait for the active audio callback to finish.
-
         std::lock_guard lock(audioLock);
 
 		// must be flushed before free the context
