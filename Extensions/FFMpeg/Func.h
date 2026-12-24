@@ -114,9 +114,6 @@ inline bool VideoSingleFrame(LPRDATA rdPtr) {
     return rdPtr->pFFMpeg->get_videoFrameCount() == 1;
 }
 
-constexpr auto SeekFlag_NoGoto = 0x0001 << 16;	// do not decode to next valid frame
-constexpr auto SeekFlag_NoRevert = 0x0002 << 16;	// do not revert if timestamp is 0
-
 // seek video to given position, return false on decode error
 // by default, it will decode to first valid frame (accurate seek enabled & not `AVSEEK_FLAG_BYTE`)
 // and revert back if target timestamp is 0

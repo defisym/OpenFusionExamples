@@ -160,6 +160,15 @@ constexpr auto FFMpegError_ENOMEM = AVERROR(ENOMEM);
 #endif
 
 // Defines				   
+constexpr auto SeekFlag_NoGoto = 0x0001 << 16;   // Do not decode the target frame.
+constexpr auto SeekFlag_NoRevert = 0x0002 << 16; // Keep the decoder after the opening frame.
+constexpr auto SeekFlag_CustomMask = SeekFlag_NoGoto | SeekFlag_NoRevert;
+
+// The sign selects the seek API. Only the magnitude contains flag bits.
+constexpr bool ValidSeekFlags(int flags) { return flags != INT_MIN; }
+constexpr unsigned SeekFlagBits(int flags) {
+    return flags < 0 ? 0u - static_cast<unsigned>(flags) : static_cast<unsigned>(flags);
+}
 constexpr auto SeekFlags = AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_FRAME;
 //constexpr auto SeekFlags = AVSEEK_FLAG_BYTE | AVSEEK_FLAG_FRAME;
 //constexpr auto SeekFlags = AVSEEK_FLAG_ANY | AVSEEK_FLAG_FRAME;
@@ -518,6 +527,9 @@ private:
 
 
     int64_t frameCount = 0;
+    int64_t frameNumAtSeek = 0;
+    bool previewFromStart = true;
+    bool heldPreviewImage = false;
 
 	// buffer for format conversion
 	std::vector<uint8_t> convertedFrameBuffer;
@@ -1053,54 +1065,26 @@ private:
 	// Seek
 	// ------------------------------------
 
-	inline int64_t get_protectedTimeInSecond(const int64_t ms) const {		
-		const auto protectedTimeInMs = Range(ms, static_cast<int64_t>(0), totalTimeInMs);
-		const auto protectedTimeInSecond = protectedTimeInMs / 1000;
+    inline int64_t get_protectedTimeStamp(const int64_t ms, const int flags = SeekFlags) const {
+        if (SeekFlagBits(flags) & AVSEEK_FLAG_BYTE) return ms;
 
-		return protectedTimeInSecond;
-	}
+        // Both playback and preview use the original timeline, including for legacy FRAME seeks.
+        const auto position = Range(ms, static_cast<int64_t>(0), totalTimeInMs);
+        const auto offset = av_rescale_q(position, AVRational{1, 1000}, time_base_q);
+        const auto origin = pFormatContext->start_time == AV_NOPTS_VALUE ? 0 : pFormatContext->start_time;
+        if (offset < 0 || origin > INT64_MAX - offset) return AV_NOPTS_VALUE;
 
-	inline int64_t get_protectedTimeStamp(const int64_t ms, const int flags = SeekFlags) const {
-		// seek by byte, do nothing
-		// If flags contain AVSEEK_FLAG_BYTE, then all timestamps are in bytes and are the file position
-		// (this may not be supported by all demuxers).
-		if ((flags & AVSEEK_FLAG_BYTE) == AVSEEK_FLAG_BYTE) {
-			return ms;
-		}
-
-		// seek by frame, do conversion
-		// If flags contain AVSEEK_FLAG_FRAME, then all timestamps are in frames in the stream with stream_index
-		// (this may not be supported by all demuxers).
-		if ((flags & AVSEEK_FLAG_FRAME) == AVSEEK_FLAG_FRAME) {
-			const auto protectedTimeStamp = static_cast<double>(get_protectedTimeInSecond(ms)) / av_q2d(pVideoStream->time_base);
-
-			return static_cast<int64_t>(protectedTimeStamp);
-		}
-
-		// default
-		// all timestamps are in units of the stream selected by stream_index or if stream_index is -1, in AV_TIME_BASE units
-		// av_rescale_q(int64_t(ms * 1000.0), time_base_q, pFormatContext->streams[stream_index]->time_base);
-		const auto protectedTimeStamp = static_cast<double>(get_protectedTimeInSecond(ms)) / av_q2d(pVideoStream->time_base);
-
-		return static_cast<int64_t>(protectedTimeStamp);
-	}
+        return av_rescale_q_rnd(origin + offset, time_base_q, pVideoStream->time_base, AV_ROUND_ZERO);
+    }
 
 	inline int seekFrame(AVFormatContext* pFormatContext, const int stream_index, const int64_t ms = 0, const int flags = SeekFlags) const {
-		// input second
-		const auto seek_target = get_protectedTimeStamp(ms, flags);
-
-		int response = flags >= 0
-			? av_seek_frame(pFormatContext, stream_index,
-				seek_target,
-				flags)
-			: avformat_seek_file(pFormatContext, stream_index,
-				seek_target, seek_target, seek_target,
-				-1 * flags);
-
-		// https://stackoverflow.com/questions/45526098/repeating-ffmpeg-stream-libavcodec-libavformat
-		// avio_seek(pFormatContext->pb, 0, SEEK_SET);
-
-		return response;
+        if (!ValidSeekFlags(flags)) return AVERROR(EINVAL);
+        const int nativeFlags = static_cast<int>(SeekFlagBits(flags) & ~SeekFlag_CustomMask);
+        const auto target = get_protectedTimeStamp(ms, nativeFlags);
+        if (target == AV_NOPTS_VALUE && !(nativeFlags & AVSEEK_FLAG_BYTE)) return AVERROR(ERANGE);
+        if (flags < 0)
+            return avformat_seek_file(pFormatContext, stream_index, target, target, target, nativeFlags);
+        return av_seek_frame(pFormatContext, stream_index, target, nativeFlags);
 	}
 
 	// forward to next valid frame
@@ -1713,6 +1697,12 @@ private:
 		return response;
 	}
 
+private:
+    bool isImageFormat() const {
+        const std::string_view name = pFormatContext->iformat->name;
+        return name == "image2" || name.find("_pipe") != std::string_view::npos;
+    }
+
     double sourceVideoPts(const AVFrame* frame, double clock) const {
         const auto timestamp = frame->best_effort_timestamp != AV_NOPTS_VALUE
             ? frame->best_effort_timestamp : frame->pts;
@@ -1883,6 +1873,13 @@ public:
         return frameCount;
     }
 
+    bool isSingleFrame() const {
+        if (heldPreviewImage) return true;
+        if (pVideoStream->nb_frames != 0) return pVideoStream->nb_frames == 1;
+        // A short video's estimated frame count may truncate to one.
+        return frameCount == 1 && isImageFormat();
+    }
+
 	inline int get_width() const {
 		return pVideoStream->codecpar->width;
 	}
@@ -2003,10 +2000,16 @@ public:
 	// call goto_videoPosition to next valid frame if needed
 	inline int set_videoPosition(int64_t ms = 0, const int flags = SeekFlags) {
         std::lock_guard lockHelper(audioLock);
+        return setVideoPositionLocked(ms, flags);
+    }
+
+private:
+    int setVideoPositionLocked(int64_t ms, int flags) {
         const int stream_index = get_streamIndex();
         if (stream_index == -1) { return -1; }
 
-        const bool byteSeek = (flags & AVSEEK_FLAG_BYTE) != 0;
+        const auto seekFlags = SeekFlagBits(flags);
+        const bool byteSeek = (seekFlags & AVSEEK_FLAG_BYTE) != 0;
 #ifdef AUDIO_TEMPO
         PendingAudioFilters next;
         if (!bNoAudio) {
@@ -2019,6 +2022,7 @@ public:
 		int response = seekFrame(pFormatContext, stream_index, ms, flags);
 
 		if (response < 0) { return response; }
+        ++seekGeneration;
 
 		if (video_stream_index >= 0) {
 			videoQueue.flush();
@@ -2031,6 +2035,9 @@ public:
 		}
 
         audio_buf_size = audio_buf_index = 0;
+        // Flushing the decoder does not reset its cumulative frame count.
+        frameNumAtSeek = pVCodecContext->frame_num;
+        previewFromStart = !byteSeek && ms == 0;
 #ifdef AUDIO_TEMPO
         if (!bNoAudio) installAudioFilters(next);
 #endif
@@ -2054,31 +2061,45 @@ public:
 		return response;
 	}
 
-	// call set_videoPosition first to seek to target frame
-	// then call this to decode to next valid frame if needed
-	inline int goto_videoPosition(const size_t ms, const FrameDataCallBack& callBack) {
-		// As audio thread can affect the main format context, lock it here
-        std::lock_guard lockHelper(audioLock);
-        // clear video queue to clear old data, e.g., filled by audio thread with old context
-        // which may break decoder then return bad frames
-        if (video_stream_index >= 0) { videoQueue.flush(); }
-
-        // clear audio queue
-        if (audio_stream_index >= 0) {
-            audioQueue.flush();
-            // video packet will be used for decode while audio packet are dropped
-            // so flush is needed here
-            avcodec_flush_buffers(pACodecContext);
+    int decodeAtPosition(int64_t ms, int flags, bool reposition, const FrameDataCallBack& callBack) {
+        uint64_t beforeCallback;
+        const unsigned char* presented = nullptr;
+        int stride = 0, height = 0, response = 0;
+        bool updated = false;
+        {
+            std::lock_guard lockHelper(audioLock);
+            if (reposition) {
+                // Keep audio from reading past the target before forwardFrame takes over.
+                response = setVideoPositionLocked(ms, flags);
+                if (response < 0) return response;
+            } else {
+                // A standalone goto can follow an earlier seek with intervening audio reads.
+                if (video_stream_index >= 0) videoQueue.flush();
+                if (audio_stream_index >= 0) {
+                    audioQueue.flush();
+                    avcodec_flush_buffers(pACodecContext);
+                }
+            }
+            beforeCallback = seekGeneration;
+            response = forwardFrame(pFormatContext, pVCodecContext, ms / 1000.0,
+                [&](const unsigned char* data, int pitch, int rows) {
+                    presented = data; stride = pitch; height = rows; updated = true;
+                });
+            audioPts = videoPts;
+            audioClock = videoClock;
         }
+        if (updated) callBack(presented, stride, height);
+        if (response < 0) return response;
+        // Rewind a zero preview unless the callback already repositioned playback.
+        if (reposition && ms == 0 && !(SeekFlagBits(flags) & SeekFlag_NoRevert) && beforeCallback == seekGeneration)
+            return set_videoPosition(0, flags);
+        return response;
+    }
 
-		const auto targetPts = ms / 1000.0;
-		const auto response = forwardFrame(pFormatContext, pVCodecContext, targetPts, callBack);
-
-        audioPts = videoPts;
-        audioClock = videoClock;
-
-		return response;
-	}
+public:
+    inline int goto_videoPosition(const size_t ms, const FrameDataCallBack& callBack) {
+        return decodeAtPosition(ms, SeekFlags, false, callBack);
+    }
 
 	// get video frame of given time stamp
 	inline int get_videoFrame(const size_t ms, const bool bAccurateSeek, const FrameDataCallBack& callBack) {
@@ -2115,6 +2136,20 @@ public:
 		return response;
 	}
 
+    // Shared policy previously implemented in the Windows Fusion wrapper.
+    int seek(int64_t ms, int flags, bool accurate, const FrameDataCallBack& callback) {
+        if (heldPreviewImage) return 0;
+        ms = std::max<int64_t>(ms, 0);
+        const bool single = isSingleFrame();
+        const auto bits = SeekFlagBits(flags);
+        const bool bGoto = single || (accurate && !(bits & AVSEEK_FLAG_BYTE));
+        if (!bGoto || (bits & SeekFlag_NoGoto))
+            return single ? 0 : set_videoPosition(ms, flags);
+
+        // Still images need a decode without repositioning their demuxer.
+        return decodeAtPosition(ms, flags, !single, callback);
+    }
+
 	// read next frame and handle loop automatically
     inline int get_nextFrame(const FrameDataCallBack& callBack) {
         int response = handleLoop();
@@ -2135,6 +2170,18 @@ public:
         if (updated) callBack(presented, stride, height);
         return response;
     }
+public:
+    bool holdCompletedImage() {
+        if (!bFinish || !previewFromStart || pVCodecContext->frame_num - frameNumAtSeek != 1) return false;
+        if (!isImageFormat()) return false;
+        heldPreviewImage = true;
+        frameCount = 1;
+        bFinish = false;
+        return true;
+    }
+
+
+public:
     bool has_audio() const { return !bNoAudio; }
     bool audio_finished() {
         std::lock_guard lockHelper(audioLock);
