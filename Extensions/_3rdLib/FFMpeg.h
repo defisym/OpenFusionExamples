@@ -15,6 +15,8 @@
 
 #pragma warning(disable : 4819)
 
+#include <algorithm>
+#include <utility>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -30,7 +32,6 @@
 #include <inttypes.h>
 
 #include "FFMpegAVIO.h"
-#include "LockHelper.h"
 #include "PacketQueue.h"
 
 #include "HoldHelper.h"
@@ -77,14 +78,7 @@ extern "C" {
 // Constants
 // ------------------------------------
 
-// SDL
-#include <SDL.h>
-#include <SDL_thread.h>
-#include <SDLUtilities.h>
-
-// SDL audio
-constexpr auto SDL_AUDIO_BUFFER_SIZE = SDLGeneral_BufferSize;
-
+// Audio
 constexpr auto MAX_AUDIO_FRAME_SIZE = 192000;
 constexpr auto AUDIO_BUFFER_SIZE = (MAX_AUDIO_FRAME_SIZE * 3) / 2;
 
@@ -320,7 +314,8 @@ class FFMpeg {
 	bool bJumped = false;
 #endif
 
-	int volume = SDL_MIX_MAXVOLUME;
+	static constexpr int maxVolume = 128;
+	int volume = maxVolume;
 
 	double videoPts = 0;
 	double audioPts = 0;
@@ -431,6 +426,79 @@ private:
 	SwsContext* swsContext = nullptr;
 
 	bool bUpdateSwr = true;
+    class AudioDecodeState {
+        enum class Clock { Initial, CountingSamples, Anchored, Ended };
+        enum class Seek { Time, AwaitingBytePts, ByteAnchored };
+
+        Clock clock = Clock::Initial;
+        Seek seek = Seek::Time;
+        double target = 0;
+        double bufferedSeconds = 0;
+        bool draining = false;
+
+        void resetClock() {
+            clock = Clock::Initial;
+            bufferedSeconds = 0;
+        }
+
+    public:
+        void resetForTimeSeek(double seconds) {
+            resetClock();
+            seek = Seek::Time;
+            target = seconds;
+        }
+
+        void resetForByteSeek() {
+            resetClock();
+            seek = Seek::AwaitingBytePts;
+            target = 0; // Provisional until the first main-stream PTS.
+        }
+
+        // Either main stream may establish the byte seek position first.
+        bool awaitingSeekPts() const { return seek == Seek::AwaitingBytePts; }
+        bool anchorByteSeek() {
+            if (!awaitingSeekPts()) return false;
+            seek = Seek::ByteAnchored;
+            return true;
+        }
+
+        // The external clock takes over only after the last submitted PCM has played.
+        bool clockEnded() const { return clock == Clock::Ended; }
+        void finishClock() { clock = Clock::Ended; }
+
+        // Return true only when the first timestamped audio frame arrives.
+        bool observeInput(const AVFrame& frame, AVRational timeBase, double origin, double& pts) {
+            if (clock == Clock::Anchored) return false;
+            if (clockEnded()) return false;
+            if (frame.best_effort_timestamp == AV_NOPTS_VALUE) {
+                if (clock == Clock::Initial) pts = target;
+                clock = Clock::CountingSamples;
+                bufferedSeconds += static_cast<double>(frame.nb_samples) / frame.sample_rate;
+                return false;
+            }
+
+            // Earlier untimestamped input may still be in the filter or resampler.
+            pts = frame.best_effort_timestamp * av_q2d(timeBase) - origin - bufferedSeconds;
+            clock = Clock::Anchored;
+            return true;
+        }
+
+        void accountOutput(double seconds) {
+            if (clock == Clock::CountingSamples) bufferedSeconds -= seconds;
+        }
+
+        int prerollSamples(double pts, double step, int samples) const {
+            if (seek != Seek::Time || pts >= target) return 0;
+            return static_cast<int>(Range(std::ceil((target - pts) / step),
+                0.0, static_cast<double>(samples)));
+        }
+
+        // A tempo change can rebuild the filter without seeking.
+        bool filterDraining() const { return draining; }
+        void beginFilterDrain() { draining = true; }
+        void filterRebuilt() { draining = false; }
+    };
+    AudioDecodeState audioState;
 	SwrContext* swrContext = nullptr;
 	AVChannelLayout targetChannelLayout = {};
 
@@ -449,6 +517,8 @@ private:
     double timelineOriginSeconds = 0.0;
 
     std::atomic_bool interruptVideo{false};
+    std::atomic_bool audioPreroll{false};
+
 
     int64_t frameCount = 0;
 
@@ -458,22 +528,22 @@ private:
 #pragma endregion
 
 #pragma region Audio
+	const int pcmFrameBytes = TARGET_CHANNEL_NUMBER * av_get_bytes_per_sample(TARGET_SAMPLE_FORMAT);
+	double pcmFrameDuration() const { return static_cast<double>(atempo) / TARGET_SAMPLE_RATE; }
+
 	// buffer that holds PCM audio data
-	uint8_t* audio_buf = nullptr;
+	std::vector<uint8_t> audio_buf;
 	// decoded audio data length
 	unsigned int audio_buf_size = 0;
 	// total audio data write into stream
 	unsigned int audio_buf_index = 0;
 
 	double audioCallbackStartPts = 0;
+    double audioOutputClock = 0;
+    float audioCallbackTempo = ATEMPO_DEFAULT;
 	double audioCallbackStartTimer = 0;
 
-	// output
-	void* audio_stream = nullptr;
-	size_t audio_stream_len = 0;
-
-	SDL_SpinLock audioLock = 0;
-	bool bAudioCallbackPause = false;
+    mutable std::mutex audioLock;
 
 #pragma endregion
 
@@ -598,168 +668,104 @@ private:
 	}
 #endif
 
-	inline void init_swrContext(const AVChannelLayout* in_ch_layout, const AVSampleFormat in_sample_fmt, const int in_sample_rate) {
+    inline int init_swrContext(const AVChannelLayout* in_ch_layout, const AVSampleFormat in_sample_fmt, const int in_sample_rate) {
 		const auto ret = swr_alloc_set_opts2(&swrContext,
 			&targetChannelLayout, TARGET_SAMPLE_FORMAT, TARGET_SAMPLE_RATE,
 			in_ch_layout, in_sample_fmt, in_sample_rate,
 			0, nullptr);
 
-		if (ret != 0 || !swrContext || swr_init(swrContext) < 0) {
-			throw FFMpegException(FFMpegException_InitFailed);
-		}
-
-		bUpdateSwr = false;
+        if (ret < 0) return ret;
+        if (!swrContext) return AVERROR(ENOMEM);
+        if (const int result = swr_init(swrContext); result < 0) {
+            swr_free(&swrContext);
+            return result;
+        }
+        bUpdateSwr = false;
+        return 0;
 	}
 
 #ifdef AUDIO_TEMPO
-	// https://ffmpeg.org/doxygen/7.0/decode_filter_audio_8c-example.html
-	inline int init_audioFilters(const AVFormatContext* fmt_ctx, AVCodecContext* dec_ctx,
-		AVFilterGraph*& filter_graph, const char* filters_descr) {		
-		if (this->bNoAudio) {
-			return -1;
-		}
+    // Build under audioLock. Keep the live graph until configuration and seek succeed.
+    struct PendingAudioFilters {
+        AVFilterGraph* graph = nullptr;
+        AVFilterContext* source = nullptr;
+        AVFilterContext* sink = nullptr;
+        AVFilterInOut* inputs = nullptr;
+        AVFilterInOut* outputs = nullptr;
 
-		this->bAudioCallbackPause = true;
+        PendingAudioFilters() = default;
+        PendingAudioFilters(const PendingAudioFilters&) = delete;
+        PendingAudioFilters& operator=(const PendingAudioFilters&) = delete;
+        ~PendingAudioFilters() {
+            avfilter_inout_free(&inputs);
+            avfilter_inout_free(&outputs);
+            avfilter_graph_free(&graph);
+        }
+    };
 
+    int prepareAudioFilters(PendingAudioFilters& next, float tempo) try {
+        // Repair gaps before atempo builds a continuous sample timeline.
+        // Leave the initial offset to audio_fillData, including after a seek.
+        std::string filters = "aresample=async=1:min_hard_comp=0.001";
+        while (tempo > 2.0f) {
+            filters += ",atempo=2.0";
+            tempo /= 2;
+        }
+        while (tempo < 0.5f) {
+            filters += ",atempo=0.5";
+            tempo *= 2;
+        }
+        // Even at unity atempo can overlap the edges of a silent interval.
+        if (tempo != 1.0f) filters += std::format(",atempo={}", tempo);
+        if (strlen(filters_descr) != 0) filters += std::format(",{}", filters_descr);
 
-		SDL_AtomicLock(&audioLock);
-		
-		int ret;
-				
-		// release
-		avfilter_graph_free(&filter_graph);
+        const auto* src = avfilter_get_by_name("abuffer");
+        const auto* sink = avfilter_get_by_name("abuffersink");
+        if (!src || !sink) return AVERROR_FILTER_NOT_FOUND;
 
-		// re-alloc
-		AVFilterInOut* inputs = avfilter_inout_alloc();
-		AVFilterInOut* outputs = avfilter_inout_alloc();
+        auto& layout = pACodecContext->ch_layout;
+        if (layout.order == AV_CHANNEL_ORDER_UNSPEC)
+            av_channel_layout_default(&layout, layout.nb_channels);
+        char description[128]{};
+        int ret = av_channel_layout_describe(&layout, description, sizeof(description));
+        if (ret < 0) return ret;
+        if (ret >= static_cast<int>(sizeof(description))) return AVERROR(ENOSPC);
+        const auto* format = av_get_sample_fmt_name(pACodecContext->sample_fmt);
+        if (!format) return AVERROR(EINVAL);
+        const auto base = pAudioStream->time_base;
+        const auto args = std::format("time_base={}/{}:sample_rate={}:sample_fmt={}:channel_layout={}",
+            base.num, base.den, pACodecContext->sample_rate, format, description);
 
-		try {
-			filter_graph = avfilter_graph_alloc();
-			if (!outputs || !inputs || !filter_graph) {
-				throw FFMpegException(FFMpegException_FilterInitFailed);
-			}
+        next.graph = avfilter_graph_alloc();
+        next.inputs = avfilter_inout_alloc();
+        next.outputs = avfilter_inout_alloc();
+        if (!next.graph || !next.inputs || !next.outputs) return AVERROR(ENOMEM);
+        ret = avfilter_graph_create_filter(&next.source, src, "in", args.c_str(), nullptr, next.graph);
+        if (ret < 0) return ret;
+        ret = avfilter_graph_create_filter(&next.sink, sink, "out", nullptr, nullptr, next.graph);
+        if (ret < 0) return ret;
 
-			/* buffer audio source: the decoded frames from the decoder will be inserted here. */
-			if(dec_ctx->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) {
-				av_channel_layout_default(&dec_ctx->ch_layout, dec_ctx->ch_layout.nb_channels);
-			}
+        next.outputs->name = av_strdup("in");
+        next.outputs->filter_ctx = next.source;
+        next.inputs->name = av_strdup("out");
+        next.inputs->filter_ctx = next.sink;
+        if (!next.outputs->name || !next.inputs->name) return AVERROR(ENOMEM);
+        ret = avfilter_graph_parse_ptr(next.graph, filters.c_str(), &next.inputs, &next.outputs, nullptr);
+        if (ret < 0) return ret;
+        return avfilter_graph_config(next.graph, nullptr);
+    } catch (const std::bad_alloc&) {
+        return AVERROR(ENOMEM);
+    }
 
-			std::string chLayout;
-			chLayout.resize(128, '\0');
-
-			av_channel_layout_describe(&dec_ctx->ch_layout, chLayout.data(), chLayout.size());
-
-			// match source
-			AVRational time_base = fmt_ctx->streams[audio_stream_index]->time_base;
-
-			const auto filterArgs = std::format("time_base={}/{}:sample_rate={}:sample_fmt={}:channel_layout={}"
-				, time_base.num, time_base.den, dec_ctx->sample_rate,
-				av_get_sample_fmt_name(dec_ctx->sample_fmt), chLayout);
-
-			// create
-			const AVFilter* abuffersrc = avfilter_get_by_name("abuffer");
-
-			ret = avfilter_graph_create_filter(&buffersrc_ctx, abuffersrc, "in",
-				filterArgs.c_str(), nullptr, filter_graph);
-			if (ret < 0) {
-				//av_log(NULL, AV_LOG_ERROR, "Cannot create audio buffer source\n");
-				throw FFMpegException(FFMpegException_FilterInitFailed);
-			}
-
-			/* buffer audio sink: to terminate the filter chain. */
-			const AVFilter* abuffersink = avfilter_get_by_name("abuffersink");
-
-			ret = avfilter_graph_create_filter(&buffersink_ctx, abuffersink, "out",
-				nullptr, nullptr, filter_graph);
-			if (ret < 0) {
-				//av_log(NULL, AV_LOG_ERROR, "Cannot create audio buffer sink\n");
-				throw FFMpegException(FFMpegException_FilterInitFailed);
-			}
-
-			//ret = av_opt_set_int_list(buffersink_ctx, "sample_fmts", out_sample_fmts, -1,
-			//	AV_OPT_SEARCH_CHILDREN);
-			//if (ret < 0) {
-			//	//av_log(NULL, AV_LOG_ERROR, "Cannot set output sample format\n");
-			//	throw FFMpegException_FilterInitFailed;
-			//}
-
-			//ret = av_opt_set(buffersink_ctx, "ch_layouts", "mono",
-			//	AV_OPT_SEARCH_CHILDREN);
-			//if (ret < 0) {
-			//	//av_log(NULL, AV_LOG_ERROR, "Cannot set output channel layout\n");
-			//	throw FFMpegException_FilterInitFailed;
-			//}
-
-			//ret = av_opt_set_int_list(buffersink_ctx, "sample_rates", out_sample_rates, -1,
-			//	AV_OPT_SEARCH_CHILDREN);
-			//if (ret < 0) {
-			//	//av_log(NULL, AV_LOG_ERROR, "Cannot set output sample rate\n");
-			//	throw FFMpegException_FilterInitFailed;
-			//}
-
-			/*
-			 * Set the endpoints for the filter graph. The filter_graph will
-			 * be linked to the graph described by filters_descr.
-			 */
-
-			 /*
-			  * The buffer source output must be connected to the input pad of
-			  * the first filter described by filters_descr; since the first
-			  * filter input label is not specified, it is set to "in" by
-			  * default.
-			  */
-			outputs->name = av_strdup("in");
-			outputs->filter_ctx = buffersrc_ctx;
-			outputs->pad_idx = 0;
-			outputs->next = nullptr;
-
-			/*
-			 * The buffer sink input must be connected to the output pad of
-			 * the last filter described by filters_descr; since the last
-			 * filter output label is not specified, it is set to "out" by
-			 * default.
-			 */
-			inputs->name = av_strdup("out");
-			inputs->filter_ctx = buffersink_ctx;
-			inputs->pad_idx = 0;
-			inputs->next = nullptr;
-
-			if ((ret = avfilter_graph_parse_ptr(filter_graph, filters_descr,
-				&inputs, &outputs, nullptr)) < 0) {
-				throw FFMpegException(FFMpegException_FilterInitFailed);
-			}
-			
-			if ((ret = avfilter_graph_config(filter_graph, nullptr)) < 0) {
-				throw FFMpegException(FFMpegException_FilterInitFailed);
-			}
-
-			memset(audio_buf, 0, AUDIO_BUFFER_SIZE);
-			bUpdateSwr = true;
-
-			/* Print summary of the sink buffer
-			 * Note: args buffer is reused to store channel layout string */
-
-			//const AVFilterLink* outlink = buffersink_ctx->inputs[0];
-			//av_get_channel_layout_string(args, sizeof(args), -1, outlink->channel_layout);
-			//av_log(NULL, AV_LOG_INFO, "Output: srate:%dHz fmt:%s chlayout:%s\n",
-			//	(int)outlink->sample_rate,
-			//	(char*)av_x_if_null(av_get_sample_fmt_name((AVSampleFormat)outlink->format), "?"),
-			//	args);
-		}
-		// init failed
-		catch (FFMpegException& e) {
-			ret = e._flag;
-		}
-
-		avfilter_inout_free(&inputs);
-		avfilter_inout_free(&outputs);
-
-		SDL_AtomicUnlock(&audioLock);
-
-		this->bAudioCallbackPause = false;
-
-		return ret;
-	}
+    void installAudioFilters(PendingAudioFilters& next) {
+        std::swap(filter_graph, next.graph);
+        buffersrc_ctx = next.source;
+        buffersink_ctx = next.sink;
+        bUpdateSwr = true;
+        audioState.filterRebuilt();
+        audio_buf_size = audio_buf_index = 0;
+        swr_free(&swrContext);
+    }
 #endif //  AUDIO_TEMPO
 
 	// from file
@@ -1036,12 +1042,10 @@ private:
 
 #pragma region AudioInit	
 		if (!bNoAudio) {
-			// init SDL audio
-			audio_buf = new uint8_t [AUDIO_BUFFER_SIZE];
-			memset(audio_buf, 0, AUDIO_BUFFER_SIZE);
 
-			set_audioTempo(ATEMPO_DEFAULT);
-			av_channel_layout_default(&targetChannelLayout, TARGET_CHANNEL_NUMBER);
+			audio_buf.resize(AUDIO_BUFFER_SIZE);
+
+            av_channel_layout_default(&targetChannelLayout, TARGET_CHANNEL_NUMBER);
 		}
 #pragma endregion
 
@@ -1447,6 +1451,10 @@ private:
         auto& pts = preview ? frameSeek->pts : videoPts;
         auto& clock = preview ? frameSeek->clock : videoClock;
         pts = sourceVideoPts(pFrame, clock);
+        if (!preview && (pFrame->best_effort_timestamp != AV_NOPTS_VALUE || pFrame->pts != AV_NOPTS_VALUE)
+            && audioState.anchorByteSeek()) {
+            reset_sync(pts);
+        }
 
 #ifdef _CONSOLE
 		if (bJumped) {
@@ -1466,99 +1474,103 @@ private:
 	// return the decoded audio data length when success
 	//https://github.com/brookicv/FFMPEG-study/blob/master/FFmpeg-playAudio.cpp
 	inline int decode_apacket(AVCodecContext* pACodecContext, AVFrame* pFrame, AVFrame* pLastFrame) {
+		struct FrameUnref {
+			AVFrame* frame;
+			~FrameUnref() { av_frame_unref(frame); }
+		};
+		const FrameUnref decoded{pFrame};
 		int response = avcodec_receive_frame(pACodecContext, pFrame);
+		if (response < 0 && response != AVERROR_EOF) return response;
 
-		if (response == AVERROR(EAGAIN) || response == AVERROR_EOF) {
-			av_frame_unref(pFrame);
-			return response;
-		}
-
-		if (response < 0) {
-			av_frame_unref(pFrame);
-			return response;
-		}
+		const bool decoderEnd = response == AVERROR_EOF;
+        if (!decoderEnd) {
+            const bool firstPts = audioState.observeInput(*pFrame, pAudioStream->time_base,
+                timelineOriginSeconds, audioClock);
+            if (firstPts && audioState.anchorByteSeek()) {
+                // At unity PCM may already have been submitted before the first valid PTS.
+                // Rebase the seek origin without replaying those samples as silence.
+                const double submitted = audioOutputClock;
+                const double callbackStart = audioCallbackStartPts;
+                reset_sync(audioClock - submitted);
+                audioClock += submitted;
+                audioOutputClock = audioClock;
+                audioCallbackStartPts += callbackStart;
+            }
+        }
 
 		// frame to process
 		auto pBaseFrame = pFrame;
+		int totalAudioSize = 0;
 
-		// a while loop is wrapped in, `av_buffersink_get_frame` to get filtered frame
+		// Submit the decoded frame first, then collect all available filter output.
 #ifdef AUDIO_TEMPO
 		pBaseFrame = pAFilterFrame;
-		response = av_buffersrc_add_frame_flags(buffersrc_ctx, pFrame, AV_BUFFERSRC_FLAG_KEEP_REF);
-
-		if (response < 0) {
-			av_frame_unref(pFrame);
-			return response;
+		if (!audioState.filterDraining()) {
+			response = av_buffersrc_add_frame(buffersrc_ctx, decoderEnd ? nullptr : pFrame);
+			if (response < 0) return response;
+			if (decoderEnd) audioState.beginFilterDrain();
 		}
+#endif // AUDIO_TEMPO
 
 		while (true) {
+#ifdef AUDIO_TEMPO
+			const FrameUnref filtered{pAFilterFrame};
 			response = av_buffersink_get_frame(buffersink_ctx, pAFilterFrame);
-			if (response == AVERROR(EAGAIN) || response == AVERROR_EOF) {
-				break;
-			}
-
-			if (response < 0) {
-				av_frame_unref(pAFilterFrame);
-				av_frame_unref(pFrame);
-			}
-#endif //  AUDIO_TEMPO
-
-			if (pAPacket != nullptr && pAPacket->pts != AV_NOPTS_VALUE) {
-				audioClock = av_q2d(pAudioStream->time_base) * static_cast<double>(pAPacket->pts);
-#ifdef _CONSOLE
-				if (bJumped) {
-					printf("Cur audio clock: %f\n", audioClock);
-				}
-#endif
-			}
+			if (response == AVERROR(EAGAIN)) { break; }
+			const bool end = response == AVERROR_EOF;
+			if (response < 0 && !end) return response;
+#else
+			const bool end = decoderEnd;
+#endif // AUDIO_TEMPO
+			if (end && !swrContext) { break; }
 
 			// update context to avoid crash
-			if (bUpdateSwr) {
-				init_swrContext(&pBaseFrame->ch_layout,
-					static_cast<AVSampleFormat>(pBaseFrame->format),
-					pBaseFrame->sample_rate);
+			if (!end && bUpdateSwr) {
+                const int ret = init_swrContext(&pBaseFrame->ch_layout,
+                    static_cast<AVSampleFormat>(pBaseFrame->format), pBaseFrame->sample_rate);
+                if (ret < 0) return ret;
 			}
 
-			// sample after convert: a * b / c
-			// https://ffmpeg.org/doxygen/7.0/resample_audio_8c-example.html
-			const int dst_nb_samples = 
-				static_cast<int>(av_rescale_rnd(swr_get_delay(swrContext, pBaseFrame->sample_rate)
-				+ pBaseFrame->nb_samples,
-				TARGET_SAMPLE_RATE, pBaseFrame->sample_rate, static_cast<AVRounding>(1)));
+			const int dst_nb_samples = end ? 4096 : swr_get_out_samples(swrContext, pBaseFrame->nb_samples);
+			if (dst_nb_samples < 0) return dst_nb_samples;
+			if (dst_nb_samples > (INT_MAX - totalAudioSize) / pcmFrameBytes) return AVERROR(ERANGE);
+			const auto required = static_cast<size_t>(totalAudioSize + dst_nb_samples * pcmFrameBytes);
+			if (required > audio_buf.size()) {
+				try {
+					audio_buf.resize(required);
+				} catch (const std::bad_alloc&) {
+					return AVERROR(ENOMEM);
+				}
+			}
 
-			// return number of samples output per channel
-			const int nb = swr_convert(swrContext, &audio_buf, dst_nb_samples,
-				pBaseFrame->data, pBaseFrame->nb_samples);
+			// Append each output block; flush remaining resampler samples at filter EOF.
+			auto pOutput = audio_buf.data() + totalAudioSize;
+			const int nb = swr_convert(swrContext, &pOutput, dst_nb_samples,
+				end ? nullptr : pBaseFrame->extended_data, end ? 0 : pBaseFrame->nb_samples);
+			if (nb < 0) return nb;
+			if (nb == 0 && end) { break; }
 
-			const auto channels = targetChannelLayout.nb_channels;
-			const auto pcm_bytes = 2 * channels;
-			const auto audioSize = channels * nb * av_get_bytes_per_sample(TARGET_SAMPLE_FORMAT);
-            const auto clockOffset = static_cast<double>(audioSize) / (static_cast<double>(pcm_bytes) * static_cast<double>(pACodecContext->sample_rate));
+			const double step = pcmFrameDuration();
+			const double clockOffset = nb * step;
+			const double blockPts = audioClock;
+			if (totalAudioSize == 0) { audioPts = blockPts; }
+			audioClock += clockOffset;
+            audioState.accountOutput(clockOffset);
 
-			audioPts = audioClock;
-            audioClock += clockOffset;
-
-#ifdef UPDATE_AUDIOCLOCK_WHEN_SEEKING
-            prevAudioClockOffset = clockOffset;
+			const int discard = audioState.prerollSamples(blockPts, step, nb);
+			const int bytes = (nb - discard) * pcmFrameBytes;
+			if (discard) {
+				std::memmove(pOutput, pOutput + discard * pcmFrameBytes, bytes);
+				if (totalAudioSize == 0) { audioPts += discard * step; }
+			}
+			totalAudioSize += bytes;
+#ifndef AUDIO_TEMPO
+			if (!end) { break; }
 #endif
-
-#ifdef AUDIO_TEMPO
-  			av_frame_unref(pAFilterFrame);
-#endif //  AUDIO_TEMPO
-
-			av_frame_unref(pFrame);
-
-			return audioSize;
-
-#ifdef AUDIO_TEMPO
 		}
 
-		av_frame_unref(pAFilterFrame);
-#endif //  AUDIO_TEMPO
-
-		av_frame_unref(pFrame);
-
-		return -1;
+		if (totalAudioSize > 0) { return totalAudioSize; }
+		return response == 0 ? AVERROR(EAGAIN) : response;
 	}
 
 	// ------------------------------------
@@ -1588,35 +1600,22 @@ private:
 		return (tempoTimer - frameTimer) + timeTempo * static_cast<double>(this->atempo);
 	}
 
-	inline double get_audioClock() {
-		double pts = audioClock; /* maintained in the audio thread */
-		auto bytes_per_sec = 0;
+    inline double get_audioClock() const {
+        if (!pAudioStream) return audioClock;
+        // Only interpolate through audio actually submitted in this callback.
+        // Decoded-but-buffered PCM and an unfilled EOF/starvation tail are not played.
+        const double submitted = (std::max)(0.0, audioOutputClock - audioCallbackStartPts);
+        const double elapsed = bPause ? 0.0
+            : (std::max)(0.0, get_curTime() - audioCallbackStartTimer);
+        const double played = elapsed * audioCallbackTempo;
+        // EOF compares against the exact endpoint. Avoid rounding it down by one ULP.
+        if (played >= submitted) return audioOutputClock;
+        return audioCallbackStartPts + played;
+    }
 
-		if (pAudioStream) {
-			bytes_per_sec = (TARGET_SAMPLE_RATE * TARGET_CHANNEL_NUMBER) * 2;
-		}
-
-		if (bytes_per_sec) {
-#define TIMER_OFFSET
-
-#ifdef TIMER_OFFSET
-			const auto maxPtsOffset = static_cast<double>(this->audio_stream_len) / bytes_per_sec;
-
-			const auto curTime = get_curTime();
-			const auto pausedTime = get_pausedTime();
-
-			const auto timePlayed = curTime - pausedTime - audioCallbackStartTimer;		
-			const auto protectedTimePlayed = Range(timePlayed, 0.0, maxPtsOffset);
-
-			pts = audioCallbackStartPts + protectedTimePlayed;
-#else
-			auto hw_buf_size = audio_buf_size - audio_buf_index;
-			pts -= static_cast<double>(hw_buf_size) / bytes_per_sec;
-#endif
-		}
-
-		return pts;
-	}
+    bool audioDrained() const {
+        return bAudioFinish && audio_buf_index >= audio_buf_size;
+    }
 
 	inline SyncState get_syncState() {
 		auto delay = videoPts - frameLastPts;
@@ -1722,6 +1721,10 @@ private:
 
         result = init_general();
         if (result < 0) throw FFMpegException(FFMpegException_InitFailed, result);
+        if (!bNoAudio) {
+            result = set_audioTempo(ATEMPO_DEFAULT);
+            if (result < 0) throw FFMpegException(FFMpegException_FilterInitFailed, result);
+        }
     }
     FFMpeg() = default;
 public:
@@ -1754,16 +1757,13 @@ public:
 
 		bExit = true;
 
-		//Wait for callback finish
-		bAudioCallbackPause = true;
+		// Wait for the active audio callback to finish.
 
-		SDL_AtomicLock(&audioLock);
+        std::lock_guard lock(audioLock);
 
 		// must be flushed before free the context
 		audioQueue.flush();
 		videoQueue.flush();
-
-		delete[] audio_buf;
 
 		av_packet_free(&pPacket);
 
@@ -1811,8 +1811,6 @@ public:
 
         previewIO.reset();
         playbackIO.reset();
-
-		SDL_AtomicUnlock(&audioLock);
 	}
 
 	// ------------------------------------
@@ -1872,6 +1870,7 @@ public:
     }
 
 	inline int64_t get_videoPosition() const {
+		std::lock_guard lock(audioLock);
 		return static_cast<int64_t>(videoPts * 1000);
 	}
 
@@ -1991,28 +1990,32 @@ public:
 	// ------------------------------------
 
 	inline int get_streamIndex() const {
-		int steam_index = -1;
+		int stream_index = -1;
 
-		if (video_stream_index >= 0) { steam_index = video_stream_index; }
-		else if (audio_stream_index >= 0) { steam_index = audio_stream_index; }
+		if (video_stream_index >= 0) { stream_index = video_stream_index; }
+		else if (audio_stream_index >= 0) { stream_index = audio_stream_index; }
 
-		return steam_index;
+		return stream_index;
 	}
 
 	// seek to given time stamp
 	// call goto_videoPosition to next valid frame if needed
 	inline int set_videoPosition(int64_t ms = 0, const int flags = SeekFlags) {
-        SpinLockHelper lockHelper(&audioLock);
-        const int steam_index = get_streamIndex();
-        if (steam_index == -1) { return -1; }
+        std::lock_guard lockHelper(audioLock);
+        const int stream_index = get_streamIndex();
+        if (stream_index == -1) { return -1; }
 
-		// protection	
-		ms = (flags & AVSEEK_FLAG_BYTE) != AVSEEK_FLAG_BYTE
-			? Range(ms, static_cast<int64_t>(0), get_videoDuration())
-			: ms;
-        const auto targetPts = static_cast<double>(ms) / 1000.0;
+        const bool byteSeek = (flags & AVSEEK_FLAG_BYTE) != 0;
+#ifdef AUDIO_TEMPO
+        PendingAudioFilters next;
+        if (!bNoAudio) {
+            const int result = prepareAudioFilters(next, atempo);
+            if (result < 0) return result;
+        }
+#endif
+        if (!byteSeek) ms = Range(ms, static_cast<int64_t>(0), get_videoDuration());
 
-		int response = seekFrame(pFormatContext, steam_index, ms, flags);
+		int response = seekFrame(pFormatContext, stream_index, ms, flags);
 
 		if (response < 0) { return response; }
 
@@ -2026,12 +2029,23 @@ public:
 			avcodec_flush_buffers(pACodecContext);
 		}
 
-		reset_sync(targetPts);
-		reset_finishState();
+        audio_buf_size = audio_buf_index = 0;
+#ifdef AUDIO_TEMPO
+        if (!bNoAudio) installAudioFilters(next);
+#endif
+        if (byteSeek) {
+            audioState.resetForByteSeek();
+            reset_sync();
+        } else {
+            const double seconds = ms / 1000.0;
+            audioState.resetForTimeSeek(seconds);
+            reset_sync(seconds);
+        }
+        reset_finishState();
 
 #ifdef _CONSOLE
 		bJumped = true;
-		auto oldPos = get_videoPosition();
+		const auto oldPos = static_cast<int64_t>(videoPts * 1000);
 
 		printf("Cur Video Pts: %f, Cur Clock: %f, Cur Pos: %lld, Jump to MS: %zu\n", videoPts, videoClock, oldPos, ms);
 #endif
@@ -2043,7 +2057,7 @@ public:
 	// then call this to decode to next valid frame if needed
 	inline int goto_videoPosition(const size_t ms, const FrameDataCallBack& callBack) {
 		// As audio thread can affect the main format context, lock it here
-        SpinLockHelper lockHelper(&audioLock);
+        std::lock_guard lockHelper(audioLock);
         // clear video queue to clear old data, e.g., filled by audio thread with old context
         // which may break decoder then return bad frames
         if (video_stream_index >= 0) { videoQueue.flush(); }
@@ -2107,7 +2121,7 @@ public:
         int stride = 0, height = 0;
         bool updated = false;
         {
-            SpinLockHelper lockHelper(&audioLock);
+            std::lock_guard lockHelper(audioLock);
             if (!bFinish) response = decode_frame([&](const unsigned char* data, int pitch, int rows) {
                 presented = data; stride = pitch; height = rows; updated = true;
             });
@@ -2126,17 +2140,19 @@ public:
 
 	// range: 0 ~ 100
 	inline void set_volume(const int volume) {
-		this->volume = static_cast<int>((Range(volume, 0, 100) / 100.0) * 128);
+        std::lock_guard lockHelper(audioLock);
+		this->volume = static_cast<int>((Range(volume, 0, 100) / 100.0) * maxVolume);
 	}
 
 	// range: 0 ~ 100
 	inline int get_volume() const {
-		return static_cast<int>((volume / 128.0) * 100);
+		return static_cast<int>((static_cast<double>(volume) / maxVolume) * 100);
 	}
 
 	// range: 0 ~ 128
 	inline void set_sdl_volume(const int volume) {
-		this->volume = Range(volume, 0, 128);
+        std::lock_guard lockHelper(audioLock);
+		this->volume = Range(volume, 0, maxVolume);
 	}
 
 	// range: 0 ~ 128
@@ -2148,52 +2164,23 @@ public:
 	// Audio control
 	// ------------------------------------
 
-	inline void set_audioTempo(float atempo) {
-#ifndef AUDIO_TEMPO
-		this->atempo = ATEMPO_DEFAULT;
+    inline int set_audioTempo(float value) {
+        std::lock_guard lockHelper(audioLock);
+#ifdef AUDIO_TEMPO
+        const auto newTempo = value > 0 ? (std::min)(value, ATEMPO_MAX) : ATEMPO_DEFAULT;
+        if (NearlyEqualFLT(atempo, newTempo) && (bNoAudio || filter_graph)) return 0;
+        if (!bNoAudio) {
+            PendingAudioFilters next;
+            const int result = prepareAudioFilters(next, newTempo);
+            if (result < 0) return result;
+            installAudioFilters(next);
+        }
+        atempo = newTempo;
 #else
-		const auto newTempo = atempo > 0
-			? (std::min)(atempo, ATEMPO_MAX)
-			: ATEMPO_DEFAULT;
-
-		// won't update if param is the same		
-		if (NearlyEqualFLT(this->atempo, newTempo)) {
-			return;
-		}
-
-		this->atempo = newTempo;
-
-		// make sure member value is updated
-		if (this->bNoAudio) {
-			// reset timer, also trigger tempoTimer update
-			frameTimer = -1;
-
-			return;
-		}
-
-		std::string fliters;
-		auto tempo = this->atempo;
-
-		if (this->atempo > 2.0f) {
-			do {
-				fliters += "atempo=2.0,";
-			} while ((tempo /= 2) > 2.0f);
-		}
-		else if (this->atempo < 0.5f) {
-			do {
-				fliters += "atempo=0.5,";
-			} while ((tempo *= 2) < 0.5f);
-		}
-
-		fliters += std::format("atempo={:1.1f}", tempo);
-
-		if (strlen(filters_descr) != 0) {
-			fliters += std::format(",{}", filters_descr);
-		}
-
-		init_audioFilters(pFormatContext, pACodecContext, filter_graph, fliters.c_str());
-#endif //  AUDIO_TEMPO
-	}
+        atempo = ATEMPO_DEFAULT;
+#endif
+        return 0;
+    }
 
 	inline float get_audioTempo() const {
 		return this->atempo;
@@ -2203,21 +2190,21 @@ public:
 	using Mixer = std::function<void(void* dst, const void* src, size_t len, int volume)>;
 
 	inline int audio_fillData(uint8_t* stream, int len, const Setter& setter, const Mixer& mixer) {
-        SpinLockHelper lockHelper(&audioLock);
+        std::lock_guard lockHelper(audioLock);
 
-		this->audio_stream = stream;
-		this->audio_stream_len = len;
+        const int requested = len;
 		setter(stream, 0, len);
 
-		bool bValid = !bNoAudio && !bExit && !bPause;
+		bool bValid = !bNoAudio && !bExit && !bPause && !audioPreroll;
 		if (!bValid) { return 0; }
-
-		this->audioCallbackStartPts = audioClock;
-		this->audioCallbackStartTimer = get_curTime();
+        if (audioDrained()) return 0;
+        const double callbackStart = get_curTime();
+        const double secondsPerFrame = pcmFrameDuration();
+        const double secondsPerByte = secondsPerFrame / pcmFrameBytes;
 
 		// check the lenth remain in audio cache
 		while (len > 0) {
-			if (this->bAudioCallbackPause) { break; }
+			if (bExit) { break; }
 
 			// check if we need to decode
 			if (audio_buf_index >= audio_buf_size) {
@@ -2228,32 +2215,51 @@ public:
 				});
 
 				// If error, output silence.
-				if (response < 0) {
-					audio_buf_size = SDL_AUDIO_BUFFER_SIZE;
-					memset(audio_buf, 0, AUDIO_BUFFER_SIZE);
-				}
+                if (response < 0) {
+                    audio_buf_size = audio_buf_index = 0;
+                    return requested - len;
+                }
 				else {
 					// return the audio data length
-					audio_buf_size = response;
-				}
+                    audio_buf_size = response;
+                }
 
 				// reset write index
 				audio_buf_index = 0;
 			}
 
+            // An empty EOF callback must not replace the last real submission.
+            if (len == requested) {
+                audioCallbackStartPts = audioOutputClock;
+                audioCallbackTempo = atempo;
+                audioCallbackStartTimer = callbackStart;
+            }
+
+            // Preserve a source's delayed audio start as silence on the output
+            // timeline instead of jumping the video master clock to the first sample.
+            const double bufferedPts = audioPts + audio_buf_index * secondsPerByte;
+            if (bufferedPts > audioOutputClock + secondsPerFrame) {
+                const int silence = static_cast<int>((std::min)(static_cast<double>(len / pcmFrameBytes),
+                    std::ceil((bufferedPts - audioOutputClock) / secondsPerFrame))) * pcmFrameBytes;
+                if (silence) {
+                    len -= silence; stream += silence; audioOutputClock += silence * secondsPerByte;
+                    continue;
+                }
+            }
 			// calculate the remain length of decode cache, protect if exceeds
 			int wt_stream_len = static_cast<int>(audio_buf_size - audio_buf_index);
 			if (wt_stream_len > len) { wt_stream_len = len; }
 
 			// mix audio steam from given index
-			mixer(stream, audio_buf + audio_buf_index, wt_stream_len, volume);
+			mixer(stream, audio_buf.data() + audio_buf_index, wt_stream_len, volume);
 
 			// update
 			len -= wt_stream_len;
 			stream += wt_stream_len;
-			audio_buf_index += wt_stream_len;
+            audio_buf_index += wt_stream_len;
+            audioOutputClock += wt_stream_len * secondsPerByte;
 		}
 
-		return 0;
-	}
+        return requested - len;
+    }
 };
