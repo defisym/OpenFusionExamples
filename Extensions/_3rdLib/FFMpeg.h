@@ -247,10 +247,9 @@ public:
 	std::string videoCodecName;
 	std::string audioCodecName;
     int threadCount = 0;
+    AVPixelFormat outputFormat = PIXEL_FORMAT;
 
-    // Leave empty for native files and URLs.
-    ofe::avio::Factory createInput;
-
+	ofe::avio::Factory createInput;
 	FFMpegOptions() = default;
 
     bool UsesHardware() const {
@@ -459,9 +458,7 @@ private:
     int64_t frameCount = 0;
 
 	// buffer for format conversion
-	uint8_t* p_global_bgr_buffer = nullptr;
-	// conversion buffer size
-	int num_bytes = 0;
+	std::vector<uint8_t> convertedFrameBuffer;
 
 #pragma endregion
 
@@ -1297,84 +1294,83 @@ private:
 
     // convert hardware frame to bitmap frame, aka copy data from GPU to CPU
     // callback is not called here, should call convert_bitmapFrame later for display
-    inline void convert_hardwareFrame(AVCodecContext* pCodecContext, 
-        AVFrame* pFrame, const FrameDataCallBack& callBack) {
+    inline int convert_hardwareFrame(AVFrame* pFrame) {
+        if (pFrame->format != hw_pix_fmt) return 0;
+
         av_frame_unref(pSWFrame);
+        const int ret = av_hwframe_transfer_data(pSWFrame, pFrame, 0);
+        if (ret < 0) return ret;
 
-        if (pFrame->format == hw_pix_fmt) {
-            /* retrieve data from GPU to CPU */
-            if (av_hwframe_transfer_data(pSWFrame, pFrame, 0) < 0) {
-                //fprintf(stderr, "Error transferring the data to system memory\n");
-                throw FFMpegException(FFMpegException_HWDecodeFailed);
-            }
-
-            av_frame_unref(pFrame);
-            av_frame_move_ref(pFrame, pSWFrame);
-        }
-    }
-    
-    // convert bitmap frame pixel format to PIXEL_FORMAT
-    inline void convert_bitmapFrame(AVCodecContext* pCodecContext, 
-        AVFrame* pFrame, const FrameDataCallBack& callBack) {
-        // Convert data to Bitmap data
-        // https://zhuanlan.zhihu.com/p/53305541
-
-        // allocate buffer
-        if (p_global_bgr_buffer == nullptr) {
-            num_bytes = av_image_get_buffer_size(PIXEL_FORMAT, pFrame->linesize[0], pFrame->height, 1);
-            p_global_bgr_buffer = new uint8_t[num_bytes];
-        }
-
-        // allocate sws
-        if (swsContext == nullptr) {
-            //auto pFormat = pFrame->format;
-
-            swsContext = sws_getContext(pFrame->width, pFrame->height,
-                static_cast<AVPixelFormat>(pFrame->format),
-                pFrame->width, pFrame->height,
-                PIXEL_FORMAT,
-                NULL, nullptr, nullptr, nullptr);
-        }
-
-        // make sure the sws_scale output is point to start.
-        const int linesize[8] = { abs(pFrame->linesize[0] * PIXEL_BYTE) };
-
-        uint8_t* bgr_buffer[8] = { p_global_bgr_buffer };
-
-        sws_scale(swsContext, pFrame->data, pFrame->linesize, 0, pFrame->height, bgr_buffer, linesize);
-
-        //bgr_buffer[0] is the BGR raw data, aka p_global_bgr_buffer
-        callBack(bgr_buffer[0], linesize[0], pFrame->height);
+        av_frame_unref(pFrame);
+        av_frame_move_ref(pFrame, pSWFrame);
+        return 0;
     }
 
-	inline void convert_frame(AVCodecContext* pCodecContext, 
+    // Convert a bitmap frame to the requested output pixel format.
+    inline int convert_bitmapFrame(AVFrame* pFrame, const FrameDataCallBack& callBack) {
+        // DWORD row alignment also preserves the Windows BGR24 bitmap contract.
+        const auto size = av_image_get_buffer_size(options.outputFormat, pFrame->width, pFrame->height, 4);
+        if (size < 0) return size;
+        try {
+            convertedFrameBuffer.resize(size);
+        } catch (const std::bad_alloc&) {
+            return AVERROR(ENOMEM);
+        }
+        swsContext = sws_getCachedContext(swsContext, pFrame->width, pFrame->height,
+            static_cast<AVPixelFormat>(pFrame->format), pFrame->width, pFrame->height,
+            options.outputFormat, SWS_BILINEAR, nullptr, nullptr, nullptr);
+        if (!swsContext) {
+            if (!sws_isSupportedInput(static_cast<AVPixelFormat>(pFrame->format)) ||
+                !sws_isSupportedOutput(options.outputFormat)) return AVERROR(EINVAL);
+            return AVERROR(ENOMEM);
+        }
+        uint8_t* output[4] = {};
+        int strides[4] = {};
+        const int ret = av_image_fill_arrays(output, strides, convertedFrameBuffer.data(),
+            options.outputFormat, pFrame->width, pFrame->height, 4);
+        if (ret < 0) return ret;
+        const int rows = sws_scale(swsContext, pFrame->data, pFrame->linesize, 0, pFrame->height, output, strides);
+        if (rows < 0) return rows;
+        if (rows != pFrame->height) return AVERROR_INVALIDDATA;
+        callBack(output[0], strides[0], rows);
+        return 0;
+    }
+
+    inline int convert_frame(AVCodecContext* pCodecContext,
         AVFrame* pFrame, const FrameDataCallBack& callBack) {
         // data invalid, do not trigger callback, in case of get a black frame
-        if (!pFrame->data[0]) { return; }
+        if (!pFrame->data[0]) {
+#if defined(__ANDROID__) && defined(HW_DECODE)
+            // Surface output stores the MediaCodec render buffer in data[3].
+            if (!(bHWDecode && bCopyToTexture && pFrame->format == AV_PIX_FMT_MEDIACODEC && pFrame->data[3])) return 0;
+#elif defined(__APPLE__) && defined(HW_DECODE)
+            // VideoToolbox keeps its CVPixelBuffer in data[3] for hardware transfer.
+            if (!(bHWDecode && pFrame->format == AV_PIX_FMT_VIDEOTOOLBOX && pFrame->data[3])) return 0;
+#else
+            return 0;
+#endif
+        }
 
+        int ret = 0;
 #ifdef HW_DECODE
-		if (bHWDecode) {
-            if (bCopyToTexture) { 
-                pAdapter->convert_textureFrame(pCodecContext, pFrame, callBack);
-                av_frame_unref(pFrame); 
-
-                return;
-            }
-            
-            convert_hardwareFrame(pCodecContext, pFrame, callBack);
-		}
-#endif // HW_DECODE
-
-        convert_bitmapFrame(pCodecContext, pFrame, callBack);
-		av_frame_unref(pFrame);
-	}
+        if (bHWDecode && bCopyToTexture) {
+            pAdapter->convert_textureFrame(pCodecContext, pFrame, callBack);
+            av_frame_unref(pFrame);
+            return 0;
+        }
+        if (bHWDecode) ret = convert_hardwareFrame(pFrame);
+#endif
+        if (ret >= 0) ret = convert_bitmapFrame(pFrame, callBack);
+        av_frame_unref(pFrame);
+        return ret;
+    }
 
 	inline int decode_frame(const FrameDataCallBack& callBack) {
 		SyncState syncState;
 
 		do {
 			// calc delay
-			syncState = get_syncState();			
+			syncState = get_syncState();
 
 			// decode
 			switch (syncState) {
@@ -1401,9 +1397,7 @@ private:
 
 		} while (syncState != SyncState::SYNC_SYNC);
 
-        convert_frame(pVCodecContext, pVLastFrame, callBack);
-
-		return 0;
+        return convert_frame(pVCodecContext, pVLastFrame, callBack);
 	}
 
 	// Drain
@@ -1883,11 +1877,8 @@ public:
 		av_buffer_unref(&hw_device_ctx);
 #endif // HW_DECODE		
 
-        // AVFormatContext must close before its custom AVIO and input.
         previewIO.reset();
         playbackIO.reset();
-
-		delete[] p_global_bgr_buffer;
 
 		SDL_AtomicUnlock(&audioLock);
 	}
@@ -2344,7 +2335,7 @@ public:
 			if (wt_stream_len > len) { wt_stream_len = len; }
 
 			// mix audio steam from given index
-			mixer(stream, audio_buf + audio_buf_index, len, volume);
+			mixer(stream, audio_buf + audio_buf_index, wt_stream_len, volume);
 
 			// update
 			len -= wt_stream_len;
