@@ -1,0 +1,55 @@
+name: Fini mobile validation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fini-mobile.yml'
+      - 'Extensions/Fini/**'
+      - 'Extensions/Android_Gradle/**/Fini/**'
+      - 'Extensions/Android_Gradle/**/Encryption/**'
+      - 'Extensions/Android_Gradle/**/CRunFini.java'
+      - 'Extensions/Android_Gradle/**/FiniNative.java'
+      - 'Extensions/Android_Gradle/tests/fini/**'
+      - 'Extensions/iOS/Fini/**'
+      - 'Extensions/iOS/Encryption/**'
+      - 'Extensions/iOS/Tools/**'
+      - 'Extensions/_Script/Fini*'
+      - 'Extensions/_Script/Encryption/**'
+      - 'Extensions/_DeLib/Encryption/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publishing:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Android publishing and iOS project generation and handoff
+        run: |
+          python3 -m unittest discover -s Extensions/Android_Gradle/tests/fini
+          python3 -m unittest discover -s Extensions/iOS/Fini/tests
+          python3 -m unittest discover -s Extensions/iOS/tests -p test_ext_codec.py
+      - name: Build Fini and the shared encryption runtime for all Android ABIs
+        run: |
+          python3 Extensions/_Script/Fini.py --sdk "$ANDROID_HOME"
+          python3 Extensions/Android_Gradle/tests/fini/audit_native.py
+      - name: Show build diagnostics
+        if: failure()
+        run: |
+          for log in work/fini-android/publisher.log work/mobile-encryption/openssl-build/openssl-build.log
+          do
+            if test -f "$log"
+            then
+              tail -100 "$log"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fini-Android
+          if-no-files-found: error
+          path: |
+            Extensions/Fini/ToInstall/Files/Data/Runtime/Android/Fini.zip
+            Extensions/Android_Gradle/cmake/Encryption/ToInstall/OFEEncryption.zip
