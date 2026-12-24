@@ -37,3 +37,24 @@ This tool is specific to FindTheWay's exported native libraries. See the
 [FindTheWay instructions](FindTheWay/README.md#configure-the-fusion-export-on-mac)
 for options and the complete Mac/Windows publishing workflow; other plugins
 should derive their configuration from their own artifacts and targets.
+
+## Resolve native artifacts from Windows
+
+RunOnly verifies the local FTW handoff first. If it is missing or stale,
+it uses the configured Actions artifact resolver. FFmpeg uses the same resolver
+for its iOS Fusion ZIP and corresponding sources, staged under
+FFMpeg/ToInstall/iOS. Use /p:FFMpegPackageIOS=false for a build without iOS.
+
+NativeArtifacts.json registers each component's source inputs, producer command
+and required outputs. The resolver verifies SHA-256 hashes in the local cache
+before contacting GitHub. On a cache miss it downloads a matching, unexpired
+Actions artifact. If none exists, it dispatches the macOS workflow and waits for
+that request to finish. Install and authenticate GitHub CLI on Windows for
+remote lookup and dispatch. The workflow must exist on the configured GitHub
+branch, the requested commit must be present remotely, and its inputs must
+match the local checkout. Dispatch requires Actions write access. The cached
+artifact is usable without GitHub CLI once it passes local verification.
+
+FFmpeg RunOnly also requests the Linux-built Android arm64-v8a SDKs when its
+local FFmpeg or OpenSSL SDK is missing or fails project validation. It uses the
+checked-in FFmpeg source pin for Android and builds the JNI package on Windows.

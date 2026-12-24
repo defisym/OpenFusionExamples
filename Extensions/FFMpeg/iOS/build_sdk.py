@@ -13,6 +13,7 @@ parser.add_argument("sdk", choices=("iphoneos", "iphonesimulator"))
 parser.add_argument("arch", choices=("arm64", "x86_64"))
 parser.add_argument("prefix", type=Path)
 parser.add_argument("--work", type=Path, required=True)
+parser.add_argument("--pinned-source", action="store_true", help="Use the checked-in FFmpeg source pin")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
 work = args.work.resolve()
@@ -43,7 +44,10 @@ def source(name, url, digest):
     return next(p for p in output.iterdir() if p.is_dir())
 
 resolver = root / "_3rdLib/FFmpeg-build/ResolveFFmpeg.cmake"
-version, digest = subprocess.check_output(["cmake", "-P", resolver], text=True).split()
+resolve = ["cmake"]
+if args.pinned_source:
+    resolve.append("-DOFE_FFMPEG_PINNED_SOURCE=ON")
+version, digest = subprocess.check_output([*resolve, "-P", resolver], text=True).split()
 ff = source("FFmpeg-n" + version, "https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/refs/tags/n" + version, digest)
 sdl_pin = json.loads((root / "SDL_Mixer/Android/dependencies.json").read_text())["SDL2"]
 sdl = source("SDL", "https://codeload.github.com/" + sdl_pin["repository"] + "/tar.gz/" + sdl_pin["revision"], sdl_pin["sha256"])

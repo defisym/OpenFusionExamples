@@ -1,0 +1,61 @@
+name: Native artifacts
+run-name: Native ${{ inputs.request }}
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        required: true
+        type: string
+      host:
+        required: true
+        type: choice
+        options:
+          - macos
+          - linux
+      revision:
+        required: true
+        type: string
+      fingerprint:
+        required: true
+        type: string
+      request:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ${{ inputs.host == 'macos' && 'macos-15' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Check Xcode and build tools
+        if: inputs.host == 'macos'
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.0.1.app
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path
+          cmake --version
+          ninja --version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Android NDK r28c
+        if: inputs.host == 'linux'
+        run: sdkmanager 'ndk;28.2.13676358'
+      - name: Build and record artifact hashes
+        env:
+          COMPONENT: ${{ inputs.component }}
+          FINGERPRINT: ${{ inputs.fingerprint }}
+          BUILD_HOST: ${{ inputs.host }}
+        run: python Extensions/_Script/NativeArtifacts.py "$COMPONENT" --build "$RUNNER_TEMP/native-artifact" --host "$BUILD_HOST" --expect "$FINGERPRINT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ inputs.component }}-${{ inputs.fingerprint }}
+          path: ${{ runner.temp }}/native-artifact
+          if-no-files-found: error
+          retention-days: 30

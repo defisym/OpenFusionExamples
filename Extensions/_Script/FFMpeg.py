@@ -133,7 +133,22 @@ if __name__ == '__main__':
     parser.add_argument('--build-root', type=Path, default=PORT/'out/jni')
     parser.add_argument('--abi', choices=list(ABIS), action='append', help='Subset for development; release packages need all four ABIs')
     parser.add_argument('--no-pause', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--fetch-android-sdk', action='store_true', help='Resolve Windows publishing SDKs from GitHub Actions')
+    parser.add_argument('--ios-only', action='store_true', help='Prepare the verified iOS Fusion integration package')
     args = parser.parse_args()
+    if args.ios_only:
+        from NativeArtifacts import resolve
+        cache = Path(os.environ.get('LOCALAPPDATA', Path.home() / '.cache')) / 'OFE' / 'native-artifacts'
+        native = resolve('ffmpeg', cache)
+        output = EXTENSIONS / 'FFMpeg/ToInstall/iOS'
+        output.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='.ios-stage-', dir=output) as stage:
+            for name in ('FFMpeg-iOS-Fusion.zip', 'FFMpeg-iOS-dependency-sources.zip'):
+                shutil.copy2(native / name, Path(stage) / name)
+            for artifact in Path(stage).iterdir():
+                artifact.replace(output / artifact.name)
+        print('Published:', output)
+        sys.exit(0)
     ninja = None
     if args.ndk and args.cmake: ndk, cmake = args.ndk, args.cmake
     else:
@@ -141,8 +156,34 @@ if __name__ == '__main__':
         ndk = args.ndk or ndk; cmake = args.cmake or cmake
     os.environ['OFE_CMAKE'] = str(cmake.resolve())
     sdk = args.ffmpeg_sdk.resolve()
-    if not sdk_builder().sdk_matches(sdk, args.abi or list(ABIS)):
-        run([os.sys.executable, PORT/'build_sdk.py', '--ndk', ndk, '--output', sdk])
+    abis = args.abi or list(ABIS)
+    if args.fetch_android_sdk:
+        if abis != ['arm64-v8a']:
+            parser.error('--fetch-android-sdk requires --abi arm64-v8a')
+        # The CI artifact uses the repository's pinned Android source selection.
+        os.environ['OFE_FFMPEG_PINNED_SOURCE'] = '1'
+        crypto_spec = importlib.util.spec_from_file_location('ofe_crypto_sdk', EXTENSIONS/'SDL_Mixer/Android/build_crypto_sdk.py')
+        crypto_builder = importlib.util.module_from_spec(crypto_spec)
+        crypto_spec.loader.exec_module(crypto_builder)
+        crypto = Path(os.environ.get('OFE_ENCRYPT_ROOT', str(EXTENSIONS/'_3rdLib/Encrypt-sdk-Android'))).resolve()
+        media_matches = sdk_builder().sdk_matches(sdk, abis)
+        crypto_matches = crypto_builder.matches(crypto, abis)
+        if not media_matches or not crypto_matches:
+            from NativeArtifacts import resolve
+            cache = Path(os.environ.get('LOCALAPPDATA', Path.home() / '.cache')) / 'OFE' / 'native-artifacts'
+            native = resolve('ffmpeg-android', cache)
+            if not media_matches:
+                sdk = native/'ffmpeg-sdk'
+            if not crypto_matches:
+                crypto = native/'openssl-sdk'
+        if not sdk_builder().sdk_matches(sdk, abis) or not crypto_builder.matches(crypto, abis):
+            raise ValueError('Android artifact does not match the pinned SDK configuration')
+        os.environ['OFE_ENCRYPT_ROOT'] = str(crypto)
+    elif not sdk_builder().sdk_matches(sdk, abis):
+        command = [os.sys.executable, PORT/'build_sdk.py', '--ndk', ndk, '--output', sdk]
+        for abi in abis:
+            command += ['--abi', abi]
+        run(command)
     audio_spec=importlib.util.spec_from_file_location('ofe_audio_builder',EXTENSIONS/'SDL_Mixer/Android/build_android.py')
     audio_builder=importlib.util.module_from_spec(audio_spec);audio_spec.loader.exec_module(audio_builder)
     audio_sources=audio_builder.prepare(args.audio_sources.resolve())

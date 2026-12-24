@@ -7,9 +7,8 @@
   <!-- Run before the existing publisher creates the combined ToInstall archive. -->
   <Target Name="PackageFindTheWayIOS" BeforeTargets="PackageFindTheWayAndroid" AfterTargets="Build"
           Condition="'$(FindTheWayPackageIOS)'=='true' and '$(Configuration)'=='Run_Only Unicode' and '$(DesignTimeBuild)'!='true'">
-    <Error Condition="!Exists('$(FindTheWayIOSArtifacts)\manifest.json')"
-           Text="iOS core artifacts are not prepared. Build on Mac, set FindTheWayIOSArtifacts, or explicitly use /p:FindTheWayPackageIOS=false." />
+
     <Exec WorkingDirectory="$(ProjectDir)" EnvironmentVariables="FusionRoot=$(FusionRoot)"
-          Command="&quot;$(FindTheWayPython)&quot; &quot;$(MSBuildThisFileDirectory)..\..\_Script\FindTheWayIOS.py&quot; --artifacts &quot;$(FindTheWayIOSArtifacts)&quot; --install" />
+          Command="&quot;$(FindTheWayPython)&quot; &quot;$(MSBuildThisFileDirectory)..\..\_Script\FindTheWayIOS.py&quot; --artifacts &quot;$(FindTheWayIOSArtifacts)&quot; --install --fetch-missing" />
   </Target>
 </Project>

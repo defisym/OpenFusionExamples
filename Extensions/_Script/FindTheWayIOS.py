@@ -205,6 +205,7 @@ def stage(bundle: Path, root: Path, fusion_root: Path | None = None) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--artifacts', type=Path, required=True)
+    parser.add_argument('--fetch-missing', action='store_true', help='Resolve a missing or stale native core through GitHub Actions')
     parser.add_argument('--install', action='store_true', help='Install into FusionRoot/Data/Runtime/iPhone')
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument('--verify-only', action='store_true',
@@ -213,6 +214,14 @@ def main() -> None:
                         help='Record hashes after completing Mac build/export/Runtime validation')
     args = parser.parse_args()
     bundle = args.artifacts.resolve()
+    if args.fetch_missing:
+        try:
+            verify(bundle, EXTENSIONS)
+        except (OSError, ValueError, KeyError) as error:
+            print(f"Local FindTheWay iOS artifact unavailable: {error}", flush=True)
+            from NativeArtifacts import resolve
+            cache = Path(os.environ.get('LOCALAPPDATA', Path.home() / '.cache')) / 'OFE' / 'native-artifacts'
+            bundle = resolve('ftw', cache) / 'core'
     if not bundle.is_dir():
         parser.error('iOS artifact directory is missing; prepare it on Mac or explicitly disable iOS packaging')
     if args.verify_only:

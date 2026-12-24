@@ -1,0 +1,177 @@
+"""Resolve a configured native artifact from local cache or GitHub Actions."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+SCRIPT = Path(__file__).resolve()
+ROOT = SCRIPT.parents[2]
+CONFIG = json.loads(SCRIPT.with_suffix(".json").read_text(encoding="utf-8"))
+MANIFEST = "artifact-manifest.json"
+
+
+def run(*args: str) -> str:
+    return subprocess.check_output(args, cwd=ROOT, encoding="utf-8").strip()
+
+
+def fingerprint(component: str) -> str:
+    recipe = CONFIG["components"][component]
+    records = run("git", "ls-files", "--stage", "-z", "--", *recipe["inputs"]).split("\0")
+    files = {}
+    for record in filter(None, records):
+        index, name = record.split("\t", 1)
+        mode, revision, stage = index.split()
+        if stage != "0":
+            raise ValueError(f"Unmerged source input: {name}")
+        files[name] = revision.encode() if mode == "160000" else None
+    # Include the workflow and resolver themselves in the build identity.
+    files[".github/workflows/" + CONFIG["workflow"]] = None
+    files[SCRIPT.relative_to(ROOT).as_posix()] = None
+    digest = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode())
+    for name, gitlink in sorted(files.items()):
+        digest.update(name.encode() + b"\0")
+        contents = gitlink if gitlink is not None else (ROOT / name).read_bytes()
+        if b"\0" not in contents:
+            contents = contents.replace(b"\r\n", b"\n")
+        digest.update(hashlib.sha256(contents).digest())
+    return digest.hexdigest()
+
+
+def file_hashes(folder: Path) -> dict[str, str]:
+    files = {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"Unexpected symlink in artifact: {path}")
+        if path.is_file() and path != folder / MANIFEST:
+            with path.open("rb") as stream:
+                digest = hashlib.sha256()
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+                files[path.relative_to(folder).as_posix()] = digest.hexdigest()
+    return files
+
+
+def verify(folder: Path, component: str, key: str) -> None:
+    metadata = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
+    files = file_hashes(folder)
+    if metadata != {"component": component, "fingerprint": key, "files": files}:
+        raise ValueError(f"Artifact identity or SHA-256 mismatch: {folder}")
+    if not set(CONFIG["components"][component]["required"]) <= files.keys():
+        raise ValueError(f"Missing configured payload: {folder}")
+
+
+def build(component: str, output: Path, expected: str, host: str) -> None:
+    if host != CONFIG["components"][component]["host"]:
+        raise ValueError(f"{component} requires a {CONFIG['components'][component]['host']} runner")
+    key = fingerprint(component)
+    if key != expected:
+        raise ValueError("CI checkout does not match the requested source fingerprint")
+    output.mkdir(parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory(prefix="ofe-native-build-") as temporary:
+        values = dict(python=sys.executable, work=temporary, output=str(output.resolve()))
+        command = [part.format_map(values) for part in CONFIG["components"][component]["command"]]
+        subprocess.run(command, cwd=ROOT, check=True)
+    metadata = {"component": component, "fingerprint": key, "files": file_hashes(output)}
+    (output / MANIFEST).write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    verify(output, component, key)
+
+
+def remote_artifact(name: str) -> dict | None:
+    data = json.loads(run("gh", "api", "--method", "GET",
+                          f"repos/{CONFIG['repository']}/actions/artifacts", "-f", f"name={name}"))
+    return next((item for item in data["artifacts"] if item["name"] == name and not item["expired"]), None)
+
+
+def dispatch(component: str, key: str) -> int:
+    repo, workflow = CONFIG["repository"], CONFIG["workflow"]
+    revision = run("git", "rev-parse", "HEAD")
+    run("gh", "api", "--silent", f"repos/{repo}/commits/{revision}")
+    request = uuid.uuid4().hex
+    run("gh", "workflow", "run", workflow, "--repo", repo, "--ref", CONFIG["workflow_ref"],
+        "-f", f"component={component}", "-f", "host=" + CONFIG["components"][component]["host"],
+        "-f", f"revision={revision}", "-f", f"fingerprint={key}",
+        "-f", f"request={request}")
+    print(f"Waiting for {component} native build at {revision[:12]}", flush=True)
+    deadline = time.monotonic() + 95 * 60
+    run_id = None
+    while time.monotonic() < deadline:
+        if run_id is None:
+            runs = json.loads(run("gh", "run", "list", "--repo", repo, "--workflow", workflow,
+                                  "--event", "workflow_dispatch", "--json", "databaseId,displayTitle"))
+            run_id = next((item["databaseId"] for item in runs if item["displayTitle"] == f"Native {request}"), None)
+        if run_id is not None:
+            current = json.loads(run("gh", "run", "view", str(run_id), "--repo", repo,
+                                     "--json", "status,conclusion,url"))
+            if current["status"] == "completed":
+                if current["conclusion"] != "success":
+                    raise RuntimeError(f"native build {current['conclusion']}: {current['url']}")
+                return run_id
+        time.sleep(10)
+    raise TimeoutError(f"Timed out waiting for native build ({request})")
+
+
+def resolve(component: str, cache: Path) -> Path:
+    key = fingerprint(component)
+    name = f"native-{component}-{key}"
+    destination = cache / name
+    try:
+        verify(destination, component, key)
+        return destination
+    except (OSError, ValueError):
+        pass
+
+    try:
+        artifact = remote_artifact(name)
+    except FileNotFoundError as error:
+        raise RuntimeError("Install GitHub CLI and authenticate with gh auth login to fetch native artifacts") from error
+    if artifact is None:
+        run_id = dispatch(component, key)
+    else:
+        run_id = artifact["workflow_run"]["id"]
+
+    # Publish only after the download is complete and the payload has been verified.
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".native-download-", dir=cache) as temporary:
+        stage = Path(temporary) / "artifact"
+        run("gh", "run", "download", str(run_id), "--repo", CONFIG["repository"],
+            "--name", name, "--dir", str(stage))
+        verify(stage, component, key)
+        if destination.exists():
+            try:
+                verify(destination, component, key)
+                return destination
+            except (OSError, ValueError):
+                destination.rename(cache / f".invalid-{name}-{uuid.uuid4().hex}")
+        try:
+            stage.rename(destination)
+        except OSError:
+            verify(destination, component, key)
+    return destination
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("component", choices=CONFIG["components"])
+    parser.add_argument("--build", type=Path)
+    parser.add_argument("--expect")
+    parser.add_argument("--host", choices=("macos", "linux"))
+    parser.add_argument("--cache", type=Path, default=Path(os.environ.get("LOCALAPPDATA", Path.home() / ".cache")) / "OFE" / "native-artifacts")
+    args = parser.parse_args()
+    if args.build:
+        if not args.expect or not args.host:
+            parser.error("--build requires --expect and --host")
+        build(args.component, args.build, args.expect, args.host)
+    else:
+        print(resolve(args.component, args.cache))
+
+
+if __name__ == "__main__":
+    main()
