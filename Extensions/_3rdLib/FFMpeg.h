@@ -15,10 +15,17 @@
 
 #pragma warning(disable : 4819)
 
+#include <cmath>
+#include <limits>
 #include <map>
 #include <string>
+#include <string_view>
 #include <format>
 #include <thread>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <mutex>
 #include <functional>
 #include <inttypes.h>
 
@@ -27,7 +34,15 @@
 #include "PacketQueue.h"
 
 #include "HoldHelper.h"
-#include "GeneralDefinition.h"
+#include "ArithmeticUtilities.h"
+#include "StringUtilities.h"
+#include "StringConversion.h"
+#include <climits>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <stdexcept>
+#include <vector>
 
 // FFMpeg
 extern "C" {
@@ -37,6 +52,7 @@ extern "C" {
 #include <libavutil/opt.h>
 #include <libavutil/time.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/mem.h>
 
 #include <libswscale/swscale.h>
 #include <libswresample/swresample.h>
@@ -85,6 +101,8 @@ constexpr auto ATEMPO_DEFAULT = 1.0f;
 constexpr auto ATEMPO_MAX = 32.0f;
 #endif
 
+// Custom IO working buffer
+
 // Probe
 constexpr auto PROBE_SIZE = 32 * 4096;
 
@@ -111,12 +129,13 @@ constexpr auto FFMpegException_DecodeFailed = -3;
 constexpr auto FFMpegException_HWDecodeFailed = -4;
 constexpr auto FFMpegException_FilterInitFailed = -5;
 
-struct FFMpegException final :std::exception {
+struct FFMpegException final :std::runtime_error {
 	int _flag = 0;
+    int avError = 0; // Native cause, independent of the player error category in _flag.
     bool inputFailed = false;
 
-    static FFMpegException InputFailure() {
-        auto error = FFMpegException(FFMpegException_InitFailed);
+    static FFMpegException InputFailure(int cause = 0) {
+        auto error = FFMpegException(FFMpegException_InitFailed, cause);
         error.inputFailed = true;
         return error;
     }
@@ -138,7 +157,8 @@ struct FFMpegException final :std::exception {
         }
 	}
 
-	explicit FFMpegException(const int flag) :std::exception(GetInfo(flag)), _flag(flag) {}
+    explicit FFMpegException(int flag, int cause = 0)
+        : std::runtime_error(GetInfo(flag)), _flag(flag), avError(cause) {}
 };
 
 #ifdef _DEBUG
@@ -223,7 +243,7 @@ class FFMpegOptions {
 	}
 
 public:
-	DWORD flag = FFMpegFlag_Default;
+	uint32_t flag = FFMpegFlag_Default;
 	std::string videoCodecName;
 	std::string audioCodecName;
     int threadCount = 0;
