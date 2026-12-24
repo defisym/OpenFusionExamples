@@ -66,7 +66,7 @@ def build(sources, build_root: Path, cmake: Path, ndk: Path | None, abis, jobs=4
     if ninja is None and os.name=='nt' and cmake.with_name('ninja.exe').is_file(): ninja=cmake.with_name('ninja.exe')
     for abi in abis:
         directory=build_root/abi
-        command=[cmake,'-S',PORT/'cpp','-B',directory,'-DCMAKE_BUILD_TYPE=Release',
+        command=[cmake,'-S',PORT/'cpp','-B',directory,'-DCMAKE_BUILD_TYPE=Release','-DCMAKE_POLICY_VERSION_MINIMUM=3.5',
             '-DOFE_SDL_SOURCE='+str(sources['SDL2']),'-DOFE_MIXERX_SOURCE='+str(sources['MixerX']),
             '-DOFE_SOUNDTOUCH_SOURCE='+str(sources['SoundTouch'])]
         if os.environ.get('OFE_ENCRYPT_ROOT'):

@@ -16,6 +16,21 @@ Split PR commits by functional logic, C++ core changes first and platform
 integration last. See the baseline for shared component, naming and directory
 requirements and configuration-driven RunOnly publishing.
 
+# Mobile native artifacts for Windows publishing
+
+Use the configured artifact resolver in `_Script/NativeArtifacts.py` when
+wiring a migrated plugin into Windows RunOnly. Verify local artifacts first.
+On a miss, fetch and verify the matching Actions artifact. Dispatch a hosted
+build only when neither copy exists, and wait for verification before packaging.
+Register producer inputs, the build command and required outputs in
+`_Script/NativeArtifacts.json`.
+
+A verified macOS Actions producer can replace the physical Mac for native
+compilation and artifact handoff. FFmpeg uses the hosted producer for its iOS
+device/simulator framework. Validate each new producer through Windows
+packaging before depending on it for releases. Fusion export, app signing and
+device testing are separate verification steps.
+
 # Android runtime and Windows helper synchronization
 
 For every Android extension/runtime update, and changes to the Windows object
