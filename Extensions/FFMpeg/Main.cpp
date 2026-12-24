@@ -234,7 +234,7 @@ short WINAPI DLLExport Action_SetPositionWithFlag(LPRDATA rdPtr, long param1, lo
 
 	SetPositionGeneral(rdPtr, msRaw, flag);
     // true if goto target position
-    rdPtr->bPositionSet = !(flag & SeekFlag_NoGoto);
+    rdPtr->bPositionSet = !(SeekFlagBits(flag) & SeekFlag_NoGoto);
 
 	return 0;
 }
@@ -311,8 +311,7 @@ short WINAPI DLLExport Action_SetHWDevice(LPRDATA rdPtr, long param1, long param
 
 	rdPtr->hwDeviceType = FFMpeg::get_hwDeviceTypeByName(deviceName);
 
-    // auto managed
-    rdPtr->bCopyToTexture &= CopyToTextureValid(rdPtr, rdPtr->hwDeviceType);
+    UpdateHardwareDecode(rdPtr);
 
 	return 0;
 }
@@ -322,7 +321,7 @@ short WINAPI DLLExport Action_SetCopyToTexture(LPRDATA rdPtr, long param1, long 
     
     // auto managed
     if (rdPtr->bCopyToTexture) { rdPtr->hwDeviceType = AV_HWDEVICE_TYPE_D3D11VA; }
-    rdPtr->bCopyToTexture &= CopyToTextureValid(rdPtr, rdPtr->hwDeviceType);
+    UpdateHardwareDecode(rdPtr);
 
     return 0;
 }
@@ -347,13 +346,12 @@ short WINAPI DLLExport Action_Stretch(LPRDATA rdPtr, long param1, long param2) {
 
 short WINAPI DLLExport Action_SetAudioTempo(LPRDATA rdPtr, long param1, long param2) {
 	float atempo = GetFloatParam(rdPtr);
-	
-	rdPtr->atempo = atempo;
 
 	if (rdPtr->pFFMpeg != nullptr) {
-		rdPtr->pFFMpeg->set_audioTempo(rdPtr->atempo);
-		rdPtr->atempo = rdPtr->pFFMpeg->get_audioTempo();
+		if (rdPtr->pFFMpeg->set_audioTempo(atempo) < 0) return 0;
+		atempo = rdPtr->pFFMpeg->get_audioTempo();
 	}
+	rdPtr->atempo = atempo;
 
 	return 0;
 }
@@ -416,11 +414,9 @@ long WINAPI DLLExport Expression_GetVolume(LPRDATA rdPtr, long param1) {
 long WINAPI DLLExport Expression_GetCurrentVideoFramePointer(LPRDATA rdPtr, long param1) {
 	bool bWantHWA = (bool)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
 
-	if (!rdPtr->bOpen) {
-		return 0;
-	}
-
-	return ReturnVideoFrame(rdPtr, bWantHWA, rdPtr->pDisplaySf, rdPtr->pReturnSf);
+    const auto surface = CurrentVideoSurface(rdPtr);
+    if (!surface || !surface->IsValid()) return 0;
+    return ReturnVideoFrame(rdPtr, bWantHWA, surface, rdPtr->pReturnSf);
 }
 
 long WINAPI DLLExport Expression_GetGrabbedVideoFramePointer(LPRDATA rdPtr,long param1) {
@@ -433,7 +429,7 @@ long WINAPI DLLExport Expression_GetGrabbedVideoFramePointer(LPRDATA rdPtr,long 
 
     rdPtr->pCopyAdapter->InitTexture(rdPtr->pGrabbedFrame,
          rdPtr->pFFMpeg->get_width(), rdPtr->pFFMpeg->get_height());
-	if (!BlitVideoFrame(rdPtr, ms, rdPtr->pGrabbedFrame)) return 0;
+    if (!BlitVideoFrame(rdPtr, ms, rdPtr->pGrabbedFrame)) return 0;
 	//__SavetoClipBoard(rdPtr->pGrabbedFrame);
 
 	return ReturnVideoFrame(rdPtr, bWantHWA, rdPtr->pGrabbedFrame, rdPtr->pReturnSf);

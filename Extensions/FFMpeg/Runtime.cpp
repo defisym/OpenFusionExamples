@@ -102,6 +102,7 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 
 	rdPtr->volume = 100;
 
+	rdPtr->playback = nullptr;
 	rdPtr->pFFMpeg = nullptr;
 	rdPtr->pPreviousTimer = new Timer;
 
@@ -121,8 +122,7 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
     rdPtr->bCopyToTexture = edPtr->bCopyToTexture;
     rdPtr->bSharedHardWareDevice = edPtr->bSharedHardWareDevice;
 
-    // update copy to texture flag
-    rdPtr->bCopyToTexture &= CopyToTextureValid(rdPtr, rdPtr->hwDeviceType);
+    UpdateHardwareDecode(rdPtr);
 
 	rdPtr->pVideoOverrideCodecName = new std::string;
 	rdPtr->pAudioOverrideCodecName = new std::string;
@@ -269,7 +269,8 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
 
 		// update audio pause
 		// only update state, pts is not updated
-		rdPtr->pFFMpeg->set_pause(!rdPtr->bPlay, rdPtr->bPlayStateUpdated);
+        if (rdPtr->pFFMpeg->get_pause() == rdPtr->bPlay)
+            rdPtr->pFFMpeg->set_pause(!rdPtr->bPlay, rdPtr->bPlayStateUpdated);
 
         // flag should be cancel when pause
         if (!rdPtr->bPlay && rdPtr->bPlayStateUpdated) {
@@ -287,10 +288,7 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
         if (VideoSingleFrame(rdPtr)) { break; }
         if (rdPtr->bPositionSet) { rdPtr->bPositionSet = false; break; }
 
-		rdPtr->pFFMpeg->get_nextFrame([&] (const unsigned char* pData, const int stride, const int height) {
-            rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, pData, stride, height);
-			ReDisplay(rdPtr);
-			});
+		NextVideoFrame(rdPtr);
 
 		if (rdPtr->pFFMpeg->get_finishState()) {
 			CallEvent(ON_FINISH);
@@ -344,7 +342,8 @@ short WINAPI DLLExport DisplayRunObject(LPRDATA rdPtr)
    If you return REFLAG_DISPLAY in HandleRunObject this routine will run.
 */
 
-	if (rdPtr->pDisplaySf != nullptr && rdPtr->pDisplaySf->IsValid()) {
+    const auto surface = CurrentVideoSurface(rdPtr);
+    if (surface && surface->IsValid()) {
         // handle ResetDisplay
         if (!GetVideoPlayState(rdPtr) && rdPtr->bResetDisplay) { return 0; }
         rdPtr->bResetDisplay = false;
@@ -361,9 +360,9 @@ short WINAPI DLLExport DisplayRunObject(LPRDATA rdPtr)
 		// Hot spot (transform center)
 		POINT point = { 0, 0 };
 
-		rdPtr->pDisplaySf->BlitEx(*ps, (float)screenX, (float)screenY,
+		surface->BlitEx(*ps, (float)screenX, (float)screenY,
 			rdPtr->rc.rcScaleX, rdPtr->rc.rcScaleY, 0, 0,
-			rdPtr->pDisplaySf->GetWidth(), rdPtr->pDisplaySf->GetHeight(), &point, rdPtr->rc.rcAngle,
+			surface->GetWidth(), surface->GetHeight(), &point, rdPtr->rc.rcAngle,
 			(rdPtr->rs.rsEffect & EFFECTFLAG_TRANSPARENT) ? BMODE_TRANSP : BMODE_OPAQUE,
 			BlitOp(rdPtr->rs.rsEffect & EFFECT_MASK),
 			rdPtr->rs.rsEffectParam, BLTF_ANTIA);

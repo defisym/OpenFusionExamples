@@ -5,13 +5,13 @@
 #include <functional>
 #include <limits>
 #include <string_view>
-
-#include "FFMpegAdapter.h"
-#include "CopyAdapter.h"
 #include "FFMpegAVIO.h"
 #include "Encryption/Core.h"
 #include "../_DeLib/EventFiles.h"
 #include "Encryption/KeyGen.h"
+
+#include "FFMpegAdapter.h"
+#include "CopyAdapter.h"
 
 #if OFE_FFMPEG_LEGACY_CACHE
 // -----------------------------
@@ -37,6 +37,7 @@ inline void UpdateScale(LPRDATA rdPtr, int width, int height) {
 }
 
 inline void ReDisplay(LPRDATA rdPtr) {
+    if (!rdPtr->pFFMpeg) return;
 	if (rdPtr->pDisplaySf != nullptr && rdPtr->pDisplaySf->IsValid()) {
 		//callRunTimeFunction(rdPtr, RFUNCTION_REDRAW, 0, 0);
 		rdPtr->bChanged = true;
@@ -54,25 +55,28 @@ inline void ReDisplay(LPRDATA rdPtr) {
 
 inline bool BlitVideoFrame(LPRDATA rdPtr, size_t ms, const LPSURFACE& pSf) {
     if (!rdPtr->pFFMpeg) return false;
-
-    auto copied = false;
-    const auto result = rdPtr->pFFMpeg->get_videoFrame(ms, rdPtr->bAccurateSeek,
+    bool copied = false;
+    const int result = rdPtr->pFFMpeg->get_videoFrame(ms, rdPtr->bAccurateSeek,
         [&] (const unsigned char* pData, const int stride, const int height) {
             if (rdPtr->pFFMpeg->get_copyToTextureState()) { rdPtr->pFFMpeg->gpu_wait(); }
 
             copied = rdPtr->pCopyAdapter->CopyTexture(pSf, pData, stride, height);
             if (copied) ReDisplay(rdPtr);
         });
-
     return result >= 0 && copied;
+}
+
+inline bool PresentVideoFrame(LPRDATA rdPtr, const unsigned char* data, int stride, int height) {
+    if (!rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, data, stride, height)) return false;
+    ReDisplay(rdPtr);
+    return true;
 }
 
 inline void NextVideoFrame(LPRDATA rdPtr) {
     if (rdPtr->pFFMpeg == nullptr) { return; }
 
-	rdPtr->pFFMpeg->get_nextFrame([&](const unsigned char* pData, const int stride, const int height) {
-        rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, pData, stride, height);
-		ReDisplay(rdPtr);
+	rdPtr->playback->get_nextFrame([&](const unsigned char* pData, const int stride, const int height) {
+        PresentVideoFrame(rdPtr, pData, stride, height);
 		});
 }
 
@@ -111,7 +115,15 @@ inline long ReturnVideoFrame(LPRDATA rdPtr, bool bWantHWA, const LPSURFACE& pSrc
 // -----------------------------
 
 inline bool VideoSingleFrame(LPRDATA rdPtr) {
-    return rdPtr->pFFMpeg->get_videoFrameCount() == 1;
+    return rdPtr->pFFMpeg->isSingleFrame();
+}
+
+inline FrameDataCallBack OpeningFrameCallback(LPRDATA rdPtr) {
+    return [rdPtr](const unsigned char* pData, int stride, int height) {
+        if (rdPtr->pFFMpeg->get_copyToTextureState()) rdPtr->pFFMpeg->gpu_wait();
+        if (!PresentVideoFrame(rdPtr, pData, stride, height))
+            throw FFMpegException(FFMpegException_DecodeFailed);
+    };
 }
 
 // seek video to given position, return false on decode error
@@ -121,37 +133,12 @@ inline bool VideoSingleFrame(LPRDATA rdPtr) {
 inline bool SetPositionGeneral(LPRDATA rdPtr, int ms, int flags = SeekFlags) {
     if (!rdPtr->bOpen) { return true; }
 
-    // add protection for minus position
-    ms = (std::max)(ms, 0);
-
-    // in case of only one frame, aka static picture, only use goto
-    // as seek for picture won't reset the context and cannot decode next time
-    const auto bSingleFrame = VideoSingleFrame(rdPtr);
-
-    int response = 0;
-
-    //auto pos = rdPtr->pFFMpeg->get_videoPosition();
-    if (!bSingleFrame) { response = rdPtr->pFFMpeg->set_videoPosition(ms, flags); }
-    if (response < 0) { return false; }
-
-    const bool bGoto = rdPtr->bAccurateSeek && (flags & AVSEEK_FLAG_BYTE) != AVSEEK_FLAG_BYTE;
-    if (!(bGoto || bSingleFrame) || flags & SeekFlag_NoGoto) { return true; }
-    response = rdPtr->pFFMpeg->goto_videoPosition(ms,
-        [&] (const unsigned char* pData, const int stride, const int height) {
-            // to avoid green screen at start
-            if (rdPtr->pFFMpeg->get_copyToTextureState()) { rdPtr->pFFMpeg->gpu_wait(); }
-
-            rdPtr->pCopyAdapter->CopyTexture(rdPtr->pDisplaySf, pData, stride, height);
-            ReDisplay(rdPtr);
-        });
-    if (response < 0) { return false; }
-
-    // revert
-    if (ms != 0 || flags & SeekFlag_NoRevert) { return true; }
-    if (!bSingleFrame) { response = rdPtr->pFFMpeg->set_videoPosition(ms, flags); }
-    if (response < 0) { return false; }
-
-    return true;
+    try {
+        return rdPtr->playback->seek(ms, flags, rdPtr->bAccurateSeek,
+            OpeningFrameCallback(rdPtr)) >= 0;
+    } catch (const FFMpegException&) {
+        return false;
+    }
 }
 
 inline bool GetVideoPlayState(LPRDATA rdPtr) {
@@ -202,7 +189,8 @@ inline Encryption* LoadMemVideo(LPRDATA rdPtr, const std::wstring& filePath, con
 #endif
 
 inline void CloseGeneral(LPRDATA rdPtr) {
-	delete rdPtr->pFFMpeg;
+	delete rdPtr->playback;
+	rdPtr->playback = nullptr;
 	rdPtr->pFFMpeg = nullptr;
 
 #if OFE_FFMPEG_LEGACY_CACHE
@@ -216,10 +204,14 @@ inline void CloseGeneral(LPRDATA rdPtr) {
 	*rdPtr->pFilePath = L"";
 }
 
-// each time update AVHWDeviceType 
-// should call this function to verify support
-inline bool CopyToTextureValid(LPRDATA rdPtr, const AVHWDeviceType type) {
-    return FFMpegAdapterSupport(type) && CopyAdapterSupport(rdPtr, type);
+// Fusion only requests hardware decoding when it can display the texture directly.
+inline void UpdateHardwareDecode(LPRDATA rdPtr) {
+    const auto type = rdPtr->hwDeviceType;
+    if (rdPtr->bCopyToTexture && type == AV_HWDEVICE_TYPE_D3D11VA
+        && FFMpegAdapterSupport(type) && CopyAdapterSupport(rdPtr, type)) return;
+
+    rdPtr->bCopyToTexture = false;
+    rdPtr->hwDeviceType = AV_HWDEVICE_TYPE_NONE;
 }
 
 inline FFMpegOptions GetOptions(LPRDATA rdPtr) {
@@ -229,10 +221,10 @@ inline FFMpegOptions GetOptions(LPRDATA rdPtr) {
     // ForceNoAudio if audio interface init failed
     if (!rdPtr->pData->pAI->IsInitialized()) { opt.flag |= FFMpegFlag_ForceNoAudio; }
     if (rdPtr->bForceNoAudio) { opt.flag |= FFMpegFlag_ForceNoAudio; }
-    // bCopyToTexture is updated by CopyToTextureValid each time updated
-    // won't be true if FFMpegAdapter and CopyAdapter not supported
-    if (rdPtr->bCopyToTexture) { opt.flag |= FFMpegFlag_CopyToTexture; }
-    if (rdPtr->bSharedHardWareDevice) { opt.flag |= FFMpegFlag_SharedHardWareDevice; }
+    if (rdPtr->bCopyToTexture) {
+        opt.flag |= FFMpegFlag_CopyToTexture;
+        if (rdPtr->bSharedHardWareDevice) { opt.flag |= FFMpegFlag_SharedHardWareDevice; }
+    }
 
 	opt.videoCodecName = *rdPtr->pVideoOverrideCodecName;
 	opt.audioCodecName = *rdPtr->pAudioOverrideCodecName;
@@ -241,6 +233,9 @@ inline FFMpegOptions GetOptions(LPRDATA rdPtr) {
 
 	return opt;
 }
+
+inline void HandleOpenFailure(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key,
+    const FFMpegOptions& opt, size_t ms);
 
 // Fusion can pass a pointer as a signed decimal integer. Only complete
 // decimal arguments designate memory, never a numeric prefix of a path/key.
@@ -297,7 +292,7 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 				}();
 
 			if (bUrl) {
-				rdPtr->pFFMpeg = new FFMpeg(ofe::files::localPath(filePath), opt);
+				rdPtr->playback = new FFMpegPlayback(ofe::files::localPath(filePath), opt);
 				break;
 			}
 
@@ -306,13 +301,13 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 
 			if (address && sz) {
 				auto pData = reinterpret_cast<uint8_t*>(address);
-				rdPtr->pFFMpeg = new FFMpeg(pData, sz, opt);
+				rdPtr->playback = new FFMpegPlayback(pData, sz, opt);
 				break;
 			}
 
 			// Unencrypted file
 			if (StrEmpty(key.c_str())) {
-				rdPtr->pFFMpeg = new FFMpeg(ofe::files::localPath(filePath), opt);
+				rdPtr->playback = new FFMpegPlayback(ofe::files::localPath(filePath), opt);
 				break;
 			}
 
@@ -321,7 +316,7 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 				rdPtr->pEncrypt = LoadMemVideo(rdPtr, filePath, key);
 				if (!rdPtr->pEncrypt) throw FFMpegException::InputFailure();
 
-				rdPtr->pFFMpeg = new FFMpeg(rdPtr->pEncrypt->GetOutputData(), rdPtr->pEncrypt->GetOutputDataLength(), opt);
+				rdPtr->playback = new FFMpegPlayback(rdPtr->pEncrypt->GetOutputData(), rdPtr->pEncrypt->GetOutputDataLength(), opt);
 				break;
 			}
 #endif
@@ -339,8 +334,9 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 				throw FFMpegException::InputFailure();
 			}
 
-			rdPtr->pFFMpeg = new FFMpeg(filePath, inputOptions);
+			rdPtr->playback = new FFMpegPlayback(filePath, inputOptions);
 		} while (false);
+        rdPtr->pFFMpeg = &rdPtr->playback->decoder();
 
 		// update state
 		rdPtr->bOpen = true;
@@ -349,18 +345,17 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 		rdPtr->bPlayStateUpdated = true;
 
         // update copy adapter
-        UpdateCopyAdapter(rdPtr->pCopyAdapter, rdPtr, rdPtr->pFFMpeg->get_hwDeviceType());
+        UpdateCopyAdapter(rdPtr->pCopyAdapter, rdPtr, rdPtr->pFFMpeg->get_copyToTextureState()
+            ? rdPtr->pFFMpeg->get_hwDeviceType() : AV_HWDEVICE_TYPE_NONE);
 
 		// update display
         UpdateScale(rdPtr, rdPtr->pFFMpeg->get_width(), rdPtr->pFFMpeg->get_height());
         rdPtr->pCopyAdapter->InitTexture(rdPtr->pDisplaySf,
             rdPtr->pFFMpeg->get_width(), rdPtr->pFFMpeg->get_height());
 		
-        // display first valid frame
-        if (!SetPositionGeneral(rdPtr, static_cast<int>(ms))) {
-            // failed to display first frame, which indicates error
+        if (rdPtr->playback->open(static_cast<int>(ms), rdPtr->bAccurateSeek,
+            OpeningFrameCallback(rdPtr)) < 0)
             throw FFMpegException(FFMpegException_DecodeFailed);
-        }
 
 		// update FFMpeg
 		// audio pause is updated in handle routine, in case event cost a long time
@@ -375,18 +370,32 @@ inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key
 		ReDisplay(rdPtr);
 	}
     catch (const FFMpegException& error) {
-        CloseGeneral(rdPtr);
-
-        if (!error.inputFailed) {
-            auto retry = opt;
-            if (retry.TryNextDecoder()) {
-                OpenGeneral(rdPtr, filePath, key, retry, ms);
-                return;
-            }
+        if (error.inputFailed) {
+            CloseGeneral(rdPtr);
+            ReportOpenFailure(rdPtr, filePath);
+            return;
         }
 
-        ReportOpenFailure(rdPtr, filePath);
+        HandleOpenFailure(rdPtr, filePath, key, opt, ms);
     }
+}
+
+inline void HandleOpenFailure(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key,
+    const FFMpegOptions& opt, size_t ms) {
+    CloseGeneral(rdPtr);
+
+    auto retry = opt;
+    if (retry.TryNextDecoder()) {
+        OpenGeneral(rdPtr, filePath, key, retry, ms);
+        return;
+    }
+
+    ReportOpenFailure(rdPtr, filePath);
+}
+
+// A successful open has already delivered the first picture.
+inline LPSURFACE CurrentVideoSurface(LPRDATA rdPtr) {
+    return rdPtr->bOpen ? rdPtr->pDisplaySf : nullptr;
 }
 
 #if OFE_FFMPEG_LEGACY_CACHE

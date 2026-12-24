@@ -174,8 +174,8 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Set Thread Count", IDMN_ACTION_STC
         MENUITEM "Set Override Codec", IDMN_ACTION_SOC
-        MENUITEM "Set Hardware Decode Device", IDMN_ACTION_SHDE
-        MENUITEM "Set Copy To Texture", IDMN_ACTION_SCTT
+        //MENUITEM "Set Hardware Decode Device", IDMN_ACTION_SHDE
+        //MENUITEM "Set Copy To Texture", IDMN_ACTION_SCTT
         MENUITEM SEPARATOR
         MENUITEM "Cache Video",             IDMN_ACTION_CACHEV
         MENUITEM "Erase Cached Video",      IDMN_ACTION_ERASEV
@@ -342,8 +342,8 @@ IDS_PROP_FORCENOAUDIO_CHECK_INFO       "Don't play audio and sync with external 
 IDS_PROP_HWDECODE_SHARED_HARDWARE_DEVICE_CHECK			"Shared Hardware Device"
 IDS_PROP_HWDECODE_SHARED_HARDWARE_DEVICE_CHECK_INFO   	"All instances with the same hardware device type will share the same hardware device.\nMinimize the memory usage."
 
-IDS_PROP_HWDECODE_COPY_TO_TEXTURE_CHECK         "Copy To Texture"
-IDS_PROP_HWDECODE_COPY_TO_TEXTURE_CHECK_INFO    "Copy hardware decode result to texture directly instead of convert to bitmap first.\nHardware device will be forced to D3D11VA to match Fusion runtime."
+IDS_PROP_HWDECODE_COPY_TO_TEXTURE_CHECK         "Enable Hardware Decoding"
+IDS_PROP_HWDECODE_COPY_TO_TEXTURE_CHECK_INFO    "Use the platform hardware decoder when available.\nDisable to use software decoding."
 
 END
 
