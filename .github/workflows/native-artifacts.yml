@@ -44,9 +44,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install Android NDK r28c
+      - name: Set up Android command-line tools and NDK r28c
         if: inputs.host == 'linux'
-        run: sdkmanager 'ndk;28.2.13676358'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;28.2.13676358'
       - name: Build and record artifact hashes
         env:
           COMPONENT: ${{ inputs.component }}

@@ -123,6 +123,8 @@ def package(sdk, ndk, cmake, output, abis, build_root, audio_sources, audio_cach
     print('Published:', output)
 
 if __name__ == '__main__':
+    from NativeArtifacts import use_system_proxy
+    use_system_proxy()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ffmpeg-sdk', type=Path, default=Path(os.environ.get('OFE_FFMPEG_ROOT', str(EXTENSIONS/'_3rdLib/FFmpeg-sdk-Android'))))
     parser.add_argument('--ndk', type=Path)

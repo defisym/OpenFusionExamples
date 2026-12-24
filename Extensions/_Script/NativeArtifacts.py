@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import uuid
+import urllib.request
 
 SCRIPT = Path(__file__).resolve()
 ROOT = SCRIPT.parents[2]
@@ -18,7 +19,19 @@ CONFIG = json.loads(SCRIPT.with_suffix(".json").read_text(encoding="utf-8"))
 MANIFEST = "artifact-manifest.json"
 
 
+def use_system_proxy() -> None:
+    """Expose the Windows proxy to programs such as gh that read environment variables."""
+    if os.name != "nt":
+        return
+    proxies = urllib.request.getproxies_registry()
+    for scheme in ("http", "https"):
+        if proxies.get(scheme):
+            os.environ.setdefault(scheme.upper() + "_PROXY", proxies[scheme])
+
+
 def run(*args: str) -> str:
+    if args[0] == "gh":
+        use_system_proxy()
     return subprocess.check_output(args, cwd=ROOT, encoding="utf-8").strip()
 
 
