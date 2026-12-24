@@ -248,6 +248,7 @@ public:
 	std::string audioCodecName;
     int threadCount = 0;
     AVPixelFormat outputFormat = PIXEL_FORMAT;
+    std::shared_ptr<const FFMpegDevice> device;
 
 	ofe::avio::Factory createInput;
 	FFMpegOptions() = default;
@@ -454,6 +455,9 @@ private:
 	double totalTime = 0;
 	int64_t totalTimeInMs = 0;
 	int64_t totalDuration = 0;
+    double timelineOriginSeconds = 0.0;
+
+    std::atomic_bool interruptVideo{false};
 
     int64_t frameCount = 0;
 
@@ -561,40 +565,45 @@ public:
     }
 
 private:
+    const FFMpegDevice& decoderDevice() const {
+        static const FFMpegDevice standard;
+        return options.device ? *options.device : standard;
+    }
+
     // update hardware device context to hw_device_ctx
     inline int hw_updateDeviceContext(const AVHWDeviceType type) {
-        if (!bSharedHardWareDevice) {
-            return av_hwdevice_ctx_create(&hw_device_ctx, type,
-                nullptr, nullptr, 0);
-        }
+        // The independent preview decoder shares this player's device.
+        if (hw_device_ctx) return 0;
 
-        if (sharedHardwareDevice.contains(type)) {
-            hw_device_ctx = av_buffer_ref(sharedHardwareDevice[type]);
-
-            return 0;
-        }
-        else {
-            int err = 0;
-            if ((err = av_hwdevice_ctx_create(&hw_device_ctx, type,
-                nullptr, nullptr, 0)) < 0) {
-                return err;
+        const auto& device = decoderDevice();
+        const bool share = bSharedHardWareDevice && device.Shareable();
+        if (share) {
+            const auto it = sharedHardwareDevice.find(type);
+            if (it != sharedHardwareDevice.end()) {
+                hw_device_ctx = av_buffer_ref(it->second);
+                return hw_device_ctx ? 0 : AVERROR(ENOMEM);
             }
-
-            sharedHardwareDevice[type] = av_buffer_ref(hw_device_ctx);
-
-            return 0;
         }
+
+        const int ret = device.Create(&hw_device_ctx, type);
+        if (ret < 0) return ret;
+        if (!hw_getDeviceContext()) return AVERROR(EINVAL);
+
+        if (share) {
+            auto* shared = av_buffer_ref(hw_device_ctx);
+            if (!shared) return AVERROR(ENOMEM);
+            sharedHardwareDevice[type] = shared;
+        }
+        return 0;
     }
-    
+
     inline int hw_initDecoderDeviceContext(AVCodecContext* pCodecContext, const AVHWDeviceType type) {
-        int err = 0;
-        if ((err = hw_updateDeviceContext(type)) < 0) {
-            return err;
-        }
+        const int ret = hw_updateDeviceContext(type);
+        if (ret < 0) return ret;
 
-		pCodecContext->hw_device_ctx = av_buffer_ref(hw_device_ctx);
-
-		return 0;
+        pCodecContext->hw_device_ctx = av_buffer_ref(hw_device_ctx);
+        if (!pCodecContext->hw_device_ctx) return AVERROR(ENOMEM);
+        return decoderDevice().ConfigureDecoder(pCodecContext);
 	}
 #endif
 
@@ -763,30 +772,17 @@ private:
 	}
 #endif //  AUDIO_TEMPO
 
-    // Probe through AVIO so the same stage works with memory and streaming readers.
-    // FFmpeg retains probe bytes for avformat_open_input, including padding.
-    static inline const AVInputFormat* init_probe(AVIOContext* context) {
-        const AVInputFormat* format = nullptr;
-        return av_probe_input_buffer2(context, &format, "", nullptr, 0, 0) < 0 ? nullptr : format;
-    }
-
 	// from file
-	static inline bool init_formatContext(AVFormatContext** ppFormatContext, const std::wstring& filePath,
-		const AVInputFormat* fmt = nullptr) {
-		return init_formatContext(ppFormatContext, to_byte_string(filePath, CP_UTF8).c_str(), fmt);
-	}
-	// from file
-	static inline bool init_formatContext(AVFormatContext** ppFormatContext, const char* pFilePath,
+    inline int init_formatContext(AVFormatContext** ppFormatContext, const char* pFilePath,
 		const AVInputFormat* fmt = nullptr) {
 		*ppFormatContext = avformat_alloc_context();
-		if (!*ppFormatContext) { return false; }
-		
-		// convert to UTF-8 to avoid crash in some versions
-		if (avformat_open_input(ppFormatContext, pFilePath, fmt, nullptr) != 0) {
-			return false;
-		}
+        if (!*ppFormatContext) return AVERROR(ENOMEM);
 
-		return true;
+        (*ppFormatContext)->interrupt_callback = { [](void* opaque) -> int {
+            return static_cast<FFMpeg*>(opaque)->interruptVideo.load();
+        }, this };
+
+        return avformat_open_input(ppFormatContext, pFilePath, fmt, nullptr);
 	}
 
     int init_formatContext(AVFormatContext** format, ofe::avio::Context& owner,
@@ -795,32 +791,39 @@ private:
         const auto result = ofe::avio::open(options.createInput, io);
         if (result < 0) return result;
 
-        if (!fmt) fmt = init_probe(io.get());
-        if (!fmt) return AVERROR_INVALIDDATA;
-
         *format = avformat_alloc_context();
         if (!*format) return AVERROR(ENOMEM);
 
-        (*format)->iformat = fmt;
         (*format)->pb = io.get();
         (*format)->flags |= AVFMT_FLAG_CUSTOM_IO;
 
+        // With no format hint avformat probes through the custom IO.
         const auto status = avformat_open_input(format, nullptr, fmt, nullptr);
         if (status >= 0) owner = std::move(io);
 
         return status;
     }
 
+    // FFmpeg may register a hardware-only decoder before a software decoder.
+    static const AVCodec* findSoftwareDecoder(AVCodecID id) {
+        const auto* preferred = avcodec_find_decoder(id);
+        if (!preferred || !(preferred->capabilities & AV_CODEC_CAP_HARDWARE)) return preferred;
+
+        void* it = nullptr;
+        while (const auto* codec = av_codec_iterate(&it)) {
+            if (codec->id != id || !av_codec_is_decoder(codec)) continue;
+            if (codec->capabilities & (AV_CODEC_CAP_HARDWARE | AV_CODEC_CAP_EXPERIMENTAL)) continue;
+            return codec;
+        }
+        return nullptr;
+    }
+
 	// init the given AVCodecContext by pVCodec, which must be valid before calling this
     inline int init_videoCodecContext(AVCodecContext** ppVCodecContext, AVCodecCtxOpaque* pOpaque = nullptr) {
 		*ppVCodecContext = avcodec_alloc_context3(pVCodec);
-		if (!*ppVCodecContext) {
-			return FFMpegException_InitFailed;
-		}
-
-		if (avcodec_parameters_to_context(*ppVCodecContext, pVCodecParameters) < 0) {
-			return FFMpegException_InitFailed;
-		}
+        if (!*ppVCodecContext) return AVERROR(ENOMEM);
+        if (const int ret = avcodec_parameters_to_context(*ppVCodecContext, pVCodecParameters); ret < 0)
+            return ret;
 
         (*ppVCodecContext)->opaque = pOpaque;
         (*ppVCodecContext)->thread_count = options.threadCount;
@@ -845,61 +848,54 @@ private:
 				return AV_PIX_FMT_NONE;
 				};
 
-			if (hw_initDecoderDeviceContext((*ppVCodecContext), hw_type) < 0) {
-				//throw FFMpegException_HWInitFailed;
-				bHWDecode = false;
-			}
+            if (const int ret = hw_initDecoderDeviceContext(*ppVCodecContext, hw_type); ret < 0)
+                return ret;
 		}
 #endif
 
-		if (avcodec_open2(*ppVCodecContext, pVCodec, nullptr) < 0) {
-			return FFMpegException_InitFailed;
-		}
-
-		if ((*ppVCodecContext)->pix_fmt == AV_PIX_FMT_NONE) {
-			return FFMpegException_InitFailed;
-		}
-
-		return 0;
+        return avcodec_open2(*ppVCodecContext, pVCodec, nullptr);
 	}
+
+    inline int init_streamInfo() {
+        pFormatContext->probesize = PROBE_SIZE;
+
+        const int ret = avformat_find_stream_info(pFormatContext, nullptr);
+        if (ret < 0) return ret;
+
+        timelineOriginSeconds = pFormatContext->start_time == AV_NOPTS_VALUE ? 0.0
+            : pFormatContext->start_time / static_cast<double>(AV_TIME_BASE);
+
+        video_stream_index = av_find_best_stream(pFormatContext, AVMEDIA_TYPE_VIDEO, -1, -1, &pVCodec, 0);
+        return video_stream_index < 0 ? video_stream_index : 0;
+    }
 
 	// init FFMpeg
 	inline int init_general() {
 #pragma region FFMpegInit
-		// find stream
-		pFormatContext->probesize = PROBE_SIZE;
-
-		if (avformat_find_stream_info(pFormatContext, nullptr) < 0) {
-			throw FFMpegException::InputFailure();
-		}
-
 		//---------------------
 		// Video
 		//---------------------
 
 		// init video codec
-		video_stream_index = av_find_best_stream(pFormatContext, AVMEDIA_TYPE_VIDEO, -1, -1, &pVCodec, 0);
-		
-		if (video_stream_index < 0) {
-			throw FFMpegException::InputFailure();
-		}
-
 		pVideoStream = pFormatContext->streams[video_stream_index];
 		pVCodecParameters = pVideoStream->codecpar;
 		
-		if(options.VideoCodecValid()) {
-			pVCodec = options.pVideoCodec;
-		}
+        const bool overrideCodec = options.VideoCodecValid();
+        if (overrideCodec) pVCodec = options.pVideoCodec;
+        const AVCodec* const originalCodec = pVCodec;
 
 #ifdef HW_DECODE
         hw_type = static_cast<AVHWDeviceType>(options.flag & FFMpegFlag_HWDeviceMask);
 		bHWDecode = hw_type != AV_HWDEVICE_TYPE_NONE;
 
         if (bHWDecode) {
-            // update pixel format
+            if (!overrideCodec) pVCodec = decoderDevice().SelectDecoder(pVCodec, hw_type);
+            if (!pVCodec) return AVERROR_DECODER_NOT_FOUND;
             hw_pix_fmt = hw_getPixelFormat(pVCodec, hw_type);
 
             if (hw_pix_fmt == AV_PIX_FMT_NONE) {
+                // A different device cannot reuse the previous platform's decoder.
+                pVCodec = originalCodec;
                 // enum types to get a valid device
                 const auto hw_types = hw_getDeviceType();
 
@@ -931,11 +927,29 @@ private:
         }
 #endif
 
-        if (init_videoCodecContext(&pVCodecContext, &VCodecCtxQpaque) != 0) {
-            return FFMpegException_InitFailed;
+        if (!bHWDecode && !overrideCodec && (pVCodec->capabilities & AV_CODEC_CAP_HARDWARE)) {
+            pVCodec = findSoftwareDecoder(pVCodecParameters->codec_id);
+            if (!pVCodec) return AVERROR_DECODER_NOT_FOUND;
         }
 
-        // will create default adapter if not support or in software mode
+        if (const int ret = init_videoCodecContext(&pVCodecContext, &VCodecCtxQpaque); ret < 0) {
+            if (!bHWDecode) return ret;
+            avcodec_free_context(&pVCodecContext);
+            av_buffer_unref(&hw_device_ctx);
+            bHWDecode = bCopyToTexture = false;
+            hw_type = AV_HWDEVICE_TYPE_NONE;
+            hw_pix_fmt = VCodecCtxQpaque.hw_pix_fmt = AV_PIX_FMT_NONE;
+            // Keep an explicit software decoder. Never retry a hardware-only codec as software.
+            pVCodec = originalCodec;
+            if (pVCodec->capabilities & AV_CODEC_CAP_HARDWARE) {
+                pVCodec = findSoftwareDecoder(pVCodecParameters->codec_id);
+                if (!pVCodec) return AVERROR_DECODER_NOT_FOUND;
+            }
+
+            if (const int retry = init_videoCodecContext(&pVCodecContext, &VCodecCtxQpaque); retry < 0)
+                return retry;
+        }
+
         pAdapter = FFMpegAdapterFactory(hw_type, hw_getDeviceContext());
         VCodecCtxQpaque.hTextureCtx = pAdapter->AllocContext();
 
@@ -953,7 +967,6 @@ private:
 		}
 
 		if (audio_stream_index < 0) {
-			//throw FFMpegException_InitFailed;
 			bNoAudio = true;
 		}
 
@@ -966,49 +979,43 @@ private:
 			}
 
 			pACodecContext = avcodec_alloc_context3(pACodec);
-			if (!pACodecContext) {
-				return FFMpegException_InitFailed;
-			}
-
-			if (avcodec_parameters_to_context(pACodecContext, pACodecParameters) < 0) {
-				return FFMpegException_InitFailed;
-			}
-
-			if (avcodec_open2(pACodecContext, pACodec, nullptr) < 0) {
-				return FFMpegException_InitFailed;
-			}
+            if (!pACodecContext) return AVERROR(ENOMEM);
+            if (const int ret = avcodec_parameters_to_context(pACodecContext, pACodecParameters); ret < 0)
+                return ret;
+            if (const int ret = avcodec_open2(pACodecContext, pACodec, nullptr); ret < 0)
+                return ret;
 		}		
 
 		// init others
 		pVFrame = av_frame_alloc();
-		if (!pVFrame) { return FFMpegException_InitFailed; }
+		if (!pVFrame) { return AVERROR(ENOMEM); }
 
 		pAFrame = av_frame_alloc();
-		if (!pAFrame) { return FFMpegException_InitFailed; }
+		if (!pAFrame) { return AVERROR(ENOMEM); }
 
 		pVLastFrame = av_frame_alloc();
-		if (!pVLastFrame) { return FFMpegException_InitFailed; }
+		if (!pVLastFrame) { return AVERROR(ENOMEM); }
 
 #ifdef AUDIO_TEMPO
 		pAFilterFrame = av_frame_alloc();
-		if (!pAFilterFrame) { return FFMpegException_InitFailed; }
+		if (!pAFilterFrame) { return AVERROR(ENOMEM); }
 #endif //  AUDIO_TEMPO
 
 #ifdef HW_DECODE
 		if (bHWDecode) {
 			pSWFrame = av_frame_alloc();
-			if (!pSWFrame) { return FFMpegException_InitFailed; }
+			if (!pSWFrame) { return AVERROR(ENOMEM); }
 		}
 #endif // HW_DECODE
 
 		pPacket = av_packet_alloc();
-		if (!pPacket) { return FFMpegException_InitFailed; }
+		if (!pPacket) { return AVERROR(ENOMEM); }
 
 		pVPacket = av_packet_alloc();
-		if (!pVPacket) { return FFMpegException_InitFailed; }
+		if (!pVPacket) { return AVERROR(ENOMEM); }
 
 		pAPacket = av_packet_alloc();
-		if (!pAPacket) { return FFMpegException_InitFailed; }
+		if (!pAPacket) { return AVERROR(ENOMEM); }
 
 		// https://www.appsloveworld.com/cplus/100/107/finding-duration-number-of-frames-of-webm-using-ffmpeg-libavformat
 		if (pVideoStream->duration != AV_NOPTS_VALUE) {
@@ -1031,7 +1038,7 @@ private:
 						: static_cast<int64_t>(round(totalTime * 1000));
 
         frameCount = pVideoStream->nb_frames;
-        if (frameCount == 0
+        if (frameCount == 0 && totalDuration != INT64_MAX
             && pVideoStream->avg_frame_rate.num != 0 && pVideoStream->avg_frame_rate.den != 0) {
             frameCount = static_cast<int64_t>(totalTime * av_q2d(pVideoStream->avg_frame_rate));
         }
@@ -1782,41 +1789,46 @@ private:
 		return response;
 	}
 
-    // A completed delegate ensures ~FFMpeg also runs if initialization throws.
-    explicit FFMpeg(const FFMpegOptions& opt) : options(opt) {}
-    static FFMpegOptions memoryOptions(unsigned char* data, size_t size, const FFMpegOptions& opt) {
-        auto result = opt;
-        result.createInput = ofe::avio::fromMemory(data, size);
-        return result;
-    }
+private:
+    // Only construction translates native errors into playback exceptions.
+    void finishInitialization(int result) {
+        if (result < 0) throw FFMpegException::InputFailure(result);
 
+        result = init_streamInfo();
+        if (result < 0) throw FFMpegException::InputFailure(result);
+
+        result = init_general();
+        if (result < 0) throw FFMpegException(FFMpegException_InitFailed, result);
+    }
+    FFMpeg() = default;
 public:
-    // Options may supply a custom input; otherwise use FFmpeg's file/URL protocols.
-    explicit FFMpeg(const std::wstring& filePath, const FFMpegOptions& opt = FFMpegOptions())
-        : FFMpeg(opt) {
-        try {
-            bool opened = false;
-            if (options.createInput) {
-                opened = init_formatContext(&pFormatContext, playbackIO) >= 0;
-            } else {
-                opened = init_formatContext(&pFormatContext, filePath);
-            }
-            if (!opened) throw FFMpegException::InputFailure();
-            if (const auto result = init_general(); result != 0) throw FFMpegException(result);
-        } catch (const FFMpegException&) {
-            throw;
-        } catch (...) {
-            throw FFMpegException(FFMpegException_InitFailed);
-        }
+    FFMpeg(const FFMpeg&) = delete;
+    FFMpeg& operator=(const FFMpeg&) = delete;
+    //Load from file
+	explicit FFMpeg(const std::string& filePath, const FFMpegOptions& opt = FFMpegOptions()) : FFMpeg() {
+        options = opt;
+        finishInitialization(options.createInput
+            ? init_formatContext(&pFormatContext, playbackIO)
+            : init_formatContext(&pFormatContext, filePath.c_str()));
     }
 
-    // Retain the original memory entry point; it now sets the input option.
-    FFMpeg(unsigned char* pBuffer, const size_t bfSz, const FFMpegOptions& opt = FFMpegOptions())
-        : FFMpeg(std::wstring{}, memoryOptions(pBuffer, bfSz, opt)) {
+    explicit FFMpeg(const std::wstring& filePath, const FFMpegOptions& opt = FFMpegOptions())
+        : FFMpeg(to_byte_string(filePath, CP_UTF8), opt) {}
+
+	//Load from memory
+	//https://blog.csdn.net/leixiaohua1020/article/details/12980423
+	FFMpeg(unsigned char* pBuffer, const size_t bfSz, const FFMpegOptions& opt = FFMpegOptions()) : FFMpeg() {
+        if (!pBuffer || !bfSz) throw FFMpegException::InputFailure(AVERROR(EINVAL));
+
+        options = opt;
         borrowedMemory = pBuffer;
+        options.createInput = ofe::avio::fromMemory(pBuffer, bfSz);
+        finishInitialization(init_formatContext(&pFormatContext, playbackIO));
     }
 
 	~FFMpeg() {
+        interruptVideo = true;
+
 		bExit = true;
 
 		//Wait for callback finish
@@ -1860,7 +1872,10 @@ public:
 
 		sws_freeContext(swsContext);
 		swr_free(&swrContext);
+        av_channel_layout_uninit(&targetChannelLayout);
 
+        // Delegated construction also runs this destructor when opening/probing
+        // or codec initialization fails before the adaptor factory is reached.
         if (pAdapter) {
             pAdapter->FreeContext(VCodecCtxQpaque.hTextureCtx);
             pAdapter->FreeContext(VGetCodecCtxQpaque.hTextureCtx);
@@ -1935,7 +1950,7 @@ public:
 	// Video info
 	// ------------------------------------
 
-    inline const uint8_t* get_memBufSrc() const {
+	inline const uint8_t* get_memBufSrc() const {
         return borrowedMemory;
     }
 
@@ -2146,22 +2161,18 @@ public:
 	// get video frame of given time stamp
 	inline int get_videoFrame(const size_t ms, const bool bAccurateSeek, const FrameDataCallBack& callBack) {
 		// update context
-        if (!pSeekFormatContext) {
-            if (options.createInput) {
-                const auto result = init_formatContext(&pSeekFormatContext, previewIO, pFormatContext->iformat);
-                if (result < 0) return result;
-            } else if (!init_formatContext(&pSeekFormatContext, pFormatContext->url, pFormatContext->iformat)) {
-                return FFMpegException_InitFailed;
-            }
+		if (!pSeekFormatContext) {
+            const auto result = options.createInput
+                ? init_formatContext(&pSeekFormatContext, previewIO, pFormatContext->iformat)
+                : init_formatContext(&pSeekFormatContext, pFormatContext->url, pFormatContext->iformat);
+            if (result < 0) return result;
         }
 
-        if (!pVGetCodecContext ) {
-            // force to share context
-            const auto sharedHardWareDeviceHelper = HoldHelper{ &bSharedHardWareDevice };
-            bSharedHardWareDevice = true;
-
-            if (init_videoCodecContext(&pVGetCodecContext, &VGetCodecCtxQpaque) != 0) {
-                return FFMpegException_InitFailed;
+        if (!pVGetCodecContext) {
+            VGetCodecCtxQpaque.hw_pix_fmt = VCodecCtxQpaque.hw_pix_fmt;
+            if (const int ret = init_videoCodecContext(&pVGetCodecContext, &VGetCodecCtxQpaque); ret < 0) {
+                avcodec_free_context(&pVGetCodecContext);
+                return ret;
             }
 		}
 
@@ -2170,7 +2181,6 @@ public:
         }
 
         // copy opaque context
-        VGetCodecCtxQpaque.hw_pix_fmt = VCodecCtxQpaque.hw_pix_fmt;
         pAdapter->CopyContext(VCodecCtxQpaque.hTextureCtx, VGetCodecCtxQpaque.hTextureCtx);
 
 		int response = seekFrame(pSeekFormatContext, video_stream_index, ms);

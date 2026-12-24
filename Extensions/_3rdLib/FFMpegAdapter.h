@@ -21,6 +21,18 @@ struct AVCodecCtxOpaque {
     TextureContextHandle hTextureCtx = nullptr;
 };
 
+// Device setup precedes avcodec_open2. Rendering adapters use the opened device.
+struct FFMpegDevice {
+    virtual ~FFMpegDevice() = default;
+    // Shared devices must be interchangeable for the same AVHWDeviceType.
+    virtual bool Shareable() const { return true; }
+    virtual const AVCodec* SelectDecoder(const AVCodec* codec, AVHWDeviceType) const { return codec; }
+    virtual int Create(AVBufferRef** device, AVHWDeviceType type) const {
+        return av_hwdevice_ctx_create(device, type, nullptr, nullptr, 0);
+    }
+    virtual int ConfigureDecoder(AVCodecContext*) const { return 0; }
+};
+
 struct FFMpegAdapter {
     AVHWDeviceContext* pHWDCtx = nullptr;
 
