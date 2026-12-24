@@ -297,9 +297,6 @@ class FFMpeg {
 	bool bLoop = false;
 	bool bPause = true;	// used in audio
 
-	double pausePts = 0;
-	double unPausePts = 0;
-
 	std::atomic_bool bReadFinish{false};
 	bool bVideoFinish = false;
 	bool bAudioFinish = false;
@@ -323,7 +320,6 @@ class FFMpeg {
 	double audioClock = 0;
 	double videoClock = 0;
 
-	double frameTimer = -1;
 	double frameLastPts = 0;
 	double frameLastDelay = 40e-3;
 
@@ -388,8 +384,9 @@ private:
 	AVFrame* pAFilterFrame = nullptr;
 #endif //  AUDIO_TEMPO
 
-	float atempo = -1;
-	double tempoTimer = 0.0;
+	float atempo = ATEMPO_DEFAULT;
+    double externalPosition = 0.0;
+    double externalTimer = 0.0;
 
 	const AVCodec* pVCodec = nullptr;
 	AVCodecParameters* pVCodecParameters = nullptr;
@@ -1585,20 +1582,10 @@ private:
         return nominal * (1.0 + 0.5 * frame->repeat_pict);
     }
 
-	inline double get_externalClock() {
-		const auto curTime = get_curTime();
-		const auto pausedTime = get_pausedTime();
-		
-		// reset frameTimer with an extimate time		
-		if (NearlyEqualDBL(frameTimer, -1.0)) {
-			frameTimer = curTime - videoPts;
-			tempoTimer = curTime;
-		}
-
-		const auto timeTempo = curTime - pausedTime - tempoTimer;
-
-		return (tempoTimer - frameTimer) + timeTempo * static_cast<double>(this->atempo);
-	}
+	inline double get_externalClock() const {
+        if (externalTimer == 0) return externalPosition;
+        return externalPosition + (bPause ? 0.0 : (get_curTime() - externalTimer) * atempo);
+    }
 
     inline double get_audioClock() const {
         if (!pAudioStream) return audioClock;
@@ -1617,6 +1604,35 @@ private:
         return bAudioFinish && audio_buf_index >= audio_buf_size;
     }
 
+    // Called with audioLock held. Reading the master never changes the clock origin.
+    double get_masterClock() const {
+#ifdef _EXTERNAL_CLOCK_SYNC
+        return get_externalClock();
+#else
+        if (bNoAudio) return get_externalClock();
+        const double audio = get_audioClock();
+        if (!audioState.clockEnded()) return audio;
+        if (audio < audioOutputClock) return audio;
+        return get_externalClock();
+#endif
+    }
+
+    // The last submitted PCM keeps its original tempo across pause and speed changes.
+    void anchorAudioEnd() {
+        externalPosition = audioOutputClock;
+        externalTimer = audioCallbackStartTimer
+            + (audioOutputClock - audioCallbackStartPts) / audioCallbackTempo;
+    }
+
+    void rebaseExternalClock() {
+        if (audioState.clockEnded() && get_audioClock() < audioOutputClock) {
+            anchorAudioEnd();
+            return;
+        }
+        externalPosition = get_externalClock();
+        externalTimer = get_curTime();
+    }
+
 	inline SyncState get_syncState() {
 		auto delay = videoPts - frameLastPts;
 
@@ -1627,13 +1643,7 @@ private:
 		frameLastPts = videoPts;
 		frameLastDelay = delay;
 
-#ifdef _EXTERNAL_CLOCK_SYNC
-		auto syncClock = get_externalClock();
-#else
-		auto syncClock = !bNoAudio
-			? get_audioClock()
-			: get_externalClock();
-#endif
+        const auto syncClock = get_masterClock();
 
 		const auto diff = videoPts - syncClock;
 
@@ -1659,18 +1669,20 @@ private:
 	}
 
 	inline void reset_sync(const double targetPts = 0) {
-		videoPts = targetPts;
+        externalPosition = targetPts;
+        externalTimer = get_curTime();
+        videoPts = targetPts;
 		audioPts = targetPts;
 
 		videoClock = targetPts;
 		audioClock = targetPts;
 
-		frameTimer = -1;
-		frameLastPts = 0;
+		frameLastPts = targetPts;
 		frameLastDelay = 40e-3;
 
-		reset_pausePts();
-		audioCallbackStartPts = 0;
+        audioOutputClock = audioCallbackStartPts = targetPts;
+        audioCallbackTempo = atempo;
+        audioCallbackStartTimer = get_curTime();
 	}
 
 	inline void reset_finishState() {
@@ -1822,28 +1834,17 @@ public:
 	}
 
 	inline void set_pause(const bool bPause, const bool bUpdatePts = true) {
-		this->bPause = bPause;
-		if (!bUpdatePts) { return; }
-
-		if (bPause) {
-			pausePts = get_curTime();
-		}
-		else {
-			unPausePts = get_curTime();
-		}
-	}
-
-	inline double get_pausedTime(bool bReset = true) {
-		const auto pausedTime = unPausePts - pausePts;
-		reset_pausePts();
-
-		return pausedTime;
-	}
-
-	inline void reset_pausePts() {
-		pausePts = 0;
-		unPausePts = 0;
-	}
+        std::lock_guard lockHelper(audioLock);
+        if (this->bPause == bPause) return;
+        if (bUpdatePts) {
+            audioCallbackStartPts = get_audioClock();
+            audioCallbackStartTimer = get_curTime();
+            rebaseExternalClock();
+        } else if (externalTimer == 0) {
+            externalTimer = get_curTime();
+        }
+        this->bPause = bPause;
+    }
 
 	// ------------------------------------
 	// Play control
@@ -2134,6 +2135,26 @@ public:
         if (updated) callBack(presented, stride, height);
         return response;
     }
+    bool has_audio() const { return !bNoAudio; }
+    bool audio_finished() {
+        std::lock_guard lockHelper(audioLock);
+        return bNoAudio || audioDrained();
+    }
+    bool playback_finished() {
+        std::lock_guard lockHelper(audioLock);
+        if (!bFinish) return false;
+        if (bNoAudio)
+            return totalTimeInMs == INT64_MAX || get_externalClock() * 1000.0 >= totalTimeInMs;
+        if (!audioDrained()) return false;
+        if (get_audioClock() < audioOutputClock) return false;
+        // When audio ends first, the external clock runs through the last picture.
+        return get_masterClock() >= videoClock;
+    }
+    double get_playbackClock() {
+        std::lock_guard lockHelper(audioLock);
+        return get_masterClock() * 1000.0;
+    }
+
 	// ------------------------------------
 	// Volume
 	// ------------------------------------
@@ -2175,6 +2196,7 @@ public:
             if (result < 0) return result;
             installAudioFilters(next);
         }
+        rebaseExternalClock();
         atempo = newTempo;
 #else
         atempo = ATEMPO_DEFAULT;
@@ -2217,6 +2239,12 @@ public:
 				// If error, output silence.
                 if (response < 0) {
                     audio_buf_size = audio_buf_index = 0;
+#ifndef _EXTERNAL_CLOCK_SYNC
+                    if (audioDrained()) {
+                        audioState.finishClock();
+                        anchorAudioEnd();
+                    }
+#endif
                     return requested - len;
                 }
 				else {
