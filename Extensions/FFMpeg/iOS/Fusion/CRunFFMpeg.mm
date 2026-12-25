@@ -22,6 +22,7 @@
     CBitmap *_bitmap;
     NSData *_shown;
     NSString *_name;
+    NSURL *_fileGrant;
     int _width, _height, _volume;
     float _tempo;
     BOOL _stretch, _autoplay, _cache, _playing, _finished, _hidden, _suspended;
@@ -50,7 +51,11 @@
     return cache;
 }
 - (void)closePlayer {
+    // The decoder can reopen its input for previews or hardware fallback.
+    // Relinquish the security scope only after all player-owned reads finish.
     [_player release]; _player = nil;
+    [_fileGrant stopAccessingSecurityScopedResource];
+    [_fileGrant release]; _fileGrant = nil;
     [_shown release]; _shown = nil;
     [_image release]; _image = nil;
     [_bitmap release]; _bitmap = nil;
@@ -70,20 +75,61 @@
     ho->hoImgHeight = _stretch ? _height : _player.height;
     ho->hoImgXSpot = ho->hoImgYSpot = 0;
 }
+- (void)openFileURL:(NSURL *)url password:(NSString *)password position:(int)ms error:(NSError **)error {
+    if (!url.isFileURL || !url.path.length) {
+        if (error) *error = [NSError errorWithDomain:@"OFE.FFMpeg" code:1
+            userInfo:@{NSLocalizedDescriptionKey:@"Invalid video file URL"}];
+        return;
+    }
+    // An ordinary sandbox file may not need a grant. Try its readable path
+    // even if startAccessing returns NO; never fall back to a full NSData read.
+    if ([url startAccessingSecurityScopedResource]) _fileGrant = [url retain];
+    NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    NSError *coordinationError = nil;
+    __block NSError *openError = nil;
+    [coordinator coordinateReadingItemAtURL:url options:0 error:&coordinationError
+        byAccessor:^(NSURL *readableURL) {
+            // Use the URL resolved by the provider; keep the original grant
+            // alive while the existing native path reader and preview run.
+            _player = [[OFEVideoPlayer alloc] initWithPath:readableURL.path data:nil
+                password:password options:_options position:MAX(0, ms) error:&openError];
+        }];
+    [coordinator release];
+    if (coordinationError) {
+        [_player release]; _player = nil;
+    }
+    if (error) *error = coordinationError ?: openError;
+}
 - (void)open:(NSString *)name password:(NSString *)password position:(int)ms {
     [self closePlayer];
     NSString *newName = [name copy];
     [_name release]; _name = newName ?: @"";
     password = password ?: @"";
-    NSString *local = ofe::apple::localPath(rh->rhApp, _name);
-    NSString *path = local ?: _name;
-    BOOL stream = [_name containsString:@"://"] && ![NSURL URLWithString:_name].isFileURL;
-    BOOL direct = !_cache && (local || (stream && !password.length));
     NSError *error = nil;
-    NSData *data = direct ? nil : [self resource:_name password:(_cache ? password : @"") error:&error];
-    if (data || direct) _player = [[OFEVideoPlayer alloc] initWithPath:path data:data
-        password:(_cache ? @"" : password) options:_options
-        position:MAX(0, ms) error:&error];
+    NSData *cached = _cache ? [self cache][@[_name, password]] : nil;
+    NSString *local = ofe::apple::localPath(rh->rhApp, _name);
+    NSURL *url = [NSURL URLWithString:_name];
+    const BOOL providerPath = _name.isAbsolutePath && [_name containsString:@"File Provider Storage"];
+    const BOOL external = url.isFileURL || [_name hasPrefix:@"file://"] || providerPath;
+    const BOOL stream = [_name containsString:@"://"] && !external;
+    if (cached) {
+        // The Cache action has already read/decrypted this resource.
+        _player = [[OFEVideoPlayer alloc] initWithPath:_name data:cached password:@""
+            options:_options position:MAX(0, ms) error:&error];
+    } else if (external) {
+        [self openFileURL:providerPath && !url.isFileURL ? [NSURL fileURLWithPath:_name] : url
+            password:password position:ms error:&error];
+    } else if (local || (!_cache && stream && !password.length)) {
+        // A normal readable file does not need to be materialized, even if
+        // Cache is enabled. Password-protected input uses the existing reader.
+        _player = [[OFEVideoPlayer alloc] initWithPath:local ?: _name data:nil password:password
+            options:_options position:MAX(0, ms) error:&error];
+    } else {
+        // Fusion embedded resources and the existing cached/remote input path.
+        NSData *data = [self resource:_name password:(_cache ? password : @"") error:&error];
+        if (data) _player = [[OFEVideoPlayer alloc] initWithPath:_name data:data
+            password:(_cache ? @"" : password) options:_options position:MAX(0, ms) error:&error];
+    }
     _playing = _autoplay;
     [_player setVolume:_volume];
     // The native initializer has prepared the first frame synchronously.
