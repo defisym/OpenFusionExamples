@@ -1,5 +1,6 @@
 // Compile the original Windows playback class, without JNI or the Android engine.
 #include "FFMpeg.h"
+#include "FFMpegMobileInput.h"
 #ifdef OFE_TEST_MEDIA_CRYPTO
 #include "../Android/cpp/CryptoReader.h"
 #endif
@@ -11,6 +12,22 @@ void check(bool ok, const char* message) { if (!ok) throw std::runtime_error(mes
 int main(int argc, char** argv) {
     check(argc >= 3, "video and delayed audio fixtures required");
     auto options = FFMpegOptions{};
+
+    for (const auto* path : {"video.mp4", "file:///video.mp4", "http://host/video.mp4",
+                             "https://host/video.mov?file=x.mp4", "https://host/video.mp4/segment",
+                             "https://host.mp4", "https://host/video.m3u8#clip.mp4"}) {
+        auto local = options;
+        ofe::mobile::configureNetworkInput(local, path);
+        check(local.demuxerOptions.empty(), "mobile policy changed a non-HTTPS-MP4 input");
+    }
+    {
+        auto mobile = options;
+        ofe::mobile::configureNetworkInput(mobile, "HTTPS://host/path/clip.Mp4?token=abc#t=1");
+        check(mobile.demuxerOptions.at("interleaved_read") == "0", "signed MP4 did not use file order");
+        mobile.demuxerOptions["interleaved_read"] = "1";
+        ofe::mobile::configureNetworkInput(mobile, "https://host/clip.mp4");
+        check(mobile.demuxerOptions.at("interleaved_read") == "1", "overrode explicit input option");
+    }
 
     {
         auto configured = options;

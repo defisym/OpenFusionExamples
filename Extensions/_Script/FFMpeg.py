@@ -64,7 +64,8 @@ def package(sdk, ndk, cmake, output, abis, build_root, audio_sources, audio_cach
         shutil.copytree(PORT/'cpp', stage/'Sources/FFMpeg/cpp')
         for name in ('FFMpeg.h', 'FFMpeg.cpp', 'FFMpegDefinition.h',
                      'FFMpegAdapter.h', 'FFMpegAdapter.cpp', 'FFMpegAdapterAndroid.h',
-                     'FFMpegAdapterAndroid.cpp', 'PacketQueue.h', 'FFMpegAVIO.h', 'FFMpegPlayback.h'):
+                     'FFMpegAdapterAndroid.cpp', 'PacketQueue.h', 'FFMpegAVIO.h', 'FFMpegPlayback.h',
+                     'FFMpegMobileInput.h'):
             copy(EXTENSIONS/'_3rdLib'/name, stage/'Sources/_3rdLib'/name)
         for name in ('HoldHelper.h', 'ArithmeticTraits.h', 'ArithmeticUtilities.h',
                      'StringTraits.h', 'StringUtilities.h', 'StringConversion.h'):
