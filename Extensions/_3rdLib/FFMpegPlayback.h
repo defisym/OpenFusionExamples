@@ -27,6 +27,14 @@ private:
     using OutputClock = std::function<double()>;
     OutputClock outputClock;
     double pictureEnd = 0;
+    // Owner-thread snapshot. Polling position must not wait for an audio
+    // producer that holds the decoder lock during a network read.
+    int64_t videoPositionMs = 0;
+
+    int repositioned(int result) {
+        if (result >= 0 && outputClock) videoPositionMs = core.get_videoPosition();
+        return result;
+    }
     // The owner presents frames. While it is away the decoder can retire a frame
     // only once a decoded successor is due on the same playback clock.
     // A future publishes the frame and propagates a decoder exception to the owner.
@@ -212,10 +220,10 @@ private:
             if (opening) lock.lock();
             if (result >= 0) {
                 using Action = FFMpeg::VideoAction;
-                double frameEnd = 0;
+                double framePts = 0;
                 const auto action = core.consumeVideoSlot(slot.frame, slot.timing, opening, openingNextClock,
                     [&](double pts, double master) {
-                        frameEnd = pts + slot.timing.duration;
+                        framePts = pts;
                         if (opening) {
                             openingNextClock = pts + slot.timing.duration;
                             // A frame covers [pts, pts + duration); the next frame owns the boundary.
@@ -244,8 +252,10 @@ private:
                         return Action::display;
                     });
                 if (action == Action::wait) return 0;
-                if (action == Action::display && outputClock)
-                    pictureEnd = frameEnd;
+                if (outputClock) {
+                    videoPositionMs = static_cast<int64_t>(framePts * 1000);
+                    if (action == Action::display) pictureEnd = framePts + slot.timing.duration;
+                }
                 if (action == Action::skip) {
                     queue.pop();
                     queue.fill(opening ? 1 : slotCount);
@@ -294,7 +304,7 @@ private:
             if (wasOpening) setOpening(false);
             const auto beforeCallback = generation;
             if (updated) callback(pixels, stride, height);
-            return rewind && generation == beforeCallback ? core.set_videoPosition(0, SeekFlags) : 0;
+            return rewind && generation == beforeCallback ? repositioned(core.set_videoPosition(0, SeekFlags)) : 0;
         }
         return 0;
     } catch (...) {
@@ -384,6 +394,10 @@ public:
         outputClock = std::move(clock);
     }
 
+    int64_t videoPosition() const {
+        return outputClock ? videoPositionMs : core.get_videoPosition();
+    }
+
     double playbackClock() {
         return outputClock ? outputClock() * 1000.0 : core.get_playbackClock();
     }
@@ -391,13 +405,13 @@ public:
         if (!ValidSeekFlags(flags)) return AVERROR(EINVAL);
         if (!videoWorker && opening) {
             // A direct seek can present the first picture before a worker exists.
-            return core.seek(ms, flags, accurate, [&](const unsigned char* data, int pitch, int rows) {
+            return repositioned(core.seek(ms, flags, accurate, [&](const unsigned char* data, int pitch, int rows) {
                 setOpening(false);
                 callback(data, pitch, rows);
-            });
+            }));
         }
         cancelVideoJobs();
-        const int result = core.seek(ms, flags, accurate, callback);
+        const int result = repositioned(core.seek(ms, flags, accurate, callback));
         if (result >= 0) pictureEnd = 0;
         return result;
     }
@@ -428,7 +442,7 @@ public:
             FFMpeg& core;
             ~ResumeAudio() { core.pauseForVideoPreroll(false); }
         } resume{core};
-        const int result = core.seek(0, AVSEEK_FLAG_BACKWARD, accurate, present);
+        const int result = repositioned(core.seek(0, AVSEEK_FLAG_BACKWARD, accurate, present));
         if (result >= 0) pictureEnd = 0;
         return result < 0 ? result : events | Looped;
     }
