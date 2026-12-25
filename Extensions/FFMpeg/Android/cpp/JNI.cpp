@@ -2,8 +2,7 @@
 #include "FFMpegPlayback.h"
 #include "FFMpegAdapterAndroid.h"
 #include "CopyAdapter.h"
-#include "AudioRuntime.h"
-#include <SDL_audio.h>
+#include "SDLBufferedPCM.h"
 #include <jni.h>
 #include <cstring>
 #include <memory>
@@ -28,11 +27,11 @@ struct Session {
     std::vector<uint8_t> pixels;
     int frameWidth = 0, frameHeight = 0;
     uint64_t client = 0;
-    void* pcm = nullptr;
+    std::unique_ptr<ofe::audio::SDLBufferedPCM> pcm;
     bool playing = false, suspended = false;
     float volume = 1;
     ~Session() {
-        if (pcm) OFEAudio_DestroyPCM(pcm);
+        pcm.reset();
         if (client) OFEAudio_Release(client);
         player.reset();
         // The registry and each temporary Session owner are released by JNI callers.
@@ -61,22 +60,30 @@ struct Session {
         if (!player->decoder().has_audio()) return;
         client = OFEAudio_Acquire();
         if (!client) throw std::runtime_error("Cannot acquire shared Mixer X output");
-        pcm = OFEAudio_CreatePullPCM([](void* user, void* bytes, int count) {
-            auto& self = *static_cast<Session*>(user);
-            self.player->decoder().audio_fillData(static_cast<uint8_t*>(bytes), count, std::memset,
-                [](void* dst, const void* src, size_t size, int volume) {
-                    SDL_MixAudioFormat(static_cast<uint8_t*>(dst), static_cast<const uint8_t*>(src),
-                        AUDIO_S16SYS, static_cast<Uint32>(size), volume);
-                });
-        }, this);
+        pcm = std::make_unique<ofe::audio::SDLBufferedPCM>(1024, 2,
+            [this](uint8_t* data, size_t frames) {
+                auto& decoder = player->decoder();
+                constexpr auto frameBytes = ofe::audio::SDLBufferedPCM::frameBytes;
+                const auto secondsPerFrame = decoder.get_audioTempo() / static_cast<double>(TARGET_SAMPLE_RATE);
+                const auto bytes = decoder.audio_fillData(data, static_cast<int>(frames * frameBytes),
+                    std::memset, [](void* dst, const void* src, size_t size, int) {
+                        std::memcpy(dst, src, size);
+                    });
+                return ofe::audio::PCMBuffer::FillResult{
+                    static_cast<size_t>(bytes) / frameBytes, secondsPerFrame, decoder.audio_finished()};
+            },
+            [this](ofe::audio::PCMBuffer::State state) noexcept {
+                player->setAudioBufferState(state.seconds, state.filling || state.frames != 0);
+            });
         state();
     }
     void state() {
         const bool running = playing && !suspended;
+        if (pcm && !running) pcm->pause();
         player->decoder().set_pause(!running);
-        player->decoder().set_sdl_volume(static_cast<int>(std::clamp(volume, 0.f, 1.f) * SDL_MIX_MAXVOLUME));
         if (!pcm) return;
-        OFEAudio_PCMState(pcm, running, 1, 1);
+        pcm->setVolume(static_cast<int>(std::clamp(volume, 0.f, 1.f) * SDL_MIX_MAXVOLUME));
+        if (running) pcm->resume();
         OFEAudio_SetSuspended(client, !running);
     }
 };
@@ -196,7 +203,7 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nStart)(JNIEnv* env, jclass, jlong id
         jlong ms, jboolean accurate) {
     try {
         auto session = get(id);
-        if (session->pcm) OFEAudio_PCMState(session->pcm, 0, 1, 1);
+        if (session->pcm) session->pcm->reset(std::max<jlong>(0, ms));
         session->frameWidth = session->frameHeight = 0;
         session->pixels.clear();
         auto create = [&](const FFMpegOptions& options) {
@@ -212,9 +219,13 @@ extern "C" JNIEXPORT jint JNICALL JNI_NAME(nNext)(JNIEnv* env, jclass, jlong id,
                                                     jboolean loop, jboolean accurate) {
     try {
         auto session = get(id);
+        if (session->pcm) session->pcm->rethrowError();
         const int events = session->player->tick(loop, accurate, session->frame());
         if (events < 0) throw FFMpegException(FFMpegException_DecodeFailed, events);
-        if ((events & FFMpegPlayback::Looped) && session->pcm) OFEAudio_PCMReset(session->pcm, 0);
+        if ((events & FFMpegPlayback::Looped) && session->pcm) {
+            session->pcm->reset(0);
+            session->state();
+        }
         return events;
     }
     catch (const std::exception& e) {
@@ -224,13 +235,13 @@ extern "C" JNIEXPORT jint JNICALL JNI_NAME(nNext)(JNIEnv* env, jclass, jlong id,
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_NAME(nSeek)(JNIEnv* env, jclass, jlong id, jlong ms, jint flags, jboolean accurate) {
     try { auto session = get(id);
-        if (session->pcm) OFEAudio_PCMState(session->pcm, 0, 1, 1);
+        if (session->pcm) session->pcm->pause();
         bool updated = false;
         const int result = session->player->seek(ms, flags, accurate, [&](auto data, int pitch, int rows) {
             session->frame()(data, pitch, rows);
             updated = true;
         });
-        if (result >= 0 && session->pcm) OFEAudio_PCMReset(session->pcm, std::max<jlong>(0, ms));
+        if (result >= 0 && session->pcm) session->pcm->reset(std::max<jlong>(0, ms));
         session->state();
         if (result < 0) throw FFMpegException(FFMpegException_DecodeFailed, result);
         return updated;
@@ -262,6 +273,7 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nState)(JNIEnv* env, jclass, jlong id
     jboolean suspended, jfloat volume, jdouble speed) {
     try {
         auto p = get(id);
+        if (p->pcm) p->pcm->pause();
         const int result = p->player->decoder().set_audioTempo(static_cast<float>(speed));
         p->playing = playing;
         p->suspended = suspended;
@@ -272,6 +284,6 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nState)(JNIEnv* env, jclass, jlong id
     catch (const std::exception& e) { fail(env, e.what()); }
 }
 extern "C" JNIEXPORT jdouble JNICALL JNI_NAME(nClock)(JNIEnv* env, jclass, jlong id) {
-    try { auto p = get(id); return p->player->decoder().get_playbackClock(); }
+    try { auto p = get(id); return (std::max)(0.0, p->player->playbackClock()); }
     catch (const std::exception& e) { fail(env, e.what()); return -1.; }
 }
