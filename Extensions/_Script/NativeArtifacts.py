@@ -57,7 +57,7 @@ def artifact_name(component: str, key: str) -> str:
     return f"{label}-{key[:16]}"
 
 
-def fingerprint(component: str) -> str:
+def fingerprint(component: str, resolver_source: bytes | None = None) -> str:
     recipe = CONFIG["components"][component]
     records = run("git", "ls-files", "--stage", "-z", "--", *recipe["inputs"]).split("\0")
     files = {}
@@ -70,11 +70,15 @@ def fingerprint(component: str) -> str:
     # Include the workflow and resolver themselves in the build identity.
     files[".github/workflows/" + CONFIG["workflow"]] = None
     files[".github/workflows/" + workflow_for(component)] = None
-    files[SCRIPT.relative_to(ROOT).as_posix()] = None
+    resolver = SCRIPT.relative_to(ROOT).as_posix()
+    files[resolver] = None
     digest = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode())
     for name, gitlink in sorted(files.items()):
         digest.update(name.encode() + b"\0")
-        contents = gitlink if gitlink is not None else (ROOT / name).read_bytes()
+        if name == resolver and resolver_source is not None:
+            contents = resolver_source
+        else:
+            contents = gitlink if gitlink is not None else (ROOT / name).read_bytes()
         if b"\0" not in contents:
             contents = contents.replace(b"\r\n", b"\n")
         digest.update(hashlib.sha256(contents).digest())
@@ -126,11 +130,54 @@ def remote_artifact(name: str) -> dict | None:
     return next((item for item in data["artifacts"] if item["name"] == name and not item["expired"]), None)
 
 
-def dispatch(component: str, key: str) -> int:
+def published_revision(component: str, ref: str) -> tuple[str, str] | None:
+    """Use a tracked Git commit only when its native build inputs match this checkout."""
+    import ast
+
+    revision = run("git", "rev-parse", "--verify", ref + "^{commit}")
+    recipe = CONFIG["components"][component]
+    resolver = SCRIPT.relative_to(ROOT).as_posix()
+    config = SCRIPT.with_suffix(".json").relative_to(ROOT).as_posix()
+    paths = list(dict.fromkeys([*recipe["inputs"], ".github/workflows/" + CONFIG["workflow"],
+                                ".github/workflows/" + workflow_for(component)]))
+    # On some components the broad source paths also cover the resolver.
+    if run("git", "diff", "--name-only", revision, "--", *paths, f":(exclude){resolver}", f":(exclude){config}"):
+        return None
+    if run("git", "ls-files", "--others", "--exclude-standard", "--", *paths):
+        return None
+
+    try:
+        published = json.loads(run("git", "show", f"{revision}:{config}"))
+        remote_source = subprocess.check_output(
+            ["git", "show", f"{revision}:{resolver}"], cwd=ROOT)
+    except subprocess.CalledProcessError:
+        return None
+    if (published.get("workflow") != CONFIG["workflow"]
+            or published.get("components", {}).get(component) != recipe):
+        return None
+
+    # Older runners hash this whole module. A local change to the client may
+    # reuse that legacy hash only if it leaves the producer and verifier intact.
+    client_functions = {"fingerprint", "published_revision", "dispatch", "resolve"}
+    def producer(source: bytes) -> list[str]:
+        return [ast.dump(node) for node in ast.parse(source).body
+                if not (isinstance(node, ast.FunctionDef) and node.name in client_functions)]
+
+    if producer(remote_source) != producer(SCRIPT.read_bytes()):
+        return None
+    return revision, fingerprint(component, resolver_source=remote_source)
+
+
+def dispatch(component: str, key: str, revision: str) -> int:
     repo, workflow = CONFIG["repository"], workflow_for(component)
     label = component_label(component)
-    revision = run("git", "rev-parse", "HEAD")
-    run("gh", "api", "--silent", f"repos/{repo}/commits/{revision}")
+    try:
+        run("gh", "api", "--silent", f"repos/{repo}/commits/{revision}")
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(
+            f"GitHub cannot verify native build commit {revision[:12]}. "
+            "Push the commit containing the native inputs, or check GitHub access."
+        ) from error
     request = uuid.uuid4().hex[:12]
     run("gh", "workflow", "run", workflow, "--repo", repo, "--ref", CONFIG["workflow_ref"],
         "-f", f"component={component}", "-f", "host=" + CONFIG["components"][component]["host"],
@@ -139,28 +186,57 @@ def dispatch(component: str, key: str) -> int:
     print(f"Waiting for {component} native build at {revision[:12]}", flush=True)
     deadline = time.monotonic() + 95 * 60
     run_id = None
+    consecutive_errors = 0
     while time.monotonic() < deadline:
-        if run_id is None:
-            runs = json.loads(run("gh", "run", "list", "--repo", repo, "--workflow", workflow,
-                                  "--event", "workflow_dispatch", "--json", "databaseId,displayTitle"))
-            run_id = next((item["databaseId"] for item in runs if item["displayTitle"] == f"{label} · request {request}"), None)
-        if run_id is not None:
-            current = json.loads(run("gh", "run", "view", str(run_id), "--repo", repo,
-                                     "--json", "status,conclusion,url"))
-            if current["status"] == "completed":
-                if current["conclusion"] != "success":
-                    raise RuntimeError(f"native build {current['conclusion']}: {current['url']}")
-                return run_id
+        try:
+            if run_id is None:
+                runs = json.loads(run("gh", "run", "list", "--repo", repo, "--workflow", workflow,
+                                      "--event", "workflow_dispatch", "--json", "databaseId,displayTitle"))
+                run_id = next((item["databaseId"] for item in runs if item["displayTitle"] == f"{label} · request {request}"), None)
+            if run_id is not None:
+                current = json.loads(run("gh", "run", "view", str(run_id), "--repo", repo,
+                                         "--json", "status,conclusion,url"))
+                if current["status"] == "completed":
+                    if current["conclusion"] != "success":
+                        raise RuntimeError(f"native build {current['conclusion']}: {current['url']}")
+                    return run_id
+            consecutive_errors = 0
+        except subprocess.CalledProcessError as error:
+            consecutive_errors += 1
+            if consecutive_errors >= 6:
+                raise RuntimeError(f"Cannot query native build ({run_id or request}); Actions may still be running") from error
+            # This only retries the read-only status request. Never dispatch again.
+            print(f"GitHub status request failed for {run_id or request}; retrying", file=sys.stderr, flush=True)
         time.sleep(10)
     raise TimeoutError(f"Timed out waiting for native build ({request})")
 
 
 def resolve(component: str, cache: Path) -> Path:
-    key = fingerprint(component)
+    local_key = fingerprint(component)
+    destination = cache / f"native-{component}-{local_key}"
+    try:
+        verify(destination, component, local_key)
+        return destination
+    except (OSError, ValueError):
+        pass
+
+    remote_ref = "refs/remotes/origin/" + CONFIG["workflow_ref"]
+    candidate = published_revision(component, remote_ref)
+    if candidate is None:
+        # A separately pushed branch may contain newer native inputs.
+        candidate = published_revision(component, "HEAD")
+    if candidate is None:
+        raise RuntimeError(
+            f"{component} native build inputs differ from the published checkout. "
+            "Commit and push native input changes, or fetch the matching remote revision."
+        )
+
+    revision, key = candidate
     name = artifact_name(component, key)
     destination = cache / f"native-{component}-{key}"
     try:
         verify(destination, component, key)
+        print(f"Reusing verified {component} native cache at {revision[:12]}", file=sys.stderr)
         return destination
     except (OSError, ValueError):
         pass
@@ -170,9 +246,10 @@ def resolve(component: str, cache: Path) -> Path:
     except FileNotFoundError as error:
         raise RuntimeError("Install GitHub CLI and authenticate with gh auth login to fetch native artifacts") from error
     if artifact is None:
-        run_id = dispatch(component, key)
+        run_id = dispatch(component, key, revision)
     else:
         run_id = artifact["workflow_run"]["id"]
+        print(f"Reusing {component} native artifact from Actions run {run_id}", file=sys.stderr)
 
     # Publish only after the download is complete and the payload has been verified.
     cache.mkdir(parents=True, exist_ok=True)
