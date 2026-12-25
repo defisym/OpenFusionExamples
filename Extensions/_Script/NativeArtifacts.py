@@ -264,7 +264,8 @@ def resolve(component: str, cache: Path) -> Path:
     # Migrate old full-module keys without rebuilding. Only consider published
     # revisions with matching native sources, recipe, workflows and producer code.
     resolver = SCRIPT.relative_to(ROOT).as_posix()
-    history = run("git", "log", "-8", "--format=%H", revision, "--", resolver).splitlines()
+    config = SCRIPT.with_suffix(".json").relative_to(ROOT).as_posix()
+    history = run("git", "log", "-8", "--format=%H", revision, "--", resolver, config).splitlines()
     for commit in history:
         if commit != revision:
             previous = published_revision(component, commit)
