@@ -38,6 +38,9 @@ def copy_audio_sources(sources, source_cache, port, stage, builds):
     # The original C++ implementation and the Windows dependency selection are
     # included once in each standalone export, alongside verified OpenSSL sources.
     extensions=port.parents[1]
+    shared=stage/'Sources/_DeLib'
+    shared.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(extensions/'_DeLib/PCMBuffer.h',shared/'PCMBuffer.h')
     shutil.copy2(extensions/'_3rdLib/Encrypt-build/EncryptVersion.cmake',stage/'Sources/SDL_Mixer/EncryptVersion.cmake')
     encryption=stage/'Sources/_DeLib/Encryption';encryption.mkdir(parents=True,exist_ok=True)
     for name in ['Core.h','KeyGen.h','CAPI.h','CAPI.cpp','CMakeLists.txt','README.md']:
