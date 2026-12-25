@@ -2,6 +2,7 @@
 #import <AVFAudio/AVFAudio.h>
 #include "AudioOutput.h"
 #include "FFMpegPlayback.h"
+#include "FFMpegMobileInput.h"
 #include "Encryption/KeyGen.h"
 #include "Encryption/Core.h"
 #include "FFMpegAVIO.h"
@@ -123,6 +124,8 @@ void errorOut(NSError **out, NSString *message) {
             }
 
             _options.createInput = ofe::avio::makeInput<encryption::DecryptReader>(source, material(password));
+        } else if (!_data && _path.length) {
+            ofe::mobile::configureNetworkInput(_options, _path.UTF8String ?: "");
         }
         [self prepare];
     } catch (const std::exception& ex) { errorOut(error, @(ex.what())); return nil; }

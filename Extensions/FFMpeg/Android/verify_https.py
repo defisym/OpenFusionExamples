@@ -2,6 +2,8 @@
 import http.server
 import re
 import ssl
+import struct
+import time
 import subprocess
 import sys
 import tempfile
@@ -14,6 +16,32 @@ release = threading.Event()
 
 def run(*args, check=True):
     return subprocess.run(args, check=check, text=True, capture_output=True, timeout=45)
+
+
+def separate_tracks(source):
+    # This generated faststart fixture has two 32-bit chunk tables followed
+    # by a single mdat. Preserve timestamps, grouping the chunks by track.
+    start = source.index(b"mdat") + 4
+    tables = list(re.finditer(b"stco", source[:start]))
+    assert len(tables) == 2
+    chunks = []
+    for track, match in enumerate(tables):
+        count = struct.unpack_from(">I", source, match.end() + 4)[0]
+        for i in range(count):
+            field = match.end() + 8 + 4 * i
+            chunks.append((struct.unpack_from(">I", source, field)[0], track, field))
+    chunks.sort()
+    assert chunks[0][0] == start
+    result = bytearray(source[:start])
+    for track in range(2):
+        for i, (offset, owner, field) in enumerate(chunks):
+            if owner != track:
+                continue
+            end = chunks[i + 1][0] if i + 1 < len(chunks) else len(source)
+            struct.pack_into(">I", result, field, len(result))
+            result.extend(source[offset:end])
+    assert len(result) == len(source)
+    return bytes(result)
 
 
 with tempfile.TemporaryDirectory(prefix="ofe-tls-test-") as temp:
@@ -29,6 +57,8 @@ with tempfile.TemporaryDirectory(prefix="ofe-tls-test-") as temp:
             "-t", "12", "-an", "-c:v", "mpeg4", "-q:v", "2", str(video))
     data = video.read_bytes()
     offsets = []
+    split_data = separate_tracks(data) if jni else None
+    split_offsets = []
 
     def certificate(name, cn):
         key, cert = root / f"{name}.key", root / f"{name}.pem"
@@ -44,25 +74,31 @@ with tempfile.TemporaryDirectory(prefix="ofe-tls-test-") as temp:
         def do_GET(self):
             match = re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range", ""))
             start = int(match[1]) if match else 0
-            if start >= len(data):
+            split = jni and self.path.startswith("/split.MP4?")
+            payload = split_data if split else data
+            if start >= len(payload):
                 self.send_error(416)
                 return
-            offsets.append(start)
+            if split:
+                split_offsets.append(start)
+                time.sleep(.025)  # Cost of a new Range request.
+            else:
+                offsets.append(start)
             self.send_response(206 if match else 200)
             self.send_header("Content-Type", "video/mp4")
-            self.send_header("Content-Length", str(len(data)-start))
+            self.send_header("Content-Length", str(len(payload)-start))
             self.send_header("Accept-Ranges", "bytes")
             if match:
-                self.send_header("Content-Range", f"bytes {start}-{len(data)-1}/{len(data)}")
+                self.send_header("Content-Range", f"bytes {start}-{len(payload)-1}/{len(payload)}")
             self.end_headers()
             try:
                 # Stall the initial playback read. A Range at the seek target
                 # must succeed while that connection is still waiting.
-                if jni and start < 100000:
+                if jni and not split and start < 100000:
                     self.wfile.write(data[start:start+100000])
                     release.wait(20)
                     return
-                self.wfile.write(data[start:])
+                self.wfile.write(payload[start:])
             except (ConnectionError, ssl.SSLError):
                 pass
 
@@ -80,6 +116,11 @@ with tempfile.TemporaryDirectory(prefix="ofe-tls-test-") as temp:
                 url = f"https://localhost:{server.server_port}/video.mp4"
                 subprocess.run([*sys.argv[2:], url, str(cert)], check=True, timeout=12)
                 assert any(offset >= 100000 for offset in offsets), offsets
+                release.set()
+                split_url = f"https://localhost:{server.server_port}/split.MP4?token=test"
+                subprocess.run([*sys.argv[2:], split_url, str(cert), "split"], check=True, timeout=15)
+                assert 0 < len(split_offsets) <= 8, split_offsets
+                print(f"PASS: separated MP4 tracks used {len(split_offsets)} HTTPS requests")
                 sys.exit(0)
 
             def request(host, trust):

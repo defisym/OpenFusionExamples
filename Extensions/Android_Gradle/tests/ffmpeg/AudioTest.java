@@ -55,11 +55,23 @@ public final class AudioTest {
         } finally { call(video, "nClose", id); }
     }
 
+    private static void separatedTracks(String url, String ca) throws Exception {
+        long id = (Long)call(video, "nOpen", url, null, 2, "", "", false, null, ca);
+        try {
+            call(video, "nStart", id, 0L, true);
+            call(video, "nState", id, true, false, 1f, 1.);
+            drain(id, 9000, false);
+            long[] info = (long[])call(video, "nInfo", id);
+            check(clock(id) >= 4900 && info[3] >= 4900, "incomplete separated-track playback");
+        } finally { call(video, "nClose", id); }
+    }
+
     public static void main(String[] args)throws Exception {
         System.loadLibrary("ofe_ffmpeg");System.loadLibrary("ofe_sdl_mixer");
         methods(FFMpegPlayer.class,video);methods(SDLMixer.class,music);
         if (args[0].equals("--https")) {
-            stalledSeek(args[1], args[2]);
+            if (args.length == 4 && args[3].equals("split")) separatedTracks(args[1], args[2]);
+            else stalledSeek(args[1], args[2]);
             return;
         }
         long musicId=(Long)call(music,"nCreateIsolated");

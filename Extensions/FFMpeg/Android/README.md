@@ -102,6 +102,11 @@ still apply: see the combined guide for paths and grants. The Android CI SDK
 links its pinned OpenSSL statically into FFmpeg. For uncached, unencrypted HTTPS,
 FFmpeg reads the URL directly with the application's default Android CA roots.
 Certificate and host verification are enabled. HTTPS redirects remain HTTPS.
+Android and iOS share the direct HTTPS MP4 policy in `FFMpegMobileInput.h`.
+For URLs whose path ends in `.mp4` (case insensitive, ignoring query and
+fragment), the MOV demuxer reads in file order to limit Range requests between
+distant tracks. Local, cached and decrypted inputs keep the default policy.
+File order can increase startup buffering when one track precedes the other.
 Opening waits synchronously for the first decoded frame before autoplay.
 The current HTTP, explicit cache, and encrypted-resource paths still use the
 Android file provider.
@@ -189,7 +194,8 @@ python3 Extensions/Android_Gradle/tests/ffmpeg/sdk_version_test.py
 
 The host suite requires the OpenSSL CLI and an HTTPS-enabled FFmpeg build.
 It stalls a local HTTPS response, polls the player, seeks to a new Range and
-checks that audio advances after the seek.
+checks that audio advances after the seek. A second fixture groups chunks by
+track and checks both playback completion and the number of Range requests.
 
 Host tests exercise the actual JNI decoder and compare every RGBA frame against
 FFmpeg CLI output, including B-frame EOF, static/alpha images, Unicode filenames, buffer bounds, accurate

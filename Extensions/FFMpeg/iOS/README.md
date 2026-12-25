@@ -2,6 +2,10 @@
 
 The iOS 17+ runtime links the same C++ player, two-slot decode worker, FFmpeg release and encryption core as the Windows and Android extensions. VideoToolbox decoding uses FFmpeg's hardware-frame transfer to produce RGBA for Fusion's CImage renderer. Frame upload and presentation run on the Fusion thread. A background worker fills two PCM blocks sized from the audio session I/O duration. AVAudioSourceNode converts staged samples to planar float stereo, and video follows the submitted audio clock. A failed VideoToolbox opening is retried with software decoding. Opening waits for the first decoded frame even when autoplay is off.
 
+Direct HTTPS MP4 input shares Android's `FFMpegMobileInput.h` policy. It sets
+`interleaved_read=0` to avoid repeated Range requests between distant tracks.
+Local files, cached media and decrypted inputs retain FFmpeg defaults.
+
 ## Try the viewer
 
 The simulator archive contains an app for the listed simulator architecture. Install it on a booted compatible simulator with `xcrun simctl install booted FFMpegProbe.app` and launch `org.openfusionexamples.FFMpegProbe`. For an iPhone, open the supplied FFMpegProbe.xcodeproj in Xcode, choose your development team and an available bundle identifier, select the phone and run. The device IPA needs a matching Apple signature and provisioning profile. The viewer can open the bundled H.264/AAC sample or a video from Files. The status reports the selected decoder path.

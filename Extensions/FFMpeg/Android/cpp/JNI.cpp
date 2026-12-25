@@ -1,5 +1,6 @@
 #include "CryptoReader.h"
 #include "FFMpegPlayback.h"
+#include "FFMpegMobileInput.h"
 #include "FFMpegAdapterAndroid.h"
 #include "CopyAdapter.h"
 #include "SDLBufferedPCM.h"
@@ -232,6 +233,7 @@ extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring 
         auto& file = session->path;
         file = utf8(env, path);
         if (caFile) {
+            ofe::mobile::configureNetworkInput(options, file);
             auto ca = utf8(env, caFile);
             options.createInput = [file, ca, cancel = &session->interruptIO] {
                 AVDictionary* settings = nullptr;
