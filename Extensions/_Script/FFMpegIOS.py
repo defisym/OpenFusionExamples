@@ -85,8 +85,12 @@ def publish(install: bool = False) -> None:
     files = EXTENSIONS / "FFMpeg/ToInstall/Files"
     output = files / "Data/Runtime/iPhone/FFMpeg.ext"
     destination = runtime_directory("iPhone") if install else None
-    extension_codec().write_extension("FFMpeg", contents(native), output)
+    print("Reading the verified iOS XCFramework and Fusion runtime files", flush=True)
+    payload = contents(native)
+    print(f"Generating and verifying {output.name} (this can take a minute)", flush=True)
+    extension_codec().write_extension("FFMpeg", payload, output)
     if destination is not None:
+        print(f"Installing {output.name} to {destination}", flush=True)
         copy_atomic(output, destination / output.name)
         print(f"Installed iOS extension: {destination / output.name}")
     print(f"Created and verified iOS extension: {output}")

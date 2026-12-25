@@ -57,7 +57,22 @@ def artifact_name(component: str, key: str) -> str:
     return f"{label}-{key[:16]}"
 
 
-def fingerprint(component: str, resolver_source: bytes | None = None) -> str:
+def native_producer_source(source: bytes) -> bytes:
+    """Fingerprint just the code that builds and describes the CI payload."""
+    import ast
+
+    text = source.decode("utf-8").replace("\r\n", "\n")
+    lines = text.splitlines()
+    sections = []
+    for node in ast.parse(text).body:
+        if ((isinstance(node, ast.FunctionDef) and node.name in {"build", "file_hashes"})
+                or (isinstance(node, ast.Assign) and any(
+                    isinstance(target, ast.Name) and target.id == "MANIFEST" for target in node.targets))):
+            sections.append("\n".join(lines[node.lineno - 1:node.end_lineno]))
+    return "\n".join(sections).encode("utf-8")
+
+
+def fingerprint(component: str, legacy_resolver: bytes | None = None) -> str:
     recipe = CONFIG["components"][component]
     records = run("git", "ls-files", "--stage", "-z", "--", *recipe["inputs"]).split("\0")
     files = {}
@@ -67,16 +82,23 @@ def fingerprint(component: str, resolver_source: bytes | None = None) -> str:
         if stage != "0":
             raise ValueError(f"Unmerged source input: {name}")
         files[name] = revision.encode() if mode == "160000" else None
-    # Include the workflow and resolver themselves in the build identity.
     files[".github/workflows/" + CONFIG["workflow"]] = None
     files[".github/workflows/" + workflow_for(component)] = None
     resolver = SCRIPT.relative_to(ROOT).as_posix()
-    files[resolver] = None
-    digest = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode())
+    if legacy_resolver is not None:
+        # Exact identity used by older producers and their existing artifacts.
+        files[resolver] = None
+        identity = recipe
+    else:
+        identity = {name: recipe[name] for name in ("inputs", "command", "required", "host")}
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode())
+    if legacy_resolver is None:
+        digest.update(b"\0native-producer-v2\0")
+        digest.update(hashlib.sha256(native_producer_source(SCRIPT.read_bytes())).digest())
     for name, gitlink in sorted(files.items()):
         digest.update(name.encode() + b"\0")
-        if name == resolver and resolver_source is not None:
-            contents = resolver_source
+        if name == resolver and legacy_resolver is not None:
+            contents = legacy_resolver
         else:
             contents = gitlink if gitlink is not None else (ROOT / name).read_bytes()
         if b"\0" not in contents:
@@ -125,16 +147,24 @@ def build(component: str, output: Path, expected: str, host: str) -> None:
 
 
 def remote_artifact(name: str) -> dict | None:
-    data = json.loads(run("gh", "api", "--method", "GET",
-                          f"repos/{CONFIG['repository']}/actions/artifacts", "-f", f"name={name}"))
-    return next((item for item in data["artifacts"] if item["name"] == name and not item["expired"]), None)
+    for attempt in range(4):
+        try:
+            data = json.loads(run("gh", "api", "--method", "GET",
+                                  f"repos/{CONFIG['repository']}/actions/artifacts", "-f", f"name={name}"))
+            return next((item for item in data["artifacts"] if item["name"] == name and not item["expired"]), None)
+        except subprocess.CalledProcessError as error:
+            if attempt == 3:
+                raise RuntimeError(f"GitHub artifact lookup failed for {name}; no build was dispatched") from error
+            print(f"GitHub artifact lookup failed for {name}; retrying", file=sys.stderr, flush=True)
+            time.sleep(2 ** attempt)
 
 
 def published_revision(component: str, ref: str) -> tuple[str, str] | None:
     """Use a tracked Git commit only when its native build inputs match this checkout."""
-    import ast
-
-    revision = run("git", "rev-parse", "--verify", ref + "^{commit}")
+    try:
+        revision = run("git", "rev-parse", "--verify", "--quiet", ref + "^{commit}")
+    except subprocess.CalledProcessError:
+        return None
     recipe = CONFIG["components"][component]
     resolver = SCRIPT.relative_to(ROOT).as_posix()
     config = SCRIPT.with_suffix(".json").relative_to(ROOT).as_posix()
@@ -156,16 +186,11 @@ def published_revision(component: str, ref: str) -> tuple[str, str] | None:
             or published.get("components", {}).get(component) != recipe):
         return None
 
-    # Older runners hash this whole module. A local change to the client may
-    # reuse that legacy hash only if it leaves the producer and verifier intact.
-    client_functions = {"fingerprint", "published_revision", "dispatch", "resolve"}
-    def producer(source: bytes) -> list[str]:
-        return [ast.dump(node) for node in ast.parse(source).body
-                if not (isinstance(node, ast.FunctionDef) and node.name in client_functions)]
-
-    if producer(remote_source) != producer(SCRIPT.read_bytes()):
+    if native_producer_source(remote_source) != native_producer_source(SCRIPT.read_bytes()):
         return None
-    return revision, fingerprint(component, resolver_source=remote_source)
+    # Match the fingerprint algorithm that actually runs at this revision.
+    legacy = None if b"def native_producer_source(" in remote_source else remote_source
+    return revision, fingerprint(component, legacy_resolver=legacy)
 
 
 def dispatch(component: str, key: str, revision: str) -> int:
@@ -183,7 +208,7 @@ def dispatch(component: str, key: str, revision: str) -> int:
         "-f", f"component={component}", "-f", "host=" + CONFIG["components"][component]["host"],
         "-f", f"revision={revision}", "-f", f"fingerprint={key}",
         "-f", f"request={request}", "-f", f"label={label}")
-    print(f"Waiting for {component} native build at {revision[:12]}", flush=True)
+    print(f"Waiting for GitHub Actions to build {label}", file=sys.stderr, flush=True)
     deadline = time.monotonic() + 95 * 60
     run_id = None
     consecutive_errors = 0
@@ -212,10 +237,13 @@ def dispatch(component: str, key: str, revision: str) -> int:
 
 
 def resolve(component: str, cache: Path) -> Path:
+    label = component_label(component)
+    print(f"Checking local native artifact cache for {label}", file=sys.stderr, flush=True)
     local_key = fingerprint(component)
     destination = cache / f"native-{component}-{local_key}"
     try:
         verify(destination, component, local_key)
+        print(f"Using verified local cache for {label}", file=sys.stderr, flush=True)
         return destination
     except (OSError, ValueError):
         pass
@@ -232,31 +260,51 @@ def resolve(component: str, cache: Path) -> Path:
         )
 
     revision, key = candidate
-    name = artifact_name(component, key)
-    destination = cache / f"native-{component}-{key}"
-    try:
-        verify(destination, component, key)
-        print(f"Reusing verified {component} native cache at {revision[:12]}", file=sys.stderr)
-        return destination
-    except (OSError, ValueError):
-        pass
+    candidates = {key: revision}
+    # Migrate old full-module keys without rebuilding. Only consider published
+    # revisions with matching native sources, recipe, workflows and producer code.
+    resolver = SCRIPT.relative_to(ROOT).as_posix()
+    history = run("git", "log", "-8", "--format=%H", revision, "--", resolver).splitlines()
+    for commit in history:
+        if commit != revision:
+            previous = published_revision(component, commit)
+            if previous is not None:
+                candidates.setdefault(previous[1], previous[0])
 
+    for compatible_key in candidates:
+        destination = cache / f"native-{component}-{compatible_key}"
+        try:
+            verify(destination, component, compatible_key)
+        except (OSError, ValueError):
+            continue
+        print(f"Using verified local cache for {label}", file=sys.stderr, flush=True)
+        return destination
+
+    print(f"Checking GitHub Actions for {label}", file=sys.stderr, flush=True)
     try:
-        artifact = remote_artifact(name)
+        for compatible_key in candidates:
+            name = artifact_name(component, compatible_key)
+            artifact = remote_artifact(name)
+            if artifact is not None:
+                key = compatible_key
+                run_id = artifact["workflow_run"]["id"]
+                break
+        else:
+            name = artifact_name(component, key)
+            run_id = dispatch(component, key, revision)
     except FileNotFoundError as error:
         raise RuntimeError("Install GitHub CLI and authenticate with gh auth login to fetch native artifacts") from error
-    if artifact is None:
-        run_id = dispatch(component, key, revision)
-    else:
-        run_id = artifact["workflow_run"]["id"]
-        print(f"Reusing {component} native artifact from Actions run {run_id}", file=sys.stderr)
+
+    destination = cache / f"native-{component}-{key}"
 
     # Publish only after the download is complete and the payload has been verified.
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".native-download-", dir=cache) as temporary:
         stage = Path(temporary) / "artifact"
+        print(f"Downloading {label} from GitHub Actions run {run_id}", file=sys.stderr, flush=True)
         run("gh", "run", "download", str(run_id), "--repo", CONFIG["repository"],
             "--name", name, "--dir", str(stage))
+        print(f"Verifying downloaded native artifact for {label}", file=sys.stderr, flush=True)
         verify(stage, component, key)
         if destination.exists():
             try:
