@@ -21,6 +21,8 @@ typedef void (*OFEAudio_PCMCallback)(void* user, void* bytes, int count);
 void* OFEAudio_CreatePullPCM(OFEAudio_PCMCallback callback, void* user);
 void OFEAudio_DestroyPCM(void* stream);
 void OFEAudio_PCMWrite(void* stream, const void* bytes, size_t count, double timestamp_ms);
+// In pull mode flush stops further pulls until reset. Pending includes the
+// last submitted device block and the remaining rate-conversion tail.
 void OFEAudio_PCMFlush(void* stream);
 void OFEAudio_PCMReset(void* stream, double position_ms);
 void OFEAudio_PCMState(void* stream, int running, float volume, double tempo);
