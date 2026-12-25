@@ -1,6 +1,6 @@
 # FFMpeg for Fusion iOS
 
-The iOS 17+ runtime links the same C++ player, two-slot decode worker, FFmpeg release and encryption core as the Windows and Android extensions. VideoToolbox decoding uses FFmpeg's hardware-frame transfer to produce RGBA for Fusion's CImage renderer. Frame upload and presentation run on the Fusion thread. AVAudioEngine pulls stereo PCM from the shared audio callback. A failed VideoToolbox opening is retried with software decoding. Opening waits for the first decoded frame even when autoplay is off.
+The iOS 17+ runtime links the same C++ player, two-slot decode worker, FFmpeg release and encryption core as the Windows and Android extensions. VideoToolbox decoding uses FFmpeg's hardware-frame transfer to produce RGBA for Fusion's CImage renderer. Frame upload and presentation run on the Fusion thread. A background worker fills two PCM blocks sized from the audio session I/O duration. AVAudioSourceNode converts staged samples to planar float stereo, and video follows the submitted audio clock. A failed VideoToolbox opening is retried with software decoding. Opening waits for the first decoded frame even when autoplay is off.
 
 ## Try the viewer
 

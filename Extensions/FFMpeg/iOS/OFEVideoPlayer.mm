@@ -1,6 +1,6 @@
 #import "OFEVideoPlayer.h"
 #import <AVFAudio/AVFAudio.h>
-#include <SDL_audio.h>
+#include "AudioOutput.h"
 #include "FFMpegPlayback.h"
 #include "Encryption/KeyGen.h"
 #include "Encryption/Core.h"
@@ -25,7 +25,43 @@ auto material(NSString *password) {
 struct Session {
     // A memory-backed FFMpeg borrows these bytes until after its destructor runs.
     NSData *source;
+    ofe::audio::PCMOutputClock clock;
+    std::atomic<double> byteOrigin{0};
+    bool anchorByteSeek = false;
     std::unique_ptr<FFMpegPlayback> core;
+    std::unique_ptr<ofe::ios::AudioOutput> audio;
+
+    ~Session() {
+        if (core) core->decoder().interruptVideoRead(true);
+        // audio joins before core is destroyed. The video worker can still read clock.
+    }
+
+    void configureAudio(double duration) {
+        auto& decoder = core->decoder();
+        audio = std::make_unique<ofe::ios::AudioOutput>(TARGET_SAMPLE_RATE, duration, clock,
+            [this](uint8_t* data, size_t frames) {
+                auto& decoder = core->decoder();
+                constexpr int frameBytes = 2 * sizeof(int16_t);
+                const double step = static_cast<double>(decoder.get_audioTempo()) / TARGET_SAMPLE_RATE;
+                const int bytes = decoder.audio_fillData(data, static_cast<int>(frames * frameBytes),
+                    std::memset, [](void* dst, const void* src, size_t len, int) { std::memcpy(dst, src, len); });
+                const bool end = decoder.audio_finished();
+                if (anchorByteSeek && (bytes || end)) {
+                    byteOrigin = decoder.get_playbackClock() / 1000.;
+                    anchorByteSeek = false;
+                }
+                return ofe::audio::PCMBuffer::FillResult{static_cast<size_t>(bytes / frameBytes), step, end};
+            });
+        audio->setGain(decoder.get_sdl_volume() / 128.f);
+        resetAudio();
+    }
+
+    void resetAudio(bool byteSeek = false) {
+        if (!audio) return;
+        audio->reset(byteSeek ? 0. : core->decoder().get_playbackClock() / 1000.);
+        byteOrigin = 0;
+        anchorByteSeek = byteSeek;
+    }
     std::atomic_bool audioFailed{false};
 };
 void errorOut(NSError **out, NSString *message) {
@@ -115,32 +151,38 @@ void errorOut(NSError **out, NSString *message) {
     core->decoder().set_volume(_volume);
     if (core->decoder().set_audioTempo(_tempo) < 0)
         throw std::runtime_error("Cannot initialize audio tempo");
+    // Install before open starts the video worker. Session outlives both workers.
+    if (core->decoder().has_audio()) {
+        core->setOutputClock([session = _session.get()] {
+            return session->byteOrigin.load() + session->clock.position();
+        });
+    }
     const int result = FFMpegPlayback::openWithFallback(core, _options, create, _start,
                                                         _playbackOptions.accurate, [self frameCallback]);
     if (result < 0) throw FFMpegException(FFMpegException_DecodeFailed, result);
+    if (core->decoder().has_audio())
+        _session->configureAudio([AVAudioSession sharedInstance].IOBufferDuration);
 }
 - (void)makeAudioOutput {
     auto session = _session;
     AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:TARGET_SAMPLE_RATE channels:2];
-    auto pcm = std::make_shared<std::array<int16_t, 65536>>();
     AVAudioSourceNode *audio = [[AVAudioSourceNode alloc] initWithFormat:format
         renderBlock:^OSStatus(BOOL *silence, const AudioTimeStamp *, AVAudioFrameCount frames, AudioBufferList *buffers) {
-            if (buffers->mNumberBuffers != 2 || frames > pcm->size() / 2) return kAudio_ParamError;
-            int written = 0;
+            if (buffers->mNumberBuffers != 2) return kAudio_ParamError;
+            for (unsigned i = 0; i < 2; ++i) {
+                if (!buffers->mBuffers[i].mData || buffers->mBuffers[i].mDataByteSize < frames * sizeof(float))
+                    return kAudio_ParamError;
+            }
+            auto* left = static_cast<float*>(buffers->mBuffers[0].mData);
+            auto* right = static_cast<float*>(buffers->mBuffers[1].mData);
             try {
-                written = session->core->decoder().audio_fillData(reinterpret_cast<uint8_t *>(pcm->data()), frames * 4,
-                    std::memset, [](void *dst, const void *src, size_t size, int volume) {
-                        SDL_MixAudioFormat((Uint8 *)dst, (const Uint8 *)src, AUDIO_S16SYS, size, volume);
-                    });
+                *silence = session->audio->render(left, right, frames) == 0;
             } catch (...) {
+                std::fill_n(left, frames, 0.f);
+                std::fill_n(right, frames, 0.f);
+                *silence = YES;
                 session->audioFailed = true;
-                std::fill_n(pcm->data(), frames * 2, 0);
             }
-            for (unsigned channel = 0; channel < 2; ++channel) {
-                auto output = static_cast<float *>(buffers->mBuffers[channel].mData);
-                for (unsigned i = 0; i < frames; ++i) output[i] = (*pcm)[i * 2 + channel] / 32768.f;
-            }
-            *silence = written == 0;
             return noErr;
         }];
     _engine = [[AVAudioEngine alloc] init];
@@ -148,36 +190,55 @@ void errorOut(NSError **out, NSString *message) {
     [_engine connect:audio to:_engine.mainMixerNode format:format];
 }
 - (BOOL)play:(BOOL)value error:(NSError **)error {
+    auto& session = *_session;
     _playing = value;
-    _session->core->decoder().set_pause(!value);
-    if (!value) { [_engine pause]; return YES; }
-    if (!_session->core->decoder().has_audio()) return YES;
+    if (!value) {
+        [_engine pause];
+        if (session.audio) session.audio->suspend();
+        session.core->decoder().set_pause(true);
+        return YES;
+    }
+    session.core->decoder().set_pause(false);
+    if (!session.audio) return YES;
     if (!_engine) [self makeAudioOutput];
+    session.audio->resume(_tempo);
     if (_engine.running || [_engine startAndReturnError:error]) return YES;
-    _session->core->decoder().set_pause(true);
+    session.audio->suspend();
+    session.core->decoder().set_pause(true);
     _playing = NO;
     return NO;
 }
-- (void)setVolume:(int)value { _volume = value; _session->core->decoder().set_volume(value); }
+- (void)setVolume:(int)value {
+    _volume = value;
+    auto& decoder = _session->core->decoder();
+    decoder.set_volume(value);
+    if (_session->audio) _session->audio->setGain(decoder.get_sdl_volume() / 128.f);
+}
 - (BOOL)setTempo:(float)value error:(NSError **)error {
+    if (!std::isfinite(value) || value <= 0 || value > 32) {
+        errorOut(error, @"Invalid playback tempo"); return NO;
+    }
+    if (value == _tempo) return YES;
+    auto& session = *_session;
     try {
-        if (!std::isfinite(value) || value <= 0 || value > 32) {
-            errorOut(error, @"Invalid playback tempo"); return NO;
-        }
-        if (_session->core->decoder().set_audioTempo(value) < 0) {
-            errorOut(error, @"Cannot change audio tempo"); return NO;
-        }
-        _tempo = value;
-        return YES;
-    } catch (const std::exception& ex) { errorOut(error, @(ex.what())); return NO; }
+        if (session.audio) session.audio->pause();
+        auto& decoder = session.core->decoder();
+        if (decoder.set_audioTempo(value) < 0) throw std::runtime_error("Cannot change audio tempo");
+        _tempo = decoder.get_audioTempo();
+    } catch (const std::exception& ex) {
+        if (_playing && session.audio) session.audio->resume(_tempo);
+        errorOut(error, @(ex.what())); return NO;
+    }
+    if (_playing && session.audio) session.audio->resume(_tempo);
+    return YES;
 }
 - (BOOL)seek:(int64_t)ms flags:(int)flags accurate:(BOOL)accurate error:(NSError **)error {
     try {
         [_engine pause];
-        if (_session->core->seek(MAX(0, ms), flags, accurate, [self frameCallback]) < 0) {
-            [self play:_playing error:nullptr];
-            errorOut(error, @"Video seek failed"); return NO;
-        }
+        if (_session->audio) _session->audio->pause();
+        if (_session->core->seek(MAX(0, ms), flags, accurate, [self frameCallback]) < 0)
+            throw std::runtime_error("Video seek failed");
+        _session->resetAudio((SeekFlagBits(flags) & AVSEEK_FLAG_BYTE) != 0);
     } catch (const std::exception& ex) {
         [self play:_playing error:nullptr];
         errorOut(error, @(ex.what())); return NO;
@@ -187,9 +248,15 @@ void errorOut(NSError **out, NSString *message) {
 - (OFEVideoTick)tick:(NSError **)error {
     if (!_playing) return OFEVideoIdle;
     try {
-        if (_session->audioFailed) throw std::runtime_error("Audio decode failed");
-        const int events = _session->core->tick(_playbackOptions.loop, _playbackOptions.accurate, [self frameCallback]);
+        if (_session->audioFailed) throw std::runtime_error("Audio render failed");
+        const bool pending = _session->audio && _session->audio->pending();
+        const int events = _session->core->tick(_playbackOptions.loop, _playbackOptions.accurate,
+                                                [self frameCallback], pending);
         if (events < 0) throw FFMpegException(FFMpegException_DecodeFailed, events);
+        if ((events & FFMpegPlayback::Looped) && _session->audio) {
+            _session->resetAudio();
+            _session->audio->resume(_tempo);
+        }
         return static_cast<OFEVideoTick>(events);
     } catch (const std::exception& ex) { errorOut(error, @(ex.what())); return OFEVideoError; }
 }
