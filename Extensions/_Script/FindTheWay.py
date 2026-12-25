@@ -202,10 +202,11 @@ def java_sources(stage: Path) -> None:
                 pending.append(candidate)
 
 def shared_headers(stage: Path) -> None:
-    # The entire native source directory is copied, so additional C/C++ sources,
-    # local headers and CMake files are not maintained in a second manual list.
-    shutil.copytree(NATIVE, stage / 'app/src/main/cpp')
-    pending = [p for p in NATIVE.rglob('*') if p.suffix in {'.cpp', '.c', '.h', '.hpp', '.cc', '.cxx', '.hxx'}]
+    # The FTW CMake target owns this JNI source. Other plugin targets have
+    # their own build and may depend on headers outside FTW's include paths.
+    destination = stage / 'app/src/main/cpp'
+    copy(NATIVE / 'CMakeLists.txt', destination / 'CMakeLists.txt')
+    pending = [NATIVE / 'FindTheWayJNI.cpp']
     seen: set[Path] = set()
     while pending:
         source = pending.pop().resolve()
@@ -216,7 +217,9 @@ def shared_headers(stage: Path) -> None:
             copy(source, stage / 'app/src/main/cpp/shared/_DeLib' / source.relative_to(CORE))
         elif source.is_relative_to(THIRD):
             copy(source, stage / 'app/src/main/cpp/shared/_3rdLib' / source.relative_to(THIRD))
-        elif not source.is_relative_to(NATIVE):
+        elif source.is_relative_to(NATIVE):
+            copy(source, destination / source.relative_to(NATIVE))
+        else:
             raise ValueError(f'C/C++ dependency outside supported roots: {source}')
         for include in re.findall(r'^\s*#\s*include\s*"([^"]+)"', source.read_text(encoding='utf-8-sig'), re.M):
             roots = [source.parent, NATIVE, CORE, THIRD]
@@ -235,7 +238,7 @@ def stage_android(stage: Path) -> None:
     stage.mkdir(parents=True)
     java_sources(stage)
     shared_headers(stage)
-    shutil.copytree(ANDROID / 'cmake', stage / 'cmake')
+    copy(ANDROID / 'cmake/DeLibHelpers.cmake', stage / 'cmake/DeLibHelpers.cmake')
     # R8 discovers JAR consumer rules without replacing Fusion's ProGuard file.
     rules = stage / 'app/libs/FindTheWay-JNI-rules.jar'
     rules.parent.mkdir(parents=True, exist_ok=True)
