@@ -16,6 +16,7 @@ struct PCM {
     OFEAudio_PCMCallback pull = nullptr;
     void* pullUser = nullptr;
     int frequency = 0, channel = -1;
+    size_t pullInFlight = 0;
     Mix_Chunk* chunk = nullptr;
     SDL_AudioStream* conversion = nullptr;
     std::vector<uint8_t> silence = std::vector<uint8_t>(4096, 0);
@@ -71,6 +72,14 @@ struct PCM {
         if (!self.running) return;
         if (self.pull) {
             try {
+                // The next device callback retires the previous submission.
+                self.pullInFlight = 0;
+                if (self.flushed) {
+                    const int received = SDL_AudioStreamGet(self.conversion, data, bytes);
+                    if (received > 0) self.pullInFlight = received / 4;
+                    return;
+                }
+                self.pullInFlight = bytes / 4;
                 if (self.frequency == 44100) self.pull(self.pullUser, data, bytes);
                 else {
                     while (SDL_AudioStreamAvailable(self.conversion) < bytes) {
@@ -144,6 +153,18 @@ extern "C" void OFEAudio_PCMWrite(void* value, const void* bytes, size_t count, 
 }
 extern "C" void OFEAudio_PCMFlush(void* value) {
     auto& self = pcm(value); std::lock_guard lock(self.mutex);
+    if (self.pull) {
+        if (!self.flushed && self.frequency != 44100) {
+            // SDL2 can retain a filter window even with an empty staging buffer.
+            // Push one silent input block to expose those final real samples.
+            if (SDL_AudioStreamPut(self.conversion, self.silence.data(),
+                    static_cast<int>(self.silence.size())) < 0 ||
+                SDL_AudioStreamFlush(self.conversion) < 0)
+                throw std::runtime_error(SDL_GetError());
+        }
+        self.flushed = true;
+        return;
+    }
     if (!self.flushed) { if (self.dsp) self.tempo.flush(); self.flushed = true; }
     self.drain();
     if (!self.dsp || self.tempo.numSamples() == 0) SDL_AudioStreamFlush(self.conversion);
@@ -152,6 +173,7 @@ extern "C" void OFEAudio_PCMFlush(void* value) {
 extern "C" void OFEAudio_PCMReset(void* value, double position) {
     auto& self = pcm(value); std::lock_guard lock(self.mutex);
     self.tempo.clear(); SDL_AudioStreamClear(self.conversion); self.read = self.size = 0;
+    self.pullInFlight = 0;
     self.position = self.writePosition = position; self.inputEnd = -1; self.flushed = false;
 }
 extern "C" void OFEAudio_PCMState(void* value, int running, float volume, double speed) {
@@ -166,6 +188,8 @@ extern "C" double OFEAudio_PCMClock(void* value) {
     auto& self = pcm(value); std::lock_guard lock(self.mutex); return self.position;
 }
 extern "C" size_t OFEAudio_PCMPending(void* value) {
-    auto& self = pcm(value); std::lock_guard lock(self.mutex); self.drain();
+    auto& self = pcm(value); std::lock_guard lock(self.mutex);
+    if (self.pull) return self.pullInFlight + SDL_AudioStreamAvailable(self.conversion) / 4;
+    self.drain();
     return self.size + SDL_AudioStreamAvailable(self.conversion) / 4 + self.tempo.numSamples();
 }

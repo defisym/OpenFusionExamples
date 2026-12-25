@@ -47,14 +47,19 @@ the active decoding path. MediaCodec component selection depends on the device.
   GL program, framebuffer, viewport, texture unit/bindings, buffer/attribute state,
   color mask, blend, depth, scissor, cull and stencil enables. It never draws an
   overlay View or takes over Fusion's output surface.
-- The original C++ `audio_fillData` decodes/resamples to stereo S16/44.1 kHz.
-  Mixer X invokes it through an independent looping-chunk/effect channel in
-  **the same device as SDL_Mixer**, matching Windows SMI. Shared transport handles
-  only conversion to the actual device rate. FFmpeg's existing libavfilter
-  `atempo` chain preserves pitch; it no longer uses a separate Android tempo path.
-- The C++ core owns audio and monotonic fallback clocks, pause, seek invalidation,
-  decoder/filter/resampler drain and completion timing. The audio clock describes
-  samples submitted through the callback, rather than measured speaker latency.
+- A per-player producer calls the original C++ `audio_fillData` into two
+  1,024-frame stereo S16/44.1 kHz blocks. FFmpeg's libavfilter `atempo` chain
+  preserves pitch. Mixer X pulls available samples through a looping chunk on
+  the shared SDL_Mixer device. The callback mixes at the current volume and
+  leaves missing samples silent. Volume changes do not pause the producer.
+- Android schedules video and reports position using the media duration pulled
+  by SDL. Interpolation stops at the submitted endpoint during starvation.
+  The wrapper drains the device-rate converter and waits for the next callback
+  before looping or continuing through a video-only tail. This estimates output
+  time without reading the physical AudioTrack playback head.
+- Suspension freezes output and lets an in-progress read finish. Seek and close
+  interrupt outstanding reads before waiting for the workers. HTTPS uses a
+  session-owned AVIO interrupt flag. A new seek can still wait for network I/O.
 
 Android API 21+ and a current GLES 2+ Fusion renderer are required. Tempo works
 through the shared libavfilter chain on API 21+. Open/seek/video decode and input materialization remain
