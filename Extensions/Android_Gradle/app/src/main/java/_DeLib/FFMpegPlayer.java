@@ -3,6 +3,16 @@ package _DeLib;
 import android.content.Context;
 import android.view.Surface;
 import java.nio.ByteBuffer;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.cert.X509Certificate;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509TrustManager;
 
 /** Serialized JNI ownership; playback, clocks and decoding belong to the shared C++ core. */
 public final class FFMpegPlayer implements AutoCloseable {
@@ -11,7 +21,7 @@ public final class FFMpegPlayer implements AutoCloseable {
     private boolean retained;
     private boolean playing, suspended;
     private float speed = 1, volume = 1;
-    private static native long nOpen(String path, Surface surface, int threads, String video, String audio, boolean mute, byte[] material);
+    private static native long nOpen(String path, Surface surface, int threads, String video, String audio, boolean mute, byte[] material, String caFile);
     private static native void nClose(long handle);
     private static native long[] nInfo(long handle);
     private static native void nStart(long handle, long ms, boolean accurate);
@@ -28,12 +38,54 @@ public final class FFMpegPlayer implements AutoCloseable {
         this(context, path, surface, threads, video, audio, mute, "");
     }
     public FFMpegPlayer(Context context, String path, Surface surface, int threads, String video, String audio, boolean mute, String password) {
+        this(context, path, surface, threads, video, audio, mute, password, null);
+    }
+    private FFMpegPlayer(Context context, String path, Surface surface, int threads, String video, String audio,
+                         boolean mute, String password, String caFile) {
         if (!mute && context == null) throw new IllegalArgumentException("Android audio requires an application Context");
         try {
             if (!mute) { SDLAudioRuntime.retain(context); retained = true; }
             handle = nOpen(path, surface, threads, video, audio, mute,
-                password.isEmpty() ? null : MediaCrypto.material(password));
+                password.isEmpty() ? null : MediaCrypto.material(password), caFile);
         } catch (RuntimeException | LinkageError error) { if (retained) SDLAudioRuntime.release(); retained = false; throw error; }
+    }
+    private static File trustedRoots;
+    private static synchronized String tlsCAFile(Context context) throws IOException, GeneralSecurityException {
+        if (trustedRoots != null && trustedRoots.isFile()) return trustedRoots.getPath();
+        TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        factory.init((KeyStore) null);
+        File destination = new File(context.getCacheDir(), "ofe-ffmpeg-trusted-ca.pem");
+        File file = File.createTempFile("ofe-ffmpeg-ca-", ".pem", context.getCacheDir());
+        boolean complete = false;
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            int count = 0;
+            for (TrustManager manager : factory.getTrustManagers()) {
+                if (!(manager instanceof X509TrustManager)) continue;
+                for (X509Certificate cert : ((X509TrustManager) manager).getAcceptedIssuers()) {
+                    String pem = "-----BEGIN CERTIFICATE-----\n"
+                        + android.util.Base64.encodeToString(cert.getEncoded(), android.util.Base64.DEFAULT)
+                        + "-----END CERTIFICATE-----\n";
+                    out.write(pem.getBytes(StandardCharsets.US_ASCII));
+                    count++;
+                }
+            }
+            if (count == 0) throw new IOException("Android trust store has no CA certificates");
+            complete = true;
+        } finally {
+            if (!complete) file.delete();
+        }
+        if (!file.renameTo(destination)) {
+            file.delete();
+            throw new IOException("Cannot publish FFmpeg CA bundle");
+        }
+        trustedRoots = destination;
+        return destination.getPath();
+    }
+
+    public static FFMpegPlayer openHttps(Context context, String url, Surface surface, int threads,
+                                        String video, String audio, boolean mute)
+            throws IOException, GeneralSecurityException {
+        return new FFMpegPlayer(context, url, surface, threads, video, audio, mute, "", tlsCAFile(context));
     }
     private long live() { if (handle == 0) throw new IllegalStateException("FFmpeg player closed"); return handle; }
     public synchronized long[] info() { return nInfo(live()); }

@@ -43,12 +43,15 @@ ABIS = {
 }
 COMPONENTS = ('avcodec', 'avformat', 'avutil', 'swscale', 'swresample', 'avfilter')
 
-def sdk_matches(output, abis):
+def sdk_matches(output, abis, require_tls=False):
     try:
         manifest = json.loads((output/'manifest.json').read_text())
         return (manifest['version'] == VERSION and manifest['source_sha256'] == SHA256
+            and (not require_tls or manifest.get('tls') == 'openssl')
             and all(abi in manifest['abis'] and (output/abi/'include/libavcodec/avcodec.h').is_file()
-                and all((output/abi/'lib'/('lib'+c+'.so')).is_file() for c in COMPONENTS) for abi in abis))
+                and all((output/abi/'lib'/('lib'+c+'.so')).is_file() for c in COMPONENTS)
+                and (not require_tls or {'CONFIG_HTTPS_PROTOCOL=yes', 'CONFIG_OPENSSL=yes'}
+                     <= set((output/abi/'config.mak').read_text().splitlines())) for abi in abis))
     except (OSError, ValueError, KeyError, TypeError): return False
 
 
@@ -76,15 +79,17 @@ def source(cache: Path) -> Path:
             tar.extractall(cache, filter='data')
     return root
 
-def build(ndk: Path, output: Path, cache: Path, abis, jobs: int):
+def build(ndk: Path, output: Path, cache: Path, abis, jobs: int, openssl_sdk: Path | None = None):
     if sys.version_info < (3, 12):
         raise RuntimeError('FFmpeg SDK source preparation requires Python 3.12 or newer')
     if os.name == 'nt':
         raise RuntimeError('Build the FFmpeg SDK under Linux/WSL with its Linux NDK, then set OFE_FFMPEG_ROOT to that SDK for Windows publishing.')
+    tls = 'openssl' if openssl_sdk else 'none'
     previous_abis = []
     try:
         previous = json.loads((output/'manifest.json').read_text())
-        if previous['version'] == VERSION and previous['source_sha256'] == SHA256: previous_abis = previous['abis']
+        if previous['version'] == VERSION and previous['source_sha256'] == SHA256 and previous.get('tls', 'none') == tls:
+            previous_abis = previous['abis']
     except (OSError, ValueError, KeyError): pass
     src = source(cache)
     hosts = list((ndk / 'toolchains/llvm/prebuilt').glob('*'))
@@ -108,11 +113,21 @@ def build(ndk: Path, output: Path, cache: Path, abis, jobs: int):
             '--enable-jni', '--enable-mediacodec', '--disable-x86asm',
             '--extra-ldflags=-Wl,-z,max-page-size=16384',
         ]
+        openssl_hashes = {}
+        if openssl_sdk:
+            dependency = openssl_sdk / abi
+            libraries = [dependency/'lib'/name for name in ('libssl.a', 'libcrypto.a')]
+            if not (dependency/'include/openssl/ssl.h').is_file() or not all(p.is_file() for p in libraries):
+                raise FileNotFoundError(f'OpenSSL SDK does not contain {abi}: {dependency}')
+            openssl_hashes = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in libraries}
+            configuration += ['--enable-openssl', '--enable-protocol=https', '--pkg-config=false',
+                              '--extra-cflags=-I' + str(dependency/'include'),
+                              '--extra-ldflags=-L' + str(dependency/'lib'), '--extra-libs=-ldl']
         if abi == 'armeabi-v7a': configuration += ['--cpu=armv7-a', '--enable-neon']
         # Android forbids the absolute text relocations emitted by some 32-bit x86 inline assembly.
         if abi == 'x86': configuration += ['--disable-inline-asm']
         signature = json.dumps({'configure': configuration,
-            'ndk': (ndk/'source.properties').read_text(), 'source': SHA256}, sort_keys=True)
+            'ndk': (ndk/'source.properties').read_text(), 'source': SHA256, 'openssl': openssl_hashes}, sort_keys=True)
         stamp = work/'ofe-build-signature.json'
         if (work/'Makefile').exists() and (not stamp.exists() or stamp.read_text() != signature):
             run(['make', 'distclean'], cwd=work)
@@ -128,7 +143,7 @@ def build(ndk: Path, output: Path, cache: Path, abis, jobs: int):
     for item in src.glob('COPYING*'): shutil.copy2(item, licenses / item.name)
     shutil.copy2(cache / f'ffmpeg-n{VERSION}.tar.gz', output / f'ffmpeg-n{VERSION}.tar.gz')
     (output / 'manifest.json').write_text(json.dumps({'version': VERSION, 'source_url': URL,
-        'source_sha256': SHA256, 'abis': [abi for abi in ABIS if abi in set(previous_abis) | set(abis) and all((output/abi/'lib'/('lib'+c+'.so')).is_file() for c in COMPONENTS)], 'license': 'LGPL-2.1-or-later', 'api': 21}, indent=2) + '\n')
+        'source_sha256': SHA256, 'tls': tls, 'abis': [abi for abi in ABIS if abi in set(previous_abis) | set(abis) and all((output/abi/'lib'/('lib'+c+'.so')).is_file() for c in COMPONENTS)], 'license': 'LGPL-2.1-or-later', 'api': 21}, indent=2) + '\n')
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
@@ -137,5 +152,6 @@ if __name__ == '__main__':
     parser.add_argument('--cache', type=Path, default=Path(__file__).parent / 'out')
     parser.add_argument('--abi', action='append', choices=list(ABIS))
     parser.add_argument('--jobs', type=int, default=min(os.cpu_count() or 2, 8))
+    parser.add_argument('--openssl-sdk', type=Path, help='Prepared static Android OpenSSL SDK for HTTPS')
     args = parser.parse_args()
-    build(args.ndk.resolve(), args.output.resolve(), args.cache.resolve(), args.abi or list(ABIS), args.jobs)
+    build(args.ndk.resolve(), args.output.resolve(), args.cache.resolve(), args.abi or list(ABIS), args.jobs, args.openssl_sdk.resolve() if args.openssl_sdk else None)

@@ -6,6 +6,10 @@ import android.opengl.EGLContext;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.view.Surface;
+import android.os.Handler;
+import android.os.HandlerThread;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
@@ -19,6 +23,8 @@ public final class FFMpegTexture extends ITexture implements AutoCloseable {
     private int texture, external, framebuffer, program, vbo, width, height;
     private SurfaceTexture producer;
     private Surface surface;
+    private HandlerThread callbacks;
+    private CountDownLatch openingFrame;
     private EGLContext context;
     private final AtomicBoolean available = new AtomicBoolean();
     private final float[] transform = new float[16];
@@ -40,8 +46,21 @@ public final class FFMpegTexture extends ITexture implements AutoCloseable {
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, old);
         producer = new SurfaceTexture(external);
-        producer.setOnFrameAvailableListener(st -> available.set(true));
+        callbacks = new HandlerThread("OFE FFmpeg frame callback");
+        callbacks.start();
+        CountDownLatch first = new CountDownLatch(1);
+        openingFrame = first;
+        producer.setOnFrameAvailableListener(st -> {
+            if (st == producer) {
+                available.set(true);
+                first.countDown();
+            }
+        }, new Handler(callbacks.getLooper()));
         surface = new Surface(producer); return surface;
+    }
+    public void awaitOpeningFrame() throws InterruptedException {
+        if (openingFrame == null || !openingFrame.await(3, TimeUnit.SECONDS))
+            throw new IllegalStateException("Timed out waiting for the opening MediaCodec frame");
     }
     private void resize(int w, int h) {
         if (w == width && h == height && texture != 0) return;
@@ -113,6 +132,8 @@ public final class FFMpegTexture extends ITexture implements AutoCloseable {
         if (surface != null) surface.release();
         if (producer != null) { producer.setOnFrameAvailableListener(null); producer.release(); }
         surface = null; producer = null;
+        if (callbacks != null) callbacks.quitSafely();
+        callbacks = null; openingFrame = null;
         if (contextValid()) {
             if (texture != 0) GLES20.glDeleteTextures(1, new int[]{texture}, 0);
             if (external != 0) GLES20.glDeleteTextures(1, new int[]{external}, 0);

@@ -168,7 +168,7 @@ if __name__ == '__main__':
         crypto_builder = importlib.util.module_from_spec(crypto_spec)
         crypto_spec.loader.exec_module(crypto_builder)
         crypto = Path(os.environ.get('OFE_ENCRYPT_ROOT', str(EXTENSIONS/'_3rdLib/Encrypt-sdk-Android'))).resolve()
-        media_matches = sdk_builder().sdk_matches(sdk, abis)
+        media_matches = sdk_builder().sdk_matches(sdk, abis, require_tls=True)
         crypto_matches = crypto_builder.matches(crypto, abis)
         if not media_matches or not crypto_matches:
             from NativeArtifacts import resolve
@@ -178,7 +178,7 @@ if __name__ == '__main__':
                 sdk = native/'ffmpeg-sdk'
             if not crypto_matches:
                 crypto = native/'openssl-sdk'
-        if not sdk_builder().sdk_matches(sdk, abis) or not crypto_builder.matches(crypto, abis):
+        if not sdk_builder().sdk_matches(sdk, abis, require_tls=True) or not crypto_builder.matches(crypto, abis):
             raise ValueError('Android artifact does not match the pinned SDK configuration')
         os.environ['OFE_ENCRYPT_ROOT'] = str(crypto)
     elif not sdk_builder().sdk_matches(sdk, abis):

@@ -89,8 +89,13 @@ FFmpeg streaming URLs. Fusion embedded binary names and OBB/platform paths use
 only release their own readers. AES/CBC and UTF-16/Win32 key derivation match
 Windows. Sources needing a native seekable filename are materialized in private
 cache; cache erase preserves active readers. Android scoped-storage/URI permissions
-still apply: see the combined guide for paths and grants. HTTPS uses Android TLS;
-no separate FFmpeg TLS library is bundled.
+still apply: see the combined guide for paths and grants. The Android CI SDK
+links its pinned OpenSSL statically into FFmpeg. For uncached, unencrypted HTTPS,
+FFmpeg reads the URL directly with the application's default Android CA roots.
+Certificate and host verification are enabled. HTTPS redirects remain HTTPS.
+Opening waits synchronously for the first decoded frame before autoplay.
+The current HTTP, explicit cache, and encrypted-resource paths still use the
+Android file provider.
 Finish/open-failure events execute on Fusion's calling thread, with state committed
 before callbacks so actions may close or reopen the object reentrantly.
 A GL context recreation closes the old codec/surface and reopens at the saved

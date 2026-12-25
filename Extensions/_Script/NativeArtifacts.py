@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -35,6 +36,27 @@ def run(*args: str) -> str:
     return subprocess.check_output(args, cwd=ROOT, encoding="utf-8").strip()
 
 
+def workflow_for(component: str) -> str:
+    return CONFIG["components"][component].get("workflow", CONFIG["workflow"])
+
+
+def component_label(component: str) -> str:
+    recipe = CONFIG["components"][component]
+    label = recipe["label"]
+    if "{version}" in label:
+        version_file = ROOT / recipe["version_file"]
+        match = re.search(r'set\(OFE_FFMPEG_VERSION\s+"([\d.]+)"\)', version_file.read_text(encoding="utf-8"))
+        if not match:
+            raise ValueError(f"Missing pinned FFmpeg version: {version_file}")
+        label = label.format(version=match[1])
+    return label
+
+
+def artifact_name(component: str, key: str) -> str:
+    label = re.sub(r"[^a-z0-9.]+", "-", component_label(component).lower()).strip("-")
+    return f"{label}-{key[:16]}"
+
+
 def fingerprint(component: str) -> str:
     recipe = CONFIG["components"][component]
     records = run("git", "ls-files", "--stage", "-z", "--", *recipe["inputs"]).split("\0")
@@ -47,6 +69,7 @@ def fingerprint(component: str) -> str:
         files[name] = revision.encode() if mode == "160000" else None
     # Include the workflow and resolver themselves in the build identity.
     files[".github/workflows/" + CONFIG["workflow"]] = None
+    files[".github/workflows/" + workflow_for(component)] = None
     files[SCRIPT.relative_to(ROOT).as_posix()] = None
     digest = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode())
     for name, gitlink in sorted(files.items()):
@@ -104,14 +127,15 @@ def remote_artifact(name: str) -> dict | None:
 
 
 def dispatch(component: str, key: str) -> int:
-    repo, workflow = CONFIG["repository"], CONFIG["workflow"]
+    repo, workflow = CONFIG["repository"], workflow_for(component)
+    label = component_label(component)
     revision = run("git", "rev-parse", "HEAD")
     run("gh", "api", "--silent", f"repos/{repo}/commits/{revision}")
-    request = uuid.uuid4().hex
+    request = uuid.uuid4().hex[:12]
     run("gh", "workflow", "run", workflow, "--repo", repo, "--ref", CONFIG["workflow_ref"],
         "-f", f"component={component}", "-f", "host=" + CONFIG["components"][component]["host"],
         "-f", f"revision={revision}", "-f", f"fingerprint={key}",
-        "-f", f"request={request}")
+        "-f", f"request={request}", "-f", f"label={label}")
     print(f"Waiting for {component} native build at {revision[:12]}", flush=True)
     deadline = time.monotonic() + 95 * 60
     run_id = None
@@ -119,7 +143,7 @@ def dispatch(component: str, key: str) -> int:
         if run_id is None:
             runs = json.loads(run("gh", "run", "list", "--repo", repo, "--workflow", workflow,
                                   "--event", "workflow_dispatch", "--json", "databaseId,displayTitle"))
-            run_id = next((item["databaseId"] for item in runs if item["displayTitle"] == f"Native {request}"), None)
+            run_id = next((item["databaseId"] for item in runs if item["displayTitle"] == f"{label} · request {request}"), None)
         if run_id is not None:
             current = json.loads(run("gh", "run", "view", str(run_id), "--repo", repo,
                                      "--json", "status,conclusion,url"))
@@ -133,8 +157,8 @@ def dispatch(component: str, key: str) -> int:
 
 def resolve(component: str, cache: Path) -> Path:
     key = fingerprint(component)
-    name = f"native-{component}-{key}"
-    destination = cache / name
+    name = artifact_name(component, key)
+    destination = cache / f"native-{component}-{key}"
     try:
         verify(destination, component, key)
         return destination
@@ -175,10 +199,16 @@ def main() -> None:
     parser.add_argument("component", choices=CONFIG["components"])
     parser.add_argument("--build", type=Path)
     parser.add_argument("--expect")
+    parser.add_argument("--fingerprint", action="store_true")
+    parser.add_argument("--artifact-name", action="store_true")
     parser.add_argument("--host", choices=("macos", "linux"))
     parser.add_argument("--cache", type=Path, default=Path(os.environ.get("LOCALAPPDATA", Path.home() / ".cache")) / "OFE" / "native-artifacts")
     args = parser.parse_args()
-    if args.build:
+    if args.fingerprint:
+        print(fingerprint(args.component))
+    elif args.artifact_name:
+        print(artifact_name(args.component, fingerprint(args.component)))
+    elif args.build:
         if not args.expect or not args.host:
             parser.error("--build requires --expect and --host")
         build(args.component, args.build, args.expect, args.host)

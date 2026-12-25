@@ -27,7 +27,8 @@
       "required": [
         "core/manifest.json"
       ],
-      "host": "macos"
+      "host": "macos",
+      "label": "FindTheWay iOS arm64 device simulator native core"
     },
     "ffmpeg": {
       "inputs": [
@@ -49,7 +50,10 @@
         "FFMpeg-iOS-Fusion.zip",
         "FFMpeg-iOS-dependency-sources.zip"
       ],
-      "host": "macos"
+      "host": "macos",
+      "label": "FFmpeg {version} iOS arm64 device simulator XCFramework",
+      "workflow": "ffmpeg-native-artifacts.yml",
+      "version_file": "Extensions/_3rdLib/FFmpeg-build/FFmpegVersion.cmake"
     },
     "ffmpeg-android": {
       "host": "linux",
@@ -72,7 +76,10 @@
         "ffmpeg-sdk/arm64-v8a/lib/libavcodec.so",
         "openssl-sdk/manifest.json",
         "openssl-sdk/arm64-v8a/lib/libcrypto.a"
-      ]
+      ],
+      "label": "FFmpeg {version} Android arm64-v8a LGPL shared OpenSSL TLS SDK",
+      "workflow": "ffmpeg-native-artifacts.yml",
+      "version_file": "Extensions/_3rdLib/FFmpeg-build/FFmpegVersion.cmake"
     }
   }
 }
