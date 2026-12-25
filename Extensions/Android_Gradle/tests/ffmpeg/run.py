@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--ffmpeg-sdk', required=True, type=Path)
@@ -35,7 +36,12 @@ run([jdk/'javac', '--release', '8', '-cp', args.android_jar, '-d', classes,
 run([jdk/'java', '-Xcheck:jni', '-Djava.library.path='+str(build/'native')+os.pathsep+str(args.audio_root/'lib'), '-cp',str(classes)+os.pathsep+str(args.android_jar), '_DeLib.DecodeTest', media, raw, image])
 wave=build/'music.wav'
 run(['ffmpeg','-v','error','-y','-f','lavfi','-i','sine=frequency=440:sample_rate=44100:duration=3','-ac','2',wave])
-subprocess.run([str(jdk/'java'),'-Xcheck:jni','-Djava.library.path='+str(build/'native')+os.pathsep+str(args.audio_root/'lib'),'-cp',str(classes)+os.pathsep+str(args.android_jar),'_DeLib.AudioTest',str(media),str(wave)],check=True,env=dict(os.environ,SDL_AUDIODRIVER='dummy'))
+audio_test = [str(jdk/'java'), '-Xcheck:jni', '-Djava.library.path='+str(build/'native')+os.pathsep+str(args.audio_root/'lib'),
+              '-cp', str(classes)+os.pathsep+str(args.android_jar), '_DeLib.AudioTest']
+audio_env = dict(os.environ, SDL_AUDIODRIVER='dummy')
+subprocess.run([*audio_test, str(media), str(wave)], check=True, env=audio_env)
+subprocess.run([sys.executable, cpp.parent/'verify_https.py', '--jni', *audio_test, '--https'],
+               check=True, env=audio_env)
 shared=repo/'Extensions/_3rdLib'
 utility=repo/'Extensions/_DeLib'
 run(['c++', '-std=c++20', '-DOFE_TEST_MEDIA_CRYPTO', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',

@@ -133,6 +133,9 @@ int main(int argc, char** argv) {
         check(buffered.playbackClock() == 105, "output clock units");
         check(pollFrame(buffered, show) && buffered.decoder().get_videoPosition() == 100,
             "prefetch discarded a due frame before its replacement reached the output clock");
+        check(buffered.videoPosition() == 100, "snapshot did not follow the presented frame");
+        check(buffered.seek(500, AVSEEK_FLAG_BACKWARD, false, show) >= 0 &&
+              buffered.videoPosition() == 500, "fast seek retained the previous position");
         simulatedTime = 0;
     }
     blockDecoderAfter(0);

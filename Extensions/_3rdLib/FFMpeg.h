@@ -50,6 +50,7 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 
+#include <libavutil/dict.h>
 #include <libavutil/opt.h>
 #include <libavutil/time.h>
 #include <libavutil/imgutils.h>
@@ -251,6 +252,8 @@ public:
     std::shared_ptr<const FFMpegDevice> device;
 
 	ofe::avio::Factory createInput;
+    // Copied with decoder retries. Each playback or preview open consumes its own dictionary.
+    std::map<std::string, std::string> demuxerOptions;
 	FFMpegOptions() = default;
 
     bool UsesHardware() const {
@@ -777,7 +780,26 @@ private:
     }
 #endif //  AUDIO_TEMPO
 
-	// from file
+    int openFormatInput(AVFormatContext** format, const char* url, const AVInputFormat* fmt) const {
+        if (options.demuxerOptions.empty()) return avformat_open_input(format, url, fmt, nullptr);
+
+        AVDictionary* settings = nullptr;
+        for (const auto& [key, value] : options.demuxerOptions) {
+            const int result = av_dict_set(&settings, key.c_str(), value.c_str(), 0);
+            if (result < 0) {
+                av_dict_free(&settings);
+                // Match avformat_open_input's ownership contract on failure.
+                avformat_free_context(*format);
+                *format = nullptr;
+                return result;
+            }
+        }
+        const int result = avformat_open_input(format, url, fmt, &settings);
+        av_dict_free(&settings); // Unconsumed options belong to the caller.
+        return result;
+    }
+
+    // from file
     inline int init_formatContext(AVFormatContext** ppFormatContext, const char* pFilePath,
 		const AVInputFormat* fmt = nullptr) {
 		*ppFormatContext = avformat_alloc_context();
@@ -787,7 +809,7 @@ private:
             return static_cast<FFMpeg*>(opaque)->interruptVideo.load();
         }, this };
 
-        return avformat_open_input(ppFormatContext, pFilePath, fmt, nullptr);
+        return openFormatInput(ppFormatContext, pFilePath, fmt);
 	}
 
     int init_formatContext(AVFormatContext** format, ofe::avio::Context& owner,
@@ -803,7 +825,7 @@ private:
         (*format)->flags |= AVFMT_FLAG_CUSTOM_IO;
 
         // With no format hint avformat probes through the custom IO.
-        const auto status = avformat_open_input(format, nullptr, fmt, nullptr);
+        const auto status = openFormatInput(format, nullptr, fmt);
         if (status >= 0) owner = std::move(io);
 
         return status;
