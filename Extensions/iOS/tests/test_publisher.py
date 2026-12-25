@@ -10,6 +10,7 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[2] / '_Script/FindTheWayIOS.py'
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '_Script'))
 spec = importlib.util.spec_from_file_location('ios_publisher', SCRIPT)
 publisher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publisher)

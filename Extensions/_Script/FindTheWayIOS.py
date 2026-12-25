@@ -8,6 +8,8 @@ from pathlib import Path
 import plistlib
 import tempfile
 
+from PackageExtension import extension_codec
+
 EXTENSIONS = Path(__file__).resolve().parent.parent
 
 spec = importlib.util.spec_from_file_location('findtheway_ios_core',
@@ -15,14 +17,6 @@ spec = importlib.util.spec_from_file_location('findtheway_ios_core',
 core = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(core)
 payload_files, sha, source_hashes, verify = core.payload_files, core.sha, core.source_hashes, core.verify
-
-
-def extension_codec():
-    script = Path(__file__).resolve().parents[1] / 'iOS/Tools/make_ext.py'
-    spec = importlib.util.spec_from_file_location('ftw_ext_codec', script)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def package_contents(files: dict[str, Path], root: Path) -> dict[str, bytes]:

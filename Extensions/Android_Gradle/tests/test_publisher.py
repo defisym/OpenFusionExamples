@@ -1,6 +1,7 @@
 """Packaging regression tests; no SDK, NDK or network required."""
 import hashlib
 import importlib.util
+import sys
 import io
 import json
 import subprocess
@@ -9,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '_Script'))
 spec = importlib.util.spec_from_file_location('ftw_publish', Path(__file__).resolve().parents[2] / '_Script/FindTheWay.py')
 publish = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publish)

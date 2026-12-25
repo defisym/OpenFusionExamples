@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import zipfile
 
-from FindTheWayIOS import extension_codec
+from PackageExtension import extension_codec
 from NativeArtifacts import resolve
 
 EXTENSIONS = Path(__file__).resolve().parent.parent
