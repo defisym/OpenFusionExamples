@@ -1,6 +1,6 @@
 #pragma once
 #include "FFMpeg.h"
-#include <atomic>
+#include <functional>
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -24,8 +24,9 @@ private:
 
     const size_t slotCount;
     FFMpeg core;
-    std::atomic<double> queuedAudioSeconds{0};
-    std::atomic_bool audioBufferPending{false};
+    using OutputClock = std::function<double()>;
+    OutputClock outputClock;
+    double pictureEnd = 0;
     // The owner presents frames. While it is away the decoder can retire a frame
     // only once a decoded successor is due on the same playback clock.
     // A future publishes the frame and propagates a decoder exception to the owner.
@@ -41,7 +42,7 @@ private:
             ~Slot() { av_frame_free(&frame); }
         };
         FFMpeg& core;
-        const std::atomic<double>& queuedAudioSeconds;
+        const OutputClock& outputClock;
         std::vector<Slot> slots;
         bool rolling = false;
         size_t head = 0, count = 0;
@@ -52,8 +53,8 @@ private:
         bool stopping = false;
         std::thread worker;
 
-        VideoDecodeQueue(FFMpeg& decoder, const std::atomic<double>& audioDelay, size_t capacity)
-            : core(decoder), queuedAudioSeconds(audioDelay), slots(capacity) {
+        VideoDecodeQueue(FFMpeg& decoder, const OutputClock& clock, size_t capacity)
+            : core(decoder), outputClock(clock), slots(capacity) {
             for (const auto& slot : slots)
                 if (!slot.frame) throw std::bad_alloc();
             worker = std::thread([this] {
@@ -124,7 +125,7 @@ private:
             if (!(pts > current.timing.pts)) return milliseconds(0);
             double clock, speed;
             if (!core.videoClockSnapshot(clock, speed)) return milliseconds(2);
-            clock -= queuedAudioSeconds.load();
+            if (outputClock) clock = outputClock();
             if (speed <= 0 || !canSynchronize(pts - clock)) return milliseconds(0);
             if (pts > clock) {
                 const auto delay = duration<double>((pts - clock) / speed);
@@ -211,8 +212,10 @@ private:
             if (opening) lock.lock();
             if (result >= 0) {
                 using Action = FFMpeg::VideoAction;
+                double frameEnd = 0;
                 const auto action = core.consumeVideoSlot(slot.frame, slot.timing, opening, openingNextClock,
                     [&](double pts, double master) {
+                        frameEnd = pts + slot.timing.duration;
                         if (opening) {
                             openingNextClock = pts + slot.timing.duration;
                             // A frame covers [pts, pts + duration); the next frame owns the boundary.
@@ -221,7 +224,9 @@ private:
                                 NearlyEqualDBL(openingNextClock, openingTarget);
                             return accurateOpening && endsBeforeTarget ? Action::skip : Action::display;
                         }
-                        const double diff = pts - (master - queuedAudioSeconds.load());
+                        // Use the same output snapshot for both display and replacement.
+                        const double clock = outputClock ? outputClock() : master;
+                        const double diff = pts - clock;
                         const double threshold = (std::max)(slot.timing.duration, AV_SYNC_THRESHOLD);
                         if (canSynchronize(diff)) {
                             // A long frame duration is a late-drop allowance, not permission to display early.
@@ -231,7 +236,7 @@ private:
                             if (!next) return Action::display;
                             if (next->result.get() < 0) return Action::display;
                             if (next->timing.pts > pts)
-                                return next->timing.pts <= master ? Action::skip : Action::display;
+                                return next->timing.pts <= clock ? Action::skip : Action::display;
 
                             // Fall back to duration only when the PTS interval is unusable.
                             if (diff > -AV_NOSYNC_THRESHOLD && diff <= -threshold) return Action::skip;
@@ -239,6 +244,8 @@ private:
                         return Action::display;
                     });
                 if (action == Action::wait) return 0;
+                if (action == Action::display && outputClock)
+                    pictureEnd = frameEnd;
                 if (action == Action::skip) {
                     queue.pop();
                     queue.fill(opening ? 1 : slotCount);
@@ -317,7 +324,7 @@ public:
             if (result < 0) return result;
             return delivered ? 0 : AVERROR_INVALIDDATA;
         }
-        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>(core, queuedAudioSeconds, slotCount);
+        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>(core, outputClock, slotCount);
         else cancelVideoJobs();
         const bool single = core.isSingleFrame();
         ms = (std::max)(int64_t{0}, ms);
@@ -347,6 +354,7 @@ public:
         software->core.set_sdl_volume(player->core.get_sdl_volume());
         const int tempo = software->core.set_audioTempo(player->core.get_audioTempo());
         if (tempo < 0) return tempo;
+        software->outputClock = player->outputClock;
         player = std::move(software);
         return player->open(ms, accurate, callback);
     }
@@ -363,14 +371,15 @@ public:
     ~FFMpegPlayback() { cancelVideoJobs(); }
     FFMpeg& decoder() { return core; }
 
-    // The output adapter reports PCM held after audio_fillData returns.
-    void setAudioBufferState(double seconds, bool pending) {
-        queuedAudioSeconds = seconds;
-        audioBufferPending = pending;
+    // Install before starting the video worker. The adapter owns the timebase
+    // and keeps it alive for both the presentation thread and the queue.
+    void setOutputClock(OutputClock clock) {
+        if (videoWorker) throw std::logic_error("Cannot replace an active playback clock");
+        outputClock = std::move(clock);
     }
 
     double playbackClock() {
-        return core.get_playbackClock() - queuedAudioSeconds.load() * 1000.0;
+        return outputClock ? outputClock() * 1000.0 : core.get_playbackClock();
     }
     int seek(int64_t ms, int flags, bool accurate, const FrameDataCallBack& callback) {
         if (!ValidSeekFlags(flags)) return AVERROR(EINVAL);
@@ -382,14 +391,16 @@ public:
             });
         }
         cancelVideoJobs();
-        return core.seek(ms, flags, accurate, callback);
+        const int result = core.seek(ms, flags, accurate, callback);
+        if (result >= 0) pictureEnd = 0;
+        return result;
     }
     // A loop boundary can also deliver a picture. Report both to the binding.
     enum Tick { Idle = 0, Frame = 1, End = 2, Looped = 4 };
 
     // Wait for the audio tail as well as the last picture. Windows' fluent
     // video loop continues to use get_nextFrame directly.
-    int tick(bool loop, bool accurate, const FrameDataCallBack& callback) {
+    int tick(bool loop, bool accurate, const FrameDataCallBack& callback, bool audioPending = false) {
         if (core.get_pause()) return Idle;
         int events = Idle;
         auto present = [&](const unsigned char* data, int pitch, int rows) {
@@ -401,8 +412,8 @@ public:
             if (result < 0 && result != AVERROR_EOF) return result;
             if (events & Frame) return events;
         }
-        if (audioBufferPending) return Idle;
-        if (!core.playback_finished() || audioBufferPending) return Idle;
+        if (audioPending || !core.playback_finished()) return Idle;
+        if (outputClock && outputClock() < pictureEnd) return Idle;
         if (!loop) return End;
 
         cancelVideoJobs();
@@ -412,13 +423,14 @@ public:
             ~ResumeAudio() { core.pauseForVideoPreroll(false); }
         } resume{core};
         const int result = core.seek(0, AVSEEK_FLAG_BACKWARD, accurate, present);
+        if (result >= 0) pictureEnd = 0;
         return result < 0 ? result : events | Looped;
     }
 
     int get_nextFrame(const FrameDataCallBack& callback) {
         if (core.holdingPreviewImage()) return 0;
         if (!videoWorker) {
-            videoWorker = std::make_unique<VideoDecodeQueue>(core, queuedAudioSeconds, slotCount);
+            videoWorker = std::make_unique<VideoDecodeQueue>(core, outputClock, slotCount);
             if (opening) queueFirstFrame();
         }
         const int result = presentQueuedVideo(callback);

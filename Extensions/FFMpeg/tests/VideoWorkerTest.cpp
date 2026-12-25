@@ -117,6 +117,24 @@ int main(int argc, char** argv) {
         check(pixels && stride >= 64 * 4 && height == 48, "invalid output");
         ++displayed;
     };
+    {
+        // Core runs ahead while the output device is still playing frame 0.
+        simulatedTime = 1000000;
+        std::atomic<double> output{0};
+        FFMpegPlayback buffered(std::string(argv[1]), options);
+        buffered.setOutputClock([&] { return output.load(); });
+        auto show = [](const unsigned char*, int, int) {};
+        check(buffered.open(0, true, show) == 0, "open buffered playback");
+        buffered.decoder().set_pause(false);
+        check(pollFrame(buffered, show), "first buffered frame");
+        simulatedTime += 250000;
+        std::this_thread::sleep_for(30ms);
+        output = .105;
+        check(buffered.playbackClock() == 105, "output clock units");
+        check(pollFrame(buffered, show) && buffered.decoder().get_videoPosition() == 100,
+            "prefetch discarded a due frame before its replacement reached the output clock");
+        simulatedTime = 0;
+    }
     blockDecoderAfter(0);
     auto opening = std::async(std::launch::async, [&] {
         const auto caller = std::this_thread::get_id();
