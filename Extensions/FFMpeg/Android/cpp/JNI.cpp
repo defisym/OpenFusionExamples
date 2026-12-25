@@ -64,11 +64,36 @@ struct Session {
             frameHeight = height;
         };
     }
-    void initAudio() {
+    void initAudio(JNIEnv* env) {
         if (!player->decoder().has_audio()) return;
         client = OFEAudio_Acquire();
         if (!client) throw std::runtime_error("Cannot acquire shared Mixer X output");
-        pcm = std::make_unique<ofe::audio::SDLBufferedPCM>(1024, 2,
+        constexpr size_t mixerFrames = 1024;
+        size_t blockFrames = mixerFrames;
+#ifdef __ANDROID__
+        // Match SDLAudioManager.open: Mixer X reports its callback size, not the
+        // larger AudioTrack write that SDL assembles from consecutive callbacks.
+        int rate = 44100;
+        OFEAudio_GetSpec(&rate, nullptr, nullptr);
+        auto track = env->FindClass("android/media/AudioTrack");
+        if (!track) throw std::runtime_error("AudioTrack unavailable");
+        auto minimum = env->GetStaticMethodID(track, "getMinBufferSize", "(III)I");
+        if (!minimum) throw std::runtime_error("AudioTrack.getMinBufferSize unavailable");
+        constexpr jint stereo = 12, pcm16 = 2; // CHANNEL_OUT_STEREO, ENCODING_PCM_16BIT
+        const int bytes = env->CallStaticIntMethod(track, minimum, rate, stereo, pcm16);
+        env->DeleteLocalRef(track);
+        if (env->ExceptionCheck()) throw std::runtime_error("Cannot query AudioTrack buffer");
+        constexpr auto frameBytes = ofe::audio::SDLBufferedPCM::frameBytes;
+        const size_t deviceFrames = bytes > 0
+            ? std::max(mixerFrames, (static_cast<size_t>(bytes) + frameBytes - 1) / frameBytes)
+            : mixerFrames;
+        const size_t burst = (deviceFrames + mixerFrames - 1) / mixerFrames * mixerFrames;
+        const size_t sourceFrames = (burst * 44100ULL + rate - 1) / rate;
+        blockFrames = (sourceFrames + mixerFrames - 1) / mixerFrames * mixerFrames;
+        __android_log_print(ANDROID_LOG_DEBUG, "OFE.PCM", "rate=%d device=%zu block=%zu count=2",
+                            rate, deviceFrames, blockFrames);
+#endif
+        pcm = std::make_unique<ofe::audio::SDLBufferedPCM>(blockFrames, 2,
             [this](uint8_t* data, size_t frames) {
 #ifdef __ANDROID__
                 [[maybe_unused]] static thread_local const int named =
@@ -237,7 +262,7 @@ extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring 
             options.createInput = ofe::avio::makeInput<CryptoReader>(source, bytes);
         }
         session->player = std::make_unique<FFMpegPlayback>(file, options);
-        session->initAudio();
+        session->initAudio(env);
         std::lock_guard lock(registryMutex); auto id = nextId++; players.emplace(id, std::move(session)); return id;
     } catch (const std::exception& e) { fail(env, e.what()); return 0; }
 }

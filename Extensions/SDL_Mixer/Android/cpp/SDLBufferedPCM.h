@@ -6,6 +6,8 @@
 #include <atomic>
 #include <cstring>
 #include <utility>
+#include <vector>
+#include <algorithm>
 #include <memory>
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -23,13 +25,13 @@ public:
               [this](PCMBuffer::State state) noexcept {
                   exhausted = state.ended && !state.frames;
               }),
+          staging(blockFrames * frameBytes),
           stream(OFEAudio_CreatePullPCM(render, this)) {}
 
     ~SDLBufferedPCM() {
         OFEAudio_DestroyPCM(stream);
 #ifdef __ANDROID__
-        if (buffer.underruns() || buffer.lockMisses())
-            __android_log_print(ANDROID_LOG_DEBUG, "OFE.PCM", "underruns=%u lock_misses=%u",
+        __android_log_print(ANDROID_LOG_DEBUG, "OFE.PCM", "underruns=%u lock_misses=%u",
                 buffer.underruns(), buffer.lockMisses());
 #endif
     }
@@ -57,6 +59,8 @@ public:
     void reset(double positionMs) {
         pause();
         buffer.reset();
+        offset = available = 0;
+        staged = false;
         OFEAudio_PCMReset(stream, positionMs);
         clock->reset(positionMs / 1000.);
         drained = false;
@@ -67,7 +71,7 @@ public:
     bool pending(double speed) {
         buffer.rethrowError();
         if (drained) return false;
-        if (!exhausted) return true;
+        if (!exhausted || staged) return true;
         OFEAudio_PCMFlush(stream);
         if (OFEAudio_PCMPending(stream)) return true;
         clock->finish(speed);
@@ -83,6 +87,12 @@ private:
     std::atomic_bool exhausted{false};
     bool running = false, drained = false;
     PCMBuffer buffer;
+    // SDL can issue several pulls back-to-back for one AudioTrack write.
+    // Only the first pull of each block needs the producer queue.
+    std::vector<uint8_t> staging;
+    size_t offset = 0, available = 0;
+    double secondsPerFrame = 0;
+    std::atomic_bool staged{false};
     std::atomic_int volume{SDL_MIX_MAXVOLUME};
     void* stream;
 
@@ -93,11 +103,32 @@ private:
         std::memset(output, 0, bytes);
         const int gain = self.volume.load();
         double mediaSeconds = 0;
-        const auto read = self.buffer.read(static_cast<size_t>(bytes) / frameBytes, [&](const uint8_t* input, size_t frames) noexcept {
-            const auto size = static_cast<Uint32>(frames * frameBytes);
-            SDL_MixAudioFormat(output, input, AUDIO_S16SYS, size, gain);
-            output += size;
-        }, &mediaSeconds);
+        const size_t requested = static_cast<size_t>(bytes) / frameBytes;
+        size_t read = 0;
+        while (read < requested) {
+            if (!self.available) {
+                self.offset = 0;
+                double duration = 0;
+                auto* dst = self.staging.data();
+                self.available = self.buffer.read(self.staging.size() / frameBytes,
+                    [&](const uint8_t* input, size_t frames) noexcept {
+                        std::memcpy(dst, input, frames * frameBytes);
+                        dst += frames * frameBytes;
+                        // Publish before the queue observer can signal EOF.
+                        self.staged = true;
+                    }, &duration);
+                if (!self.available) break;
+                self.secondsPerFrame = duration / self.available;
+            }
+            const size_t frames = std::min(requested - read, self.available);
+            SDL_MixAudioFormat(output + read * frameBytes, self.staging.data() + self.offset * frameBytes,
+                               AUDIO_S16SYS, static_cast<Uint32>(frames * frameBytes), gain);
+            mediaSeconds += frames * self.secondsPerFrame;
+            read += frames;
+            self.offset += frames;
+            self.available -= frames;
+            if (!self.available) self.staged = false;
+        }
         if (read) self.clock->submit(mediaSeconds, read / 44100.);
     }
 };
