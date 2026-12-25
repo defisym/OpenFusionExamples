@@ -371,6 +371,12 @@ public:
     ~FFMpegPlayback() { cancelVideoJobs(); }
     FFMpeg& decoder() { return core; }
 
+    // A custom AVIO owner can hold its interrupt flag until both workers
+    // are idle, then clear it before the actual seek starts reading.
+    void stopVideoReads() {
+        if (videoWorker) cancelVideoJobs();
+    }
+
     // Install before starting the video worker. The adapter owns the timebase
     // and keeps it alive for both the presentation thread and the queue.
     void setOutputClock(OutputClock clock) {
