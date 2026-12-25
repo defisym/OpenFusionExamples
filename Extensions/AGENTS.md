@@ -53,6 +53,29 @@ such update, synchronize portable behavior to Android, and preserve necessary
 platform-specific runtime implementations. The skill includes the comparison
 paths, reviewed revision, compatibility requirements and validation workflow.
 
+# FFmpeg Android export for diagnosis
+
+Use `FFMpeg/ToInstall/Files/Examples/FFMpeg/FFMpeg.zip` as the Gradle project
+source for Android build and device diagnosis. Fusion refreshes this ZIP
+alongside `FFMpeg.apk` on each example build. Check the export timestamp and
+extract the latest ZIP into a fresh scratch directory for local edits or
+rebuilds. Retire old exports such as `D:\Temp\FFMpeg` from the diagnostic
+workflow. The extension installer ZIP for Fusion lives under
+`FFMpeg/ToInstall/Files/Data/Runtime/Android/FFMpeg.zip`.
+
+# Android Fusion renderer JNI contracts
+
+Inspect the Runtime from the actual Fusion exporter used for testing. A Java
+renderer method that accepts ITexture can still read Banks.CImage.ptr in JNI.
+For image draw calls, use a Runtime-allocated CImage and its supported texture
+and destruction APIs. Keep platform adapters from passing synthetic ITexture
+objects or manufacturing native pointers. Preserve renderer transforms and ink
+effects through the existing Fusion API.
+
+Before claiming Android rendering is verified, test the first displayed frame
+in a real Fusion-exported APK on a device and check Logcat for JNI aborts.
+Standalone GL probes and Java signature fixtures do not cover this JNI contract.
+
 # iOS Runtime object helpers
 
 For iOS Runtime and object helper changes, follow

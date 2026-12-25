@@ -38,6 +38,10 @@ FIXTURES={
 'Runtime/MMFRuntime': 'public class MMFRuntime extends android.app.Activity {public static MMFRuntime inst; public boolean texPremultiply;}',
 'OpenGL/ITexture': '''public abstract class ITexture {public boolean antialiased;
  public abstract int texture(); public abstract int getWidth(); public abstract int getHeight();}''',
+'Banks/CImage': '''public abstract class CImage extends OpenGL.ITexture {
+ public CImage(boolean antialiased){} public abstract void onDestroy();
+ public void createTexture(int width,int height,boolean resample){} public void destroy(){} public boolean isEmpty(){return false;}
+ public int texture(){return 1;} public int getWidth(){return 1;} public int getHeight(){return 1;}}''',
 'OpenGL/GLRenderer': '''public abstract class GLRenderer {public static GLRenderer inst;
  public abstract void renderFlush(); public abstract void renderImage(ITexture t,boolean a,int x,int y,int w,int h,int shader,int effect,int param);
  public abstract void renderScaledRotatedImage(ITexture t,boolean a,float angle,float sx,float sy,int hx,int hy,int x,int y,int w,int h,int shader,int effect,int param);}''',

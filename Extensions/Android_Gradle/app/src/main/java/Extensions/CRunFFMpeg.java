@@ -106,7 +106,7 @@ public final class CRunFFMpeg extends CRunExtension {
         if (!currentTextureReady()) return;
         float sx = stretch ? width / (float)texture.getWidth() : ho.roc.rcScaleX;
         float sy = stretch ? height / (float)texture.getHeight() : ho.roc.rcScaleY;
-        GLRenderer.inst.renderScaledRotatedImage(texture, true, ho.roc.rcAngle, sx, sy, 0, 0,
+        GLRenderer.inst.renderScaledRotatedImage(texture.image(), true, ho.roc.rcAngle, sx, sy, 0, 0,
             ho.hoX - rh.rhWindowX, ho.hoY - rh.rhWindowY, texture.getWidth(), texture.getHeight(),
             ho.ros.rsEffectShader, ho.ros.rsEffect, ho.ros.rsEffectParam);
     }
