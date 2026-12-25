@@ -32,3 +32,6 @@ __pycache__/
 
 # Local builds, toolchains, downloads and verification logs
 /work/
+
+# Per-user Visual Studio settings in dependency build projects
+/Extensions/_3rdLib/*-build/**/*.vcxproj.user

@@ -419,11 +419,13 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
           Condition="'$(FFMpegPackageAndroid)'=='true' and '$(Configuration)'=='Run_Only Unicode' and '$(DesignTimeBuild)'!='true'">
     <Message Text="Packaging FFMpeg Android extension ZIP" Importance="high" />
     <Exec WorkingDirectory="$(ProjectDir)"
-          Command="call &quot;$(ProjectDir)..\_Script\FFMpeg.bat&quot; --no-pause --abi arm64-v8a --fetch-android-sdk" />
+          EnvironmentVariables="FusionRoot=$(FusionRoot)"
+          Command="call &quot;$(ProjectDir)..\_Script\FFMpeg.bat&quot; --no-pause --abi arm64-v8a --fetch-android-sdk --install-android" />
   </Target>
   <Target Name="PackageFFMpegIOS" BeforeTargets="PackageFFMpegAndroid" AfterTargets="Build"
           Condition="'$(FFMpegPackageIOS)'=='true' and '$(Configuration)'=='Run_Only Unicode' and '$(DesignTimeBuild)'!='true'">
     <Exec WorkingDirectory="$(ProjectDir)"
-          Command="call &quot;$(ProjectDir)..\_Script\FFMpeg.bat&quot; --ios-only --no-pause" />
+          EnvironmentVariables="FusionRoot=$(FusionRoot)"
+          Command="call &quot;$(ProjectDir)..\_Script\FFMpeg.bat&quot; --ios-only --install-ios --no-pause" />
   </Target>
 </Project>

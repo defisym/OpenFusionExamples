@@ -136,21 +136,18 @@ if __name__ == '__main__':
     parser.add_argument('--abi', choices=list(ABIS), action='append', help='Subset for development; release packages need all four ABIs')
     parser.add_argument('--no-pause', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--fetch-android-sdk', action='store_true', help='Resolve Windows publishing SDKs from GitHub Actions')
-    parser.add_argument('--ios-only', action='store_true', help='Prepare the verified iOS Fusion integration package')
+    parser.add_argument('--ios-only', action='store_true', help='Package the iOS Fusion runtime extension')
+    parser.add_argument('--install-ios', action='store_true', help='Install the iOS extension into FusionRoot')
+    parser.add_argument('--install-android', action='store_true', help='Install the Android extension into FusionRoot')
     args = parser.parse_args()
     if args.ios_only:
-        from NativeArtifacts import resolve
-        cache = Path(os.environ.get('LOCALAPPDATA', Path.home() / '.cache')) / 'OFE' / 'native-artifacts'
-        native = resolve('ffmpeg', cache)
-        output = EXTENSIONS / 'FFMpeg/ToInstall/iOS'
-        output.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='.ios-stage-', dir=output) as stage:
-            for name in ('FFMpeg-iOS-Fusion.zip', 'FFMpeg-iOS-dependency-sources.zip'):
-                shutil.copy2(native / name, Path(stage) / name)
-            for artifact in Path(stage).iterdir():
-                artifact.replace(output / artifact.name)
-        print('Published:', output)
+        from FFMpegIOS import publish
+        publish(install=args.install_ios)
         sys.exit(0)
+    android_destination = None
+    if args.install_android:
+        from FFMpegIOS import runtime_directory
+        android_destination = runtime_directory('Android') / 'FFMpeg.zip'
     ninja = None
     if args.ndk and args.cmake: ndk, cmake = args.ndk, args.cmake
     else:
@@ -191,3 +188,8 @@ if __name__ == '__main__':
     audio_sources=audio_builder.prepare(args.audio_sources.resolve())
     audio_builds=audio_builder.build(audio_sources,args.audio_build_root.resolve(),cmake.resolve(),ndk.resolve(),args.abi or list(ABIS),ninja=ninja)
     package(sdk, ndk.resolve(), cmake.resolve(), args.output.resolve(), args.abi or list(ABIS), args.build_root.resolve(), audio_sources, args.audio_sources.resolve(), audio_builds, ninja)
+
+    if android_destination is not None:
+        from FFMpegIOS import copy_atomic
+        copy_atomic(args.output, android_destination)
+        print('Installed Android extension:', android_destination)

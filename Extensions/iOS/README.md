@@ -42,8 +42,21 @@ should derive their configuration from their own artifacts and targets.
 
 RunOnly verifies the local FTW handoff first. If it is missing or stale,
 it uses the configured Actions artifact resolver. FFmpeg uses the same resolver
-for its iOS Fusion ZIP and corresponding sources, staged under
-FFMpeg/ToInstall/iOS. Use /p:FFMpegPackageIOS=false for a build without iOS.
+to create and install the real FFMpeg.ext from the verified Apple framework.
+The runtime extension is staged under FFMpeg/ToInstall/Files/Data/Runtime/iPhone.
+The corresponding dependency source archive remains available as a CI artifact.
+RunOnly does not copy it into the installer. Use /p:FFMpegPackageIOS=false to
+disable iOS packaging.
+
+After exporting from Fusion, run the bundled Xcode configurator from the export
+root on macOS with the Ruby xcodeproj gem installed:
+
+```sh
+ruby OFEFFMpeg/install.rb YourApp.xcodeproj Frameworks/OFEVideo.xcframework
+```
+
+The configurator links and embeds the dynamic framework and sets the adapter's
+Objective-C++ compile options. The framework is already present in the .ext.
 
 NativeArtifacts.json registers each component's source inputs, producer command
 and required outputs. The resolver verifies SHA-256 hashes in the local cache
