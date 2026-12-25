@@ -48,7 +48,8 @@ the active decoding path. MediaCodec component selection depends on the device.
   color mask, blend, depth, scissor, cull and stencil enables. It never draws an
   overlay View or takes over Fusion's output surface.
 - A per-player producer calls the original C++ `audio_fillData` into two
-  1,024-frame stereo S16/44.1 kHz blocks. FFmpeg's libavfilter `atempo` chain
+  stereo S16/44.1 kHz blocks. Android sizes each block in multiples of 1,024
+  frames using the AudioTrack minimum buffer size. FFmpeg's libavfilter `atempo` chain
   preserves pitch. Mixer X pulls available samples through a looping chunk on
   the shared SDL_Mixer device. The callback mixes at the current volume and
   leaves missing samples silent. Volume changes do not pause the producer.
@@ -59,7 +60,10 @@ the active decoding path. MediaCodec component selection depends on the device.
   time without reading the physical AudioTrack playback head.
 - Suspension freezes output and lets an in-progress read finish. Seek and close
   interrupt outstanding reads before waiting for the workers. HTTPS uses a
-  session-owned AVIO interrupt flag. A new seek can still wait for network I/O.
+  session-owned AVIO interrupt flag. The wrapper clears it before the new
+  Range request. A new seek can still wait for network I/O.
+- With buffered audio, JNI metadata queries use the video PTS recorded by
+  the playback wrapper so that a stalled audio read cannot stall position polling.
 
 Android API 21+ and a current GLES 2+ Fusion renderer are required. Tempo works
 through the shared libavfilter chain on API 21+. Open/seek/video decode and input materialization remain
@@ -182,6 +186,10 @@ python3 Extensions/Android_Gradle/tests/ffmpeg/compile_android.py \
 python3 Extensions/Android_Gradle/tests/object_helpers/run.py
 python3 Extensions/Android_Gradle/tests/ffmpeg/sdk_version_test.py
 ```
+
+The host suite requires the OpenSSL CLI and an HTTPS-enabled FFmpeg build.
+It stalls a local HTTPS response, polls the player, seeks to a new Range and
+checks that audio advances after the seek.
 
 Host tests exercise the actual JNI decoder and compare every RGBA frame against
 FFmpeg CLI output, including B-frame EOF, static/alpha images, Unicode filenames, buffer bounds, accurate

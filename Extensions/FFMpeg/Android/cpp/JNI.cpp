@@ -119,12 +119,16 @@ struct Session {
     }
 
     void prepareSeek() {
-        // The async protocol latches I/O cancellation until close. Stop the
-        // decoder jobs for a seek, but keep the HTTP reader alive for reuse.
+        // Interrupt both custom HTTPS I/O and decoder jobs before waiting for
+        // either worker. The seek itself must be able to open a new Range.
+        interruptIO = true;
         player->decoder().interruptVideoRead(true);
         struct Restore {
             Session& owner;
-            ~Restore() { owner.player->decoder().interruptVideoRead(false); }
+            ~Restore() {
+                owner.player->decoder().interruptVideoRead(false);
+                owner.interruptIO = false;
+            }
         } restore{*this};
         if (pcm) pcm->pause();
         player->stopVideoReads();
@@ -233,14 +237,15 @@ extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring 
                 AVDictionary* settings = nullptr;
                 av_dict_set(&settings, "ca_file", ca.c_str(), 0);
                 av_dict_set(&settings, "tls_verify", "1", 0);
-                av_dict_set(&settings, "protocol_whitelist", "async,https,tls,tcp", 0);
+                av_dict_set(&settings, "protocol_whitelist", "https,tls,tcp", 0);
                 av_dict_set(&settings, "rw_timeout", "15000000", 0);
                 AVIOContext* io = nullptr;
                 const AVIOInterruptCB interrupt{[](void* value) -> int {
                     return static_cast<std::atomic_bool*>(value)->load();
                 }, cancel};
-                const auto url = "async:" + file;
-                const int result = avio_open2(&io, url.c_str(), AVIO_FLAG_READ, &interrupt, &settings);
+                // FFmpeg's async protocol latches cancellation for the lifetime
+                // of the input. Direct HTTPS can resume after a seek interruption.
+                const int result = avio_open2(&io, file.c_str(), AVIO_FLAG_READ, &interrupt, &settings);
                 av_dict_free(&settings);
                 if (result < 0) throw FFMpegException(FFMpegException_DecodeFailed, result);
                 return ofe::avio::Context(io, [](AVIOContext* context) { avio_closep(&context); });
@@ -270,7 +275,7 @@ extern "C" JNIEXPORT jlongArray JNICALL JNI_NAME(nInfo)(JNIEnv* env, jclass, jlo
         const bool ready = session->frameWidth > 0;
         jlong values[] = {ready ? session->frameWidth : p->get_width(),
             ready ? session->frameHeight : p->get_height(), p->get_videoDuration(),
-            p->get_videoPosition(), p->get_hwDecodeState(), p->get_finishState(), ready};
+            session->player->videoPosition(), p->get_hwDecodeState(), p->get_finishState(), ready};
         auto out = env->NewLongArray(7); if (out) env->SetLongArrayRegion(out, 0, 7, values); return out;
     } catch (const std::exception& e) { fail(env, e.what()); return nullptr; }
 }

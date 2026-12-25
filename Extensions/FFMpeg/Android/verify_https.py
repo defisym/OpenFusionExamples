@@ -1,4 +1,4 @@
-"""Probe FFmpeg HTTPS, certificate rejection and HTTP Range using a silent fixture."""
+"""Probe HTTPS with ffprobe or run a stalled Range seek through the host JNI player."""
 import http.server
 import re
 import ssl
@@ -8,7 +8,8 @@ import tempfile
 import threading
 from pathlib import Path
 
-probe = Path(sys.argv[1]).resolve()
+jni = sys.argv[1] == "--jni"
+release = threading.Event()
 
 
 def run(*args, check=True):
@@ -18,8 +19,14 @@ def run(*args, check=True):
 with tempfile.TemporaryDirectory(prefix="ofe-tls-test-") as temp:
     root = Path(temp)
     video = root / "video.mp4"
-    run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
-        "-t", "12", "-an", "-c:v", "mpeg4", "-q:v", "2", str(video))
+    if jni:
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
+            "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000", "-t", "5",
+            "-c:v", "mpeg4", "-q:v", "2", "-c:a", "aac", "-movflags", "+faststart", str(video))
+    else:
+        probe = Path(sys.argv[1]).resolve()
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
+            "-t", "12", "-an", "-c:v", "mpeg4", "-q:v", "2", str(video))
     data = video.read_bytes()
     offsets = []
 
@@ -49,6 +56,12 @@ with tempfile.TemporaryDirectory(prefix="ofe-tls-test-") as temp:
                 self.send_header("Content-Range", f"bytes {start}-{len(data)-1}/{len(data)}")
             self.end_headers()
             try:
+                # Stall the initial playback read. A Range at the seek target
+                # must succeed while that connection is still waiting.
+                if jni and start < 100000:
+                    self.wfile.write(data[start:start+100000])
+                    release.wait(20)
+                    return
                 self.wfile.write(data[start:])
             except (ConnectionError, ssl.SSLError):
                 pass
@@ -63,6 +76,12 @@ with tempfile.TemporaryDirectory(prefix="ofe-tls-test-") as temp:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
+            if jni:
+                url = f"https://localhost:{server.server_port}/video.mp4"
+                subprocess.run([*sys.argv[2:], url, str(cert)], check=True, timeout=12)
+                assert any(offset >= 100000 for offset in offsets), offsets
+                sys.exit(0)
+
             def request(host, trust):
                 url = f"https://{host}:{server.server_port}/video.mp4"
                 return run(str(probe), "-v", "error", "-rw_timeout", "10000000",
@@ -80,4 +99,5 @@ with tempfile.TemporaryDirectory(prefix="ofe-tls-test-") as temp:
                        or "verification" in bad.stderr.lower()), bad.stderr
             print("PASS: trusted HTTPS, Range seek, untrusted CA rejection, hostname mismatch rejection")
         finally:
+            release.set()
             server.shutdown()
