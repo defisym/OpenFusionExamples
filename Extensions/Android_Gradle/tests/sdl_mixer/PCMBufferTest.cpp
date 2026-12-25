@@ -1,6 +1,7 @@
 #include "PCMBuffer.h"
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <future>
 #include <stdexcept>
 #include <thread>
@@ -40,12 +41,17 @@ int main() {
 
     queue.resume();
     waitUntil([&] { return fillingSecond.load(); });
+    queue.suspend(); // Must return while the second read is blocked.
+    check(queued == 4, "Suspend discarded buffered audio");
+    queue.resume();
     std::vector<uint8_t> samples;
     samples.reserve(8);
     const auto sink = [&](const uint8_t* data, size_t frames) noexcept {
         samples.insert(samples.end(), data, data + frames);
     };
-    check(queue.read(2, sink) == 2, "Output blocked behind producer");
+    double duration = 0;
+    check(queue.read(2, sink, &duration) == 2, "Output blocked behind producer");
+    check(duration == .02, "Wrong media duration for partial read");
     check(queued == 2, "Partial read did not update pending frames");
     unblock.set_value();
     waitUntil([&] { return queued == 6; });
@@ -62,7 +68,9 @@ int main() {
     check(queued == 0, "Reset retained PCM from the old source position");
     queue.rethrowError();
 
-    PCMBuffer failing(4, 1, 2, [](uint8_t*, size_t) -> PCMBuffer::FillResult {
+    bool fail = true;
+    PCMBuffer failing(4, 1, 2, [&](uint8_t*, size_t) -> PCMBuffer::FillResult {
+        if (!fail) return {4, .01, true};
         throw std::invalid_argument("decode failure");
     });
     failing.resume();
@@ -72,4 +80,31 @@ int main() {
         catch (const std::invalid_argument&) { propagated = true; }
         return propagated;
     });
+    failing.reset();
+    fail = false;
+    failing.rethrowError();
+    failing.resume();
+    waitUntil([&] { return failing.read(4, [](auto, auto) {}) == 4; });
+
+    ofe::audio::PCMOutputClock clock;
+    const auto t = std::chrono::steady_clock::now();
+    auto expect = [&](auto offset, double expected) {
+        check(std::abs(clock.position(t + offset) - expected) < 1e-6, "Wrong PCM clock");
+    };
+    clock.reset(1);
+    expect(0ms, 1); // Prefetch alone cannot advance playback.
+    clock.submit(.02, .02, t);
+    clock.submit(.02, .02, t); // Rate converter requests two blocks at once.
+    expect(10ms, 1.01);
+    expect(50ms, 1.04); // Underrun.
+    clock.submit(.04, .02, t + 60ms);
+    expect(65ms, 1.05);
+    clock.pause(t + 65ms);
+    expect(100ms, 1.05);
+    clock.resume(2, t + 100ms);
+    expect(110ms, 1.07);
+    clock.finish(2, t + 115ms);
+    expect(125ms, 1.10);
+    clock.reset(.4);
+    expect(150ms, .4);
 }
