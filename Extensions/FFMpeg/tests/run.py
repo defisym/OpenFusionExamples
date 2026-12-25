@@ -18,7 +18,7 @@ image=b/'still.png'
 run(['ffmpeg','-v','error','-y','-f','lavfi','-i','testsrc=size=64x48','-frames:v','1',image])
 for name in ['StillPreviewTest','PCMFragmentTest','SharedCoreTest','DecoderProtocolTest','VideoWorkerTest']:
     binary=b/name
-    wrappers=['-Wl,--wrap='+symbol for symbol in ['avformat_find_stream_info','av_find_best_stream','avcodec_find_decoder','avcodec_get_hw_config','avcodec_open2','avfilter_graph_config','swr_init','av_seek_frame','avformat_seek_file','av_read_frame','avcodec_send_packet','avcodec_receive_frame']] if name=='DecoderProtocolTest' else []
+    wrappers=['-Wl,--wrap='+symbol for symbol in ['avformat_open_input','avformat_find_stream_info','av_find_best_stream','avcodec_find_decoder','avcodec_get_hw_config','avcodec_open2','avfilter_graph_config','swr_init','av_seek_frame','avformat_seek_file','av_read_frame','avcodec_send_packet','avcodec_receive_frame']] if name=='DecoderProtocolTest' else []
     if name=='VideoWorkerTest': wrappers=['-Wl,--wrap=avcodec_receive_frame','-Wl,--wrap=av_gettime_relative','-Wl,--wrap=av_seek_frame','-Wl,--wrap=sws_scale']
     sdl = ['-I'+str(a.sdl_include), '-L'+str(a.sdl_lib), '-lSDL2', '-Wl,-rpath,'+str(a.sdl_lib)] if name == 'PCMFragmentTest' else []
     run(['c++','-pthread','-std=c++20','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer','-I'+str(r/'Extensions/_3rdLib'),'-I'+str(r/'Extensions/_DeLib'),'-I'+str(a.ffmpeg_include),Path(__file__).with_name(name+'.cpp'),r/'Extensions/_3rdLib/FFMpegAdapter.cpp','-L'+str(a.ffmpeg_lib),'-lavformat','-lavcodec','-lavfilter','-lavutil','-lswscale','-lswresample',*sdl,*wrappers,'-o',binary])
