@@ -16,7 +16,6 @@
 #include <cstdio>
 extern "C" {
 #include <libavcodec/jni.h>
-#include <libavutil/avstring.h>
 }
 #endif
 namespace {
@@ -229,12 +228,6 @@ extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring 
         auto& file = session->path;
         file = utf8(env, path);
         if (caFile) {
-#ifdef __ANDROID__
-            const auto pathEnd = file.find_first_of("?#");
-            const auto length = pathEnd == std::string::npos ? file.size() : pathEnd;
-            options.sequentialMp4Read = av_stristart(file.c_str(), "https://", nullptr)
-                && length >= 4 && !av_strncasecmp(file.data() + length - 4, ".mp4", 4);
-#endif
             auto ca = utf8(env, caFile);
             options.createInput = [file, ca, cancel = &session->interruptIO] {
                 AVDictionary* settings = nullptr;

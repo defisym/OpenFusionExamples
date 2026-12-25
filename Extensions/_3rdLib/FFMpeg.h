@@ -251,9 +251,6 @@ public:
     std::shared_ptr<const FFMpegDevice> device;
 
 	ofe::avio::Factory createInput;
-#ifdef __ANDROID__
-    bool sequentialMp4Read = false;
-#endif
 	FFMpegOptions() = default;
 
     bool UsesHardware() const {
@@ -543,9 +540,8 @@ private:
 	const int pcmFrameBytes = TARGET_CHANNEL_NUMBER * av_get_bytes_per_sample(TARGET_SAMPLE_FORMAT);
 	double pcmFrameDuration() const { return static_cast<double>(atempo) / TARGET_SAMPLE_RATE; }
 
-	// Decode into private storage, then publish a complete block by swapping buffers.
-    std::vector<uint8_t> decodedAudio;
-    std::vector<uint8_t> audio_buf;
+	// buffer that holds PCM audio data
+	std::vector<uint8_t> audio_buf;
 	// decoded audio data length
 	unsigned int audio_buf_size = 0;
 	// total audio data write into stream
@@ -556,8 +552,6 @@ private:
     float audioCallbackTempo = ATEMPO_DEFAULT;
 	double audioCallbackStartTimer = 0;
 
-    // Take audioDecodeLock first when both are needed. Clock readers only take audioLock.
-    std::mutex audioDecodeLock;
     mutable std::mutex audioLock;
 
 #pragma endregion
@@ -809,21 +803,7 @@ private:
         (*format)->flags |= AVFMT_FLAG_CUSTOM_IO;
 
         // With no format hint avformat probes through the custom IO.
-#ifdef __ANDROID__
-        // Keep distant MP4 tracks from repeatedly seeking outside the HTTPS read-ahead buffer.
-        AVDictionary* demuxOptions = nullptr;
-        if (options.sequentialMp4Read) {
-            const int ret = av_dict_set(&demuxOptions, "interleaved_read", "0", 0);
-            if (ret < 0) {
-                av_dict_free(&demuxOptions);
-                return ret;
-            }
-        }
-        const auto status = avformat_open_input(format, nullptr, fmt, &demuxOptions);
-        av_dict_free(&demuxOptions);
-#else
         const auto status = avformat_open_input(format, nullptr, fmt, nullptr);
-#endif
         if (status >= 0) owner = std::move(io);
 
         return status;
@@ -1431,9 +1411,11 @@ private:
 	}
 
 	inline int decode_audioFrame() {
-        return decode_frameCore(audioInput, audioQueue,
+        const int result = decode_frameCore(audioInput, audioQueue,
 			pACodecContext, pAPacket, pAFrame, nullptr,
 			&FFMpeg::decode_apacket);
+		if (result != QUEUE_WAITING) bAudioFinish = result == AVERROR_EOF;
+		return result;
 	}
 
 	// This function will handle the av_frame_unref
@@ -1482,7 +1464,6 @@ private:
 
 		const bool decoderEnd = response == AVERROR_EOF;
         if (!decoderEnd) {
-            std::lock_guard lock(audioLock);
             const bool firstPts = audioState.observeInput(*pFrame, pAudioStream->time_base,
                 timelineOriginSeconds, audioClock);
             if (firstPts && audioState.anchorByteSeek()) {
@@ -1534,16 +1515,16 @@ private:
 			if (dst_nb_samples < 0) return dst_nb_samples;
 			if (dst_nb_samples > (INT_MAX - totalAudioSize) / pcmFrameBytes) return AVERROR(ERANGE);
 			const auto required = static_cast<size_t>(totalAudioSize + dst_nb_samples * pcmFrameBytes);
-			if (required > decodedAudio.size()) {
+			if (required > audio_buf.size()) {
 				try {
-					decodedAudio.resize(required);
+					audio_buf.resize(required);
 				} catch (const std::bad_alloc&) {
 					return AVERROR(ENOMEM);
 				}
 			}
 
 			// Append each output block; flush remaining resampler samples at filter EOF.
-			auto pOutput = decodedAudio.data() + totalAudioSize;
+			auto pOutput = audio_buf.data() + totalAudioSize;
 			const int nb = swr_convert(swrContext, &pOutput, dst_nb_samples,
 				end ? nullptr : pBaseFrame->extended_data, end ? 0 : pBaseFrame->nb_samples);
 			if (nb < 0) return nb;
@@ -1551,17 +1532,17 @@ private:
 
 			const double step = pcmFrameDuration();
 			const double clockOffset = nb * step;
-            int discard;
-            {
-                std::lock_guard lock(audioLock);
-                const double blockPts = audioClock;
-                audioClock += clockOffset;
-                audioState.accountOutput(clockOffset);
-                discard = audioState.prerollSamples(blockPts, step, nb);
-                if (totalAudioSize == 0) audioPts = blockPts + discard * step;
-            }
-            const int bytes = (nb - discard) * pcmFrameBytes;
-            if (discard) std::memmove(pOutput, pOutput + discard * pcmFrameBytes, bytes);
+			const double blockPts = audioClock;
+			if (totalAudioSize == 0) { audioPts = blockPts; }
+			audioClock += clockOffset;
+            audioState.accountOutput(clockOffset);
+
+			const int discard = audioState.prerollSamples(blockPts, step, nb);
+			const int bytes = (nb - discard) * pcmFrameBytes;
+			if (discard) {
+				std::memmove(pOutput, pOutput + discard * pcmFrameBytes, bytes);
+				if (totalAudioSize == 0) { audioPts += discard * step; }
+			}
 			totalAudioSize += bytes;
 #ifndef AUDIO_TEMPO
 			if (!end) { break; }
@@ -1858,7 +1839,6 @@ public:
 		bExit = true;
 
 		// Wait for the active audio callback to finish.
-        std::lock_guard decodeGuard(audioDecodeLock);
         std::lock_guard lock(audioLock);
 
 		// must be flushed before free the context
@@ -2097,7 +2077,6 @@ public:
 	// seek to given time stamp
 	// call goto_videoPosition to next valid frame if needed
 	inline int set_videoPosition(int64_t ms = 0, const int flags = SeekFlags) {
-        std::lock_guard decodeGuard(audioDecodeLock);
         std::lock_guard lockHelper(audioLock);
         return setVideoPositionLocked(ms, flags);
     }
@@ -2166,7 +2145,6 @@ private:
         int stride = 0, height = 0, response = 0;
         bool updated = false;
         {
-            std::lock_guard decodeGuard(audioDecodeLock);
             std::lock_guard lockHelper(audioLock);
             if (reposition) {
                 // Keep audio from reading past the target before forwardFrame takes over.
@@ -2257,7 +2235,6 @@ public:
         int stride = 0, height = 0;
         bool updated = false;
         {
-            std::lock_guard decodeGuard(audioDecodeLock);
             std::lock_guard lockHelper(audioLock);
             if (!bFinish) response = decode_frame([&](const unsigned char* data, int pitch, int rows) {
                 presented = data; stride = pitch; height = rows; updated = true;
@@ -2334,7 +2311,6 @@ public:
 	// ------------------------------------
 
     inline int set_audioTempo(float value) {
-        std::lock_guard decodeGuard(audioDecodeLock);
         std::lock_guard lockHelper(audioLock);
 #ifdef AUDIO_TEMPO
         const auto newTempo = value > 0 ? (std::min)(value, ATEMPO_MAX) : ATEMPO_DEFAULT;
@@ -2361,23 +2337,31 @@ public:
 	using Mixer = std::function<void(void* dst, const void* src, size_t len, int volume)>;
 
 	inline int audio_fillData(uint8_t* stream, int len, const Setter& setter, const Mixer& mixer) {
-        std::lock_guard decodeGuard(audioDecodeLock);
-        const int requested = len;
-        setter(stream, 0, len);
+        std::lock_guard lockHelper(audioLock);
 
-        std::unique_lock lock(audioLock);
-        if (bNoAudio || bExit || bPause || audioPreroll || audioDrained()) return 0;
+        const int requested = len;
+		setter(stream, 0, len);
+
+		bool bValid = !bNoAudio && !bExit && !bPause && !audioPreroll;
+		if (!bValid) { return 0; }
+        if (audioDrained()) return 0;
+        const double callbackStart = get_curTime();
         const double secondsPerFrame = pcmFrameDuration();
         const double secondsPerByte = secondsPerFrame / pcmFrameBytes;
 
-        while (len > 0) {
-            if (bExit || bPause || audioPreroll) break;
-            if (audio_buf_index >= audio_buf_size) {
-                // A demux read can block. Leave the playback clock available to video.
-                lock.unlock();
-                const int response = fill_decode([&] { return decode_audioFrame(); });
-                lock.lock();
-                bAudioFinish = response == AVERROR_EOF;
+		// check the lenth remain in audio cache
+		while (len > 0) {
+			if (bExit) { break; }
+
+			// check if we need to decode
+			if (audio_buf_index >= audio_buf_size) {
+				// We have already sent all our data; get more
+				// decode new frame, and return the data length. audio_buf may contain more than one frame data				
+				int response = fill_decode([&] () {
+					return decode_audioFrame();
+				});
+
+				// If error, output silence.
                 if (response < 0) {
                     audio_buf_size = audio_buf_index = 0;
 #ifndef _EXTERNAL_CLOCK_SYNC
@@ -2388,17 +2372,20 @@ public:
 #endif
                     return requested - len;
                 }
-                audio_buf.swap(decodedAudio);
-                audio_buf_size = response;
-                audio_buf_index = 0;
-                if (bExit || bPause || audioPreroll) break;
-            }
+				else {
+					// return the audio data length
+                    audio_buf_size = response;
+                }
+
+				// reset write index
+				audio_buf_index = 0;
+			}
 
             // An empty EOF callback must not replace the last real submission.
             if (len == requested) {
                 audioCallbackStartPts = audioOutputClock;
                 audioCallbackTempo = atempo;
-                audioCallbackStartTimer = get_curTime();
+                audioCallbackStartTimer = callbackStart;
             }
 
             // Preserve a source's delayed audio start as silence on the output
@@ -2412,16 +2399,16 @@ public:
                     continue;
                 }
             }
-            const int wt_stream_len = (std::min)(len, static_cast<int>(audio_buf_size - audio_buf_index));
-            const auto* samples = audio_buf.data() + audio_buf_index;
-            const int gain = volume;
-            // audioDecodeLock keeps this block alive through the caller's copy/mix.
-            lock.unlock();
-            mixer(stream, samples, wt_stream_len, gain);
-            lock.lock();
+			// calculate the remain length of decode cache, protect if exceeds
+			int wt_stream_len = static_cast<int>(audio_buf_size - audio_buf_index);
+			if (wt_stream_len > len) { wt_stream_len = len; }
 
-            len -= wt_stream_len;
-            stream += wt_stream_len;
+			// mix audio steam from given index
+			mixer(stream, audio_buf.data() + audio_buf_index, wt_stream_len, volume);
+
+			// update
+			len -= wt_stream_len;
+			stream += wt_stream_len;
             audio_buf_index += wt_stream_len;
             audioOutputClock += wt_stream_len * secondsPerByte;
 		}
