@@ -1,6 +1,8 @@
 package _DeLib;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
+import android.net.Uri;
 import android.view.Surface;
 import java.nio.ByteBuffer;
 import java.io.File;
@@ -22,6 +24,9 @@ public final class FFMpegPlayer implements AutoCloseable {
     private boolean playing, suspended;
     private float speed = 1, volume = 1;
     private static native long nOpen(String path, Surface surface, int threads, String video, String audio, boolean mute, byte[] material, String caFile);
+    private static native long nOpenDescriptor(String uri, Surface surface, int threads, String video,
+                                               String audio, boolean mute, byte[] material,
+                                               int fd, long offset, long length);
     private static native void nClose(long handle);
     private static native long[] nInfo(long handle);
     private static native void nStart(long handle, long ms, boolean accurate);
@@ -42,12 +47,34 @@ public final class FFMpegPlayer implements AutoCloseable {
     }
     private FFMpegPlayer(Context context, String path, Surface surface, int threads, String video, String audio,
                          boolean mute, String password, String caFile) {
+        this(context, path, surface, threads, video, audio, mute, password, caFile, null);
+    }
+    private FFMpegPlayer(Context context, String path, Surface surface, int threads, String video,
+                         String audio, boolean mute, String password, String caFile, AssetFileDescriptor asset) {
         if (!mute && context == null) throw new IllegalArgumentException("Android audio requires an application Context");
         try {
             if (!mute) { SDLAudioRuntime.retain(context); retained = true; }
-            handle = nOpen(path, surface, threads, video, audio, mute,
-                password.isEmpty() ? null : MediaCrypto.material(password), caFile);
+            byte[] material = password.isEmpty() ? null : MediaCrypto.material(password);
+            handle = asset == null
+                ? nOpen(path, surface, threads, video, audio, mute, material, caFile)
+                : nOpenDescriptor(path, surface, threads, video, audio, mute, material,
+                    asset.getParcelFileDescriptor().getFd(), asset.getStartOffset(), asset.getDeclaredLength());
         } catch (RuntimeException | LinkageError error) { if (retained) SDLAudioRuntime.release(); retained = false; throw error; }
+    }
+    public static FFMpegPlayer openContent(Context context, String uri, Surface surface, int threads,
+                                          String video, String audio, boolean mute, String password)
+            throws IOException {
+        FFMpegPlayer player = null;
+        try (AssetFileDescriptor asset = context.getContentResolver().openAssetFileDescriptor(Uri.parse(uri), "r")) {
+            if (asset == null) throw new IOException("Cannot open media URI");
+            // JNI duplicates the borrowed descriptor; the AFD may close immediately
+            // after construction. No Java stream or private copy is needed.
+            player = new FFMpegPlayer(context, uri, surface, threads, video, audio, mute, password, null, asset);
+        } catch (IOException | RuntimeException | LinkageError error) {
+            if (player != null) player.close();
+            throw error;
+        }
+        return player;
     }
     private static File trustedRoots;
     private static synchronized String tlsCAFile(Context context) throws IOException, GeneralSecurityException {

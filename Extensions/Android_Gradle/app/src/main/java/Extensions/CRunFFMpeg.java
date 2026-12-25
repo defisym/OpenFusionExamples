@@ -47,7 +47,14 @@ public final class CRunFFMpeg extends CRunExtension {
         try {
             boolean decryptOnRead = !cache && !password.isEmpty();
             android.view.Surface surface = wantedHardware ? texture.decoderSurface() : null;
-            if (!cache && password.isEmpty() && path.regionMatches(true, 0, "https://", 0, 8)) {
+            if (path.startsWith("content://")) {
+                // Honor an explicitly populated cache, but do not materialize an
+                // entire selected media file merely because Cache is enabled.
+                if (cache) source = FFMpegStorage.get(rh, MMFRuntime.inst).files.findCached(path, password);
+                player = source == null
+                    ? FFMpegPlayer.openContent(MMFRuntime.inst, path, surface, threads, videoCodec, audioCodec, mute, password)
+                    : new FFMpegPlayer(MMFRuntime.inst, source.path, surface, threads, videoCodec, audioCodec, mute);
+            } else if (!cache && password.isEmpty() && path.regionMatches(true, 0, "https://", 0, 8)) {
                 player = FFMpegPlayer.openHttps(MMFRuntime.inst, path, surface, threads, videoCodec, audioCodec, mute);
             } else {
                 MediaSource.Resolver files = FFMpegStorage.get(rh, MMFRuntime.inst).files;

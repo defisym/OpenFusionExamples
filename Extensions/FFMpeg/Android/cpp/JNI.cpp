@@ -211,8 +211,9 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     return JNI_VERSION_1_6;
 }
 #define JNI_NAME(name) Java__1DeLib_FFMpegPlayer_##name
-extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring path,
-    jobject surface, jint threads, jstring video, jstring audio, jboolean mute, jbyteArray material, jstring caFile) {
+static jlong openPlayer(JNIEnv* env, jstring path, jobject surface, jint threads,
+    jstring video, jstring audio, jboolean mute, jbyteArray material, jstring caFile,
+    jint fd = -1, jlong offset = 0, jlong length = -1) {
     try {
         auto session = std::make_shared<Session>();
         auto& options = session->options;
@@ -252,19 +253,38 @@ extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring 
                 if (result < 0) throw FFMpegException(FFMpegException_DecodeFailed, result);
                 return ofe::avio::Context(io, [](AVIOContext* context) { avio_closep(&context); });
             };
-        } else if (material) {
-            std::array<uint8_t,32> bytes{};
-            if (env->GetArrayLength(material) != 32) throw std::invalid_argument("Invalid key material");
-            env->GetByteArrayRegion(material, 0, 32, reinterpret_cast<jbyte*>(bytes.data()));
-            if (env->ExceptionCheck()) return 0;
-
-            auto source = ofe::files::openRead(file);
-            options.createInput = ofe::avio::makeInput<CryptoReader>(source, bytes);
+        } else if (material || fd >= 0) {
+            ofe::files::Source source;
+#ifndef _WIN32
+            if (fd >= 0) source = std::make_shared<ofe::files::FileDescriptorSource>(fd, offset, length);
+#else
+            if (fd >= 0) throw std::runtime_error("Media descriptors require POSIX");
+#endif
+            if (!source) source = ofe::files::openRead(file);
+            if (material) {
+                std::array<uint8_t,32> bytes{};
+                if (env->GetArrayLength(material) != 32) throw std::invalid_argument("Invalid key material");
+                env->GetByteArrayRegion(material, 0, 32, reinterpret_cast<jbyte*>(bytes.data()));
+                if (env->ExceptionCheck()) return 0;
+                options.createInput = ofe::avio::makeInput<CryptoReader>(source, bytes);
+            } else {
+                options.createInput = ofe::avio::makeInput<ofe::files::Reader>(source);
+            }
         }
         session->player = std::make_unique<FFMpegPlayback>(file, options);
         session->initAudio(env);
         std::lock_guard lock(registryMutex); auto id = nextId++; players.emplace(id, std::move(session)); return id;
     } catch (const std::exception& e) { fail(env, e.what()); return 0; }
+}
+extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring path,
+    jobject surface, jint threads, jstring video, jstring audio, jboolean mute, jbyteArray material, jstring caFile) {
+    return openPlayer(env, path, surface, threads, video, audio, mute, material, caFile);
+}
+extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpenDescriptor)(JNIEnv* env, jclass, jstring uri,
+    jobject surface, jint threads, jstring video, jstring audio, jboolean mute, jbyteArray material,
+    jint fd, jlong offset, jlong length) {
+    if (fd < 0) { fail(env, "Invalid media descriptor"); return 0; }
+    return openPlayer(env, uri, surface, threads, video, audio, mute, material, nullptr, fd, offset, length);
 }
 extern "C" JNIEXPORT void JNICALL JNI_NAME(nClose)(JNIEnv*, jclass, jlong id) {
     std::shared_ptr<Session> removed;

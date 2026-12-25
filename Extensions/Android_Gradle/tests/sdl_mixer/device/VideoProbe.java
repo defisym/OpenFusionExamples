@@ -73,9 +73,24 @@ public final class VideoProbe {
                 player.start(0,true);check(player.info()[6]==1 && player.info()[4]==0,"explicit software decoder overrides Surface hardware request");
                 texture.copySoftware(player,64,48);
             }
-            // Actual content-URI reads feed FFmpeg through the same private materialization path.
-            try(MediaSource source=MediaSource.open(activity,"content://ofe.sdlprobe.files/video.mp4","",false);
-                FFMpegPlayer player=new FFMpegPlayer(activity,source.path,null,1,"","",true)){player.start(0,true);check(player.info()[6]==1,"FFmpeg content URI playback");}
+            // Exercise read-only ContentResolver input and bounded assets without
+            // copying to the app cache. JNI must own its FD after the Java AFD closes.
+            File slice=new File(activity.getFilesDir(),"video-slice.mp4");
+            try(OutputStream output=new FileOutputStream(slice)){
+                output.write(new byte[4096]);output.write(video);output.write(new byte[4096]);
+            }
+            java.util.Set<String> cached=new java.util.HashSet<>(java.util.Arrays.asList(activity.getCacheDir().list()));
+            for(String input:new String[]{"video.mp4","video-slice.mp4"}) {
+                try(FFMpegPlayer player=FFMpegPlayer.openContent(activity,"content://ofe.sdlprobe.files/"+input,null,1,"","",true,"")){
+                    player.start(0,true);check(player.info()[6]==1,"FFmpeg content URI playback: "+input);
+                    check(player.seek(0,1,true),"FFmpeg content URI seek: "+input);
+                    ByteBuffer decoded=ByteBuffer.allocateDirect(reference.length);player.copyPixels(decoded);
+                    long difference=0;for(int i=0;i<reference.length;++i)difference+=Math.abs((decoded.get(i)&255)-(reference[i]&255));
+                    check(difference/(double)reference.length<3,"URI frame after seek: "+input);
+                    check(cached.equals(new java.util.HashSet<>(java.util.Arrays.asList(activity.getCacheDir().list()))),
+                        "URI playback creates no cache file: "+input);
+                }
+            }
         }finally{EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT);EGL14.eglDestroySurface(display,surface);EGL14.eglDestroyContext(display,context);EGL14.eglTerminate(display);}
         return hardware;
     }
