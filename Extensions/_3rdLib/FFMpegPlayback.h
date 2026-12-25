@@ -1,5 +1,6 @@
 #pragma once
 #include "FFMpeg.h"
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <exception>
@@ -23,6 +24,8 @@ private:
 
     const size_t slotCount;
     FFMpeg core;
+    std::atomic<double> queuedAudioSeconds{0};
+    std::atomic_bool audioBufferPending{false};
     // The owner presents frames. While it is away the decoder can retire a frame
     // only once a decoded successor is due on the same playback clock.
     // A future publishes the frame and propagates a decoder exception to the owner.
@@ -38,6 +41,7 @@ private:
             ~Slot() { av_frame_free(&frame); }
         };
         FFMpeg& core;
+        const std::atomic<double>& queuedAudioSeconds;
         std::vector<Slot> slots;
         bool rolling = false;
         size_t head = 0, count = 0;
@@ -48,8 +52,8 @@ private:
         bool stopping = false;
         std::thread worker;
 
-        VideoDecodeQueue(FFMpeg& decoder, size_t capacity)
-            : core(decoder), slots(capacity) {
+        VideoDecodeQueue(FFMpeg& decoder, const std::atomic<double>& audioDelay, size_t capacity)
+            : core(decoder), queuedAudioSeconds(audioDelay), slots(capacity) {
             for (const auto& slot : slots)
                 if (!slot.frame) throw std::bad_alloc();
             worker = std::thread([this] {
@@ -120,6 +124,7 @@ private:
             if (!(pts > current.timing.pts)) return milliseconds(0);
             double clock, speed;
             if (!core.videoClockSnapshot(clock, speed)) return milliseconds(2);
+            clock -= queuedAudioSeconds.load();
             if (speed <= 0 || !canSynchronize(pts - clock)) return milliseconds(0);
             if (pts > clock) {
                 const auto delay = duration<double>((pts - clock) / speed);
@@ -216,7 +221,7 @@ private:
                                 NearlyEqualDBL(openingNextClock, openingTarget);
                             return accurateOpening && endsBeforeTarget ? Action::skip : Action::display;
                         }
-                        const double diff = pts - master;
+                        const double diff = pts - (master - queuedAudioSeconds.load());
                         const double threshold = (std::max)(slot.timing.duration, AV_SYNC_THRESHOLD);
                         if (canSynchronize(diff)) {
                             // A long frame duration is a late-drop allowance, not permission to display early.
@@ -312,7 +317,7 @@ public:
             if (result < 0) return result;
             return delivered ? 0 : AVERROR_INVALIDDATA;
         }
-        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>(core, slotCount);
+        if (!videoWorker) videoWorker = std::make_unique<VideoDecodeQueue>(core, queuedAudioSeconds, slotCount);
         else cancelVideoJobs();
         const bool single = core.isSingleFrame();
         ms = (std::max)(int64_t{0}, ms);
@@ -357,6 +362,16 @@ public:
 
     ~FFMpegPlayback() { cancelVideoJobs(); }
     FFMpeg& decoder() { return core; }
+
+    // The output adapter reports PCM held after audio_fillData returns.
+    void setAudioBufferState(double seconds, bool pending) {
+        queuedAudioSeconds = seconds;
+        audioBufferPending = pending;
+    }
+
+    double playbackClock() {
+        return core.get_playbackClock() - queuedAudioSeconds.load() * 1000.0;
+    }
     int seek(int64_t ms, int flags, bool accurate, const FrameDataCallBack& callback) {
         if (!ValidSeekFlags(flags)) return AVERROR(EINVAL);
         if (!videoWorker && opening) {
@@ -386,7 +401,8 @@ public:
             if (result < 0 && result != AVERROR_EOF) return result;
             if (events & Frame) return events;
         }
-        if (!core.playback_finished()) return Idle;
+        if (audioBufferPending) return Idle;
+        if (!core.playback_finished() || audioBufferPending) return Idle;
         if (!loop) return End;
 
         cancelVideoJobs();
@@ -402,7 +418,7 @@ public:
     int get_nextFrame(const FrameDataCallBack& callback) {
         if (core.holdingPreviewImage()) return 0;
         if (!videoWorker) {
-            videoWorker = std::make_unique<VideoDecodeQueue>(core, slotCount);
+            videoWorker = std::make_unique<VideoDecodeQueue>(core, queuedAudioSeconds, slotCount);
             if (opening) queueFirstFrame();
         }
         const int result = presentQueuedVideo(callback);
