@@ -16,20 +16,31 @@ Split PR commits by functional logic, C++ core changes first and platform
 integration last. See the baseline for shared component, naming and directory
 requirements and configuration-driven RunOnly publishing.
 
-# Mobile native artifacts for Windows publishing
+# Required cross-platform RunOnly publishing workflow
 
-Use the configured artifact resolver in `_Script/NativeArtifacts.py` when
-wiring a migrated plugin into Windows RunOnly. Verify local artifacts first.
-On a miss, fetch and verify the matching Actions artifact. Dispatch a hosted
-build only when neither copy exists, and wait for verification before packaging.
-Register producer inputs, the build command and required outputs in
-`_Script/NativeArtifacts.json`.
+Every cross-platform extension must use its Windows RunOnly entry point to
+orchestrate dependency resolution and platform publishing. Register each native
+dependency that needs a hosted toolchain in `_Script/NativeArtifacts.json`.
+Reuse `_Script/NativeArtifacts.py` and the shared GitHub Actions workflow.
+Choose the runner from the component configuration. Use hosted macOS for
+Apple SDK compilation and supported local tools for Windows packaging and any
+local adapter builds. Release builds must require no physical Mac or manual
+transfer of native artifacts.
 
-A verified macOS Actions producer can replace the physical Mac for native
-compilation and artifact handoff. FFmpeg uses the hosted producer for its iOS
-device/simulator framework. Validate each new producer through Windows
-packaging before depending on it for releases. Fusion export, app signing and
-device testing are separate verification steps.
+Fingerprint native source inputs, dependencies and producer configuration.
+Verify the full fingerprint and file hashes in the local cache first. On a
+miss, look up and verify the matching Actions artifact. Dispatch a hosted build
+only when the artifact is missing and published native inputs match the local
+checkout. Wait for the job, download and verify its output, then continue the
+same RunOnly invocation. Keep export-only adapters and Windows publishing code
+out of native fingerprints. Log the component version, platform, cache and
+Actions status. Stop on dependency failure before creating the release archive.
+
+Stage the packages Fusion consumes under `ToInstall/Files/Data/Runtime` and
+install them into the configured Fusion directory. Windows generates and
+validates the actual iOS .ext from the verified native artifacts. Keep
+intermediate native/source archives in CI or the cache. Verify the RunOnly
+handoff, actual Fusion export, final app build and device behavior separately.
 
 # Android runtime and Windows helper synchronization
 

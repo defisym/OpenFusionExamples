@@ -8,11 +8,10 @@
         "Extensions/iOS/FindTheWay/Core",
         "Extensions/iOS/FindTheWay/build.py",
         "Extensions/iOS/FindTheWay/CMakeLists.txt",
-        "Extensions/iOS/FindTheWay/Runtime",
-        "Extensions/iOS/Helpers",
-        "Extensions/FindTheWay",
+        ":(exclude)Extensions/iOS/FindTheWay/Core/tests",
         "Extensions/_DeLib",
-        "Extensions/_Script/FindTheWayIOS.py"
+        "Extensions/_3rdLib/Base64.h",
+        "Extensions/_Script/FindTheWayIOSCore.py"
       ],
       "command": [
         "{python}",
@@ -28,7 +27,7 @@
         "core/manifest.json"
       ],
       "host": "macos",
-      "label": "FindTheWay iOS arm64 device simulator native core"
+      "label": "FindTheWay ABI 2 iOS 17.0 arm64 device simulator static core"
     },
     "ffmpeg": {
       "inputs": [
