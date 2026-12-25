@@ -251,6 +251,9 @@ public:
     std::shared_ptr<const FFMpegDevice> device;
 
 	ofe::avio::Factory createInput;
+#ifdef __ANDROID__
+    bool sequentialMp4Read = false;
+#endif
 	FFMpegOptions() = default;
 
     bool UsesHardware() const {
@@ -806,7 +809,21 @@ private:
         (*format)->flags |= AVFMT_FLAG_CUSTOM_IO;
 
         // With no format hint avformat probes through the custom IO.
+#ifdef __ANDROID__
+        // Keep distant MP4 tracks from repeatedly seeking outside the HTTPS read-ahead buffer.
+        AVDictionary* demuxOptions = nullptr;
+        if (options.sequentialMp4Read) {
+            const int ret = av_dict_set(&demuxOptions, "interleaved_read", "0", 0);
+            if (ret < 0) {
+                av_dict_free(&demuxOptions);
+                return ret;
+            }
+        }
+        const auto status = avformat_open_input(format, nullptr, fmt, &demuxOptions);
+        av_dict_free(&demuxOptions);
+#else
         const auto status = avformat_open_input(format, nullptr, fmt, nullptr);
+#endif
         if (status >= 0) owner = std::move(io);
 
         return status;
