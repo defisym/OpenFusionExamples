@@ -1,5 +1,5 @@
 name: Native artifacts
-run-name: Native ${{ inputs.request }}
+run-name: ${{ inputs.label }} · request ${{ inputs.request }}
 on:
   workflow_dispatch:
     inputs:
@@ -20,6 +20,23 @@ on:
         type: string
       request:
         required: true
+        type: string
+      label:
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      component:
+        required: true
+        type: string
+      host:
+        required: true
+        type: string
+      revision:
+        required: true
+        type: string
+      fingerprint:
+        required: false
         type: string
 permissions:
   contents: read
@@ -50,14 +67,25 @@ jobs:
         with:
           packages: 'ndk;28.2.13676358'
       - name: Build and record artifact hashes
+        id: artifact
         env:
           COMPONENT: ${{ inputs.component }}
           FINGERPRINT: ${{ inputs.fingerprint }}
           BUILD_HOST: ${{ inputs.host }}
-        run: python Extensions/_Script/NativeArtifacts.py "$COMPONENT" --build "$RUNNER_TEMP/native-artifact" --host "$BUILD_HOST" --expect "$FINGERPRINT"
+        run: |
+          resolver=Extensions/_Script/NativeArtifacts.py
+          fingerprint="${FINGERPRINT:-$(python "$resolver" "$COMPONENT" --fingerprint)}"
+          python "$resolver" "$COMPONENT" --build "$RUNNER_TEMP/native-artifact" --host "$BUILD_HOST" --expect "$fingerprint"
+          echo "name=$(python "$resolver" "$COMPONENT" --artifact-name)" >> "$GITHUB_OUTPUT"
+      - name: Verify HTTPS certificates and Range seeks with the pinned FFmpeg source
+        if: inputs.component == 'ffmpeg-android'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libssl-dev
+          bash Extensions/FFMpeg/Android/verify_https.sh "$RUNNER_TEMP/native-artifact/ffmpeg-sdk"
       - uses: actions/upload-artifact@v4
         with:
-          name: native-${{ inputs.component }}-${{ inputs.fingerprint }}
+          name: ${{ steps.artifact.outputs.name }}
           path: ${{ runner.temp }}/native-artifact
           if-no-files-found: error
           retention-days: 30

@@ -86,12 +86,13 @@
         position:MAX(0, ms) error:&error];
     _playing = _autoplay;
     [_player setVolume:_volume];
+    // The native initializer has prepared the first frame synchronously.
+    if (_player) [self sizeImage];
     if (!_player || ![_player setTempo:_tempo error:&error] || ![_player play:_playing && !_suspended error:&error]) {
         [self closePlayer];
         NSLog(@"FFMpeg open: %@", error.localizedDescription ?: @"Video resource could not be opened");
         [ho generateEvent:5 withParam:0]; return;
     }
-    [self sizeImage];
 }
 - (int)handleRunObject {
     if (!_player) return 0;

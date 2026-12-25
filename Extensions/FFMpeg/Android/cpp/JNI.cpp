@@ -129,7 +129,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
 }
 #define JNI_NAME(name) Java__1DeLib_FFMpegPlayer_##name
 extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring path,
-    jobject surface, jint threads, jstring video, jstring audio, jboolean mute, jbyteArray material) {
+    jobject surface, jint threads, jstring video, jstring audio, jboolean mute, jbyteArray material, jstring caFile) {
     try {
         auto session = std::make_shared<Session>();
         auto& options = session->options;
@@ -149,7 +149,21 @@ extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring 
         if (surface) options.flag |= AV_HWDEVICE_TYPE_MEDIACODEC | FFMpegFlag_CopyToTexture;
         auto& file = session->path;
         file = utf8(env, path);
-        if (material) {
+        if (caFile) {
+            auto ca = utf8(env, caFile);
+            options.createInput = [file, ca] {
+                AVDictionary* settings = nullptr;
+                av_dict_set(&settings, "ca_file", ca.c_str(), 0);
+                av_dict_set(&settings, "tls_verify", "1", 0);
+                av_dict_set(&settings, "protocol_whitelist", "https,tls,tcp", 0);
+                av_dict_set(&settings, "rw_timeout", "15000000", 0);
+                AVIOContext* io = nullptr;
+                const int result = avio_open2(&io, file.c_str(), AVIO_FLAG_READ, nullptr, &settings);
+                av_dict_free(&settings);
+                if (result < 0) throw FFMpegException(FFMpegException_DecodeFailed, result);
+                return ofe::avio::Context(io, [](AVIOContext* context) { avio_closep(&context); });
+            };
+        } else if (material) {
             std::array<uint8_t,32> bytes{};
             if (env->GetArrayLength(material) != 32) throw std::invalid_argument("Invalid key material");
             env->GetByteArrayRegion(material, 0, 32, reinterpret_cast<jbyte*>(bytes.data()));
