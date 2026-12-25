@@ -173,7 +173,15 @@ and NDK libc++ per ABI. The matching SDL Java bindings accompany the JNI bridge.
 Both publishers use the same default audio build caches; custom FFmpeg audio
 caches use `--audio-sources` and `--audio-build-root`. Rebuild/install both ZIPs
 together after changing shared dependencies.
-The source archive, LGPL notices and build configurations accompany the package.
+The runtime ZIP includes prebuilt native libraries, Java adapters, R8 rules and
+license notices. SDK source archives and build configuration are build inputs
+and are kept outside the Fusion runtime ZIP.
+
+After staging Windows, Android and iOS, run `python Extensions/_Script/FFMpeg.py --release`
+to create `Extensions/FFMpeg_Release.zip`. Use `--release <path>` to override
+the destination. This archives the staged extension files and examples while
+omitting the examples' local ZIP, APK, EXE, DAT and Modules outputs. Build the
+Android ZIP with the intended release ABIs before running this command.
 Failed builds leave the prior ZIP intact.
 
 ## Validation
