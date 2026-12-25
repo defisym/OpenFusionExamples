@@ -7,6 +7,9 @@
 #include <cstring>
 #include <utility>
 #include <memory>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 namespace ofe::audio {
 
@@ -22,7 +25,14 @@ public:
               }),
           stream(OFEAudio_CreatePullPCM(render, this)) {}
 
-    ~SDLBufferedPCM() { OFEAudio_DestroyPCM(stream); }
+    ~SDLBufferedPCM() {
+        OFEAudio_DestroyPCM(stream);
+#ifdef __ANDROID__
+        if (buffer.underruns() || buffer.lockMisses())
+            __android_log_print(ANDROID_LOG_DEBUG, "OFE.PCM", "underruns=%u lock_misses=%u",
+                buffer.underruns(), buffer.lockMisses());
+#endif
+    }
 
     void suspend() {
         OFEAudio_PCMState(stream, 0, 1, 1);

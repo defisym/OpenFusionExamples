@@ -59,6 +59,7 @@ int main() {
     check(samples == std::vector<uint8_t>({1, 1, 1, 1, 2, 2, 2, 2}), "PCM order changed");
     check(queued == 0, "EOF drained with queued PCM");
     check(queue.read(1, sink) == 0, "EOF returned extra PCM");
+    check(queue.underruns() == 0, "EOF was counted as an underrun");
 
     queue.reset();
     check(queue.read(1, sink) == 0, "Reset left output active");

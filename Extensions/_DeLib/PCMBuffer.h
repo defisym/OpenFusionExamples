@@ -90,11 +90,20 @@ public:
         if (error) std::rethrow_exception(error);
     }
 
+    // Lifetime counters distinguish contention from starvation. EOF padding
+    // and deliberate pauses are excluded from the underrun count.
+    unsigned lockMisses() const noexcept { return misses.load(std::memory_order_relaxed); }
+    unsigned underruns() const noexcept { return shortReads.load(std::memory_order_relaxed); }
+
     template<class Sink>
     size_t read(size_t frames, Sink&& sink, double* mediaSeconds = nullptr) {
         if (mediaSeconds) *mediaSeconds = 0;
         std::unique_lock lock(mutex, std::try_to_lock);
-        if (!lock || !running || stopping) return 0;
+        if (!lock) {
+            misses.fetch_add(1, std::memory_order_relaxed);
+            return 0;
+        }
+        if (!running || stopping) return 0;
         size_t readFrames = 0;
         while (readFrames < frames && count) {
             const auto& block = blocks[head];
@@ -109,6 +118,7 @@ public:
                 --count;
             }
         }
+        if (readFrames < frames && !ended) shortReads.fetch_add(1, std::memory_order_relaxed);
         if (readFrames) report();
         lock.unlock();
         if (readFrames) changed.notify_all();
@@ -132,6 +142,7 @@ private:
     size_t head = 0, count = 0, offset = 0;
     bool running = false, filling = false, ended = false, stopping = false;
     std::exception_ptr error;
+    std::atomic<unsigned> misses{0}, shortReads{0};
 
     void report() {
         if (!observe) return;
