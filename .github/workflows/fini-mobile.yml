@@ -2,6 +2,13 @@ name: Fini mobile validation
 on:
   pull_request:
     paths:
+      - '.github/workflows/native-artifacts.yml'
+      - 'Extensions/_Script/NativeArtifacts.*'
+      - 'Extensions/_Script/PackageExtension.py'
+      - 'Extensions/_DeLib/**'
+      - 'Extensions/_3rdLib/**'
+      - 'Extensions/iOS/Files/**'
+      - 'Extensions/Android_Gradle/app/src/main/java/_DeLib/**'
       - '.github/workflows/fini-mobile.yml'
       - 'Extensions/Fini/**'
       - 'Extensions/Android_Gradle/**/Fini/**'
@@ -21,6 +28,18 @@ permissions:
   contents: read
 
 jobs:
+  apple:
+    uses: ./.github/workflows/native-artifacts.yml
+    with:
+      component: encryption-ios
+      host: macos
+      revision: ${{ github.sha }}
+  android:
+    uses: ./.github/workflows/native-artifacts.yml
+    with:
+      component: fini-android
+      host: linux
+      revision: ${{ github.sha }}
   publishing:
     runs-on: ubuntu-24.04
     steps:
@@ -35,25 +54,3 @@ jobs:
           python3 -m unittest discover -s Extensions/Android_Gradle/tests/fini
           python3 -m unittest discover -s Extensions/iOS/Fini/tests
           python3 -m unittest discover -s Extensions/iOS/tests -p test_ext_codec.py
-      - name: Build Fini and the shared encryption runtime for all Android ABIs
-        run: |
-          unset ANDROID_NDK_HOME
-          python3 Extensions/_Script/Fini.py --sdk "$ANDROID_HOME"
-          python3 Extensions/Android_Gradle/tests/fini/audit_native.py
-      - name: Show build diagnostics
-        if: failure()
-        run: |
-          for log in work/fini-android/publisher.log work/mobile-encryption/openssl-build/openssl-build.log
-          do
-            if test -f "$log"
-            then
-              tail -100 "$log"
-            fi
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Fini-Android
-          if-no-files-found: error
-          path: |
-            Extensions/Fini/ToInstall/Files/Data/Runtime/Android/Fini.zip
-            Extensions/Android_Gradle/cmake/Encryption/ToInstall/OFEEncryption.zip
