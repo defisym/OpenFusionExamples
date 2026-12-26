@@ -4,7 +4,7 @@
 
 // Exercise real Fusion surfaces. Only this test copies the screen back to the CPU.
 static int CheckScreen(ID3D11Device* device, ID3D11DeviceContext* context,
-    ID3D11RenderTargetView* view) {
+    ID3D11RenderTargetView* view, int alpha = 0, int background = 0) {
     using Microsoft::WRL::ComPtr;
     ComPtr<ID3D11Resource> resource;
     view->GetResource(&resource);
@@ -20,15 +20,27 @@ static int CheckScreen(ID3D11Device* device, ID3D11DeviceContext* context,
     context->CopyResource(copy.Get(), source.Get());
     D3D11_MAPPED_SUBRESOURCE map{};
     Check(SUCCEEDED(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &map)));
-    int red = 0, gray = 0;
+    int red = 0, gray = 0, contrast = 0, edges = 0;
+    const int expected = (alpha * 238 + 127) / 255;
     for (UINT y = 0; y < desc.Height; ++y) {
         for (UINT x = 0; x < desc.Width; ++x) {
             const auto* p = static_cast<BYTE*>(map.pData) + y * map.RowPitch + 4 * x;
+            if (alpha) {
+                Check(p[0] == p[1] && p[1] == p[2]);
+                const auto diff = std::abs(int(p[0]) - background);
+                contrast = (std::max)(contrast, diff);
+                edges += diff > 0 && diff < expected;
+                continue;
+            }
             red += p[2] > 32 && p[0] < 8 && p[1] < 8;
             gray += p[0] > 20 && p[1] > 20 && p[2] > 20;
         }
     }
     context->Unmap(copy.Get(), 0);
+    if (alpha) {
+        Check(edges > 0 && std::abs(contrast - expected) <= 1);
+        return contrast;
+    }
     Check(red > 32);
     Check(gray > 32);
     return red;
@@ -71,6 +83,7 @@ static void CheckGPU() {
         screen.Create(320, 128, proto);
         screen.AttachWindow(window);
         screen.SetCurrentDevice();
+        screen.SetPremultipliedAlpha(TRUE, TRUE);
         screen.SetClipRect(0, 0, 320, 128);
         const auto info = GetD3D11SurfaceInfo(&screen);
         auto* device = static_cast<ID3D11Device*>(info.m_pD3D11Device);
@@ -124,13 +137,35 @@ static void CheckGPU() {
         draw(L"[F=Noto Sans JP]\u304b\u306a[ICon=1]", true, false);
         draw(L"[Remark=2,Hi]AB[ICon=1]C", true);
         draw(L"[U]AB[!U][ICon=1][Tag=once]C", false);
+        screen.SetPremultipliedAlpha(FALSE, FALSE);
         text.SetHWA(screen.GetDriver(), false, &screen);
         draw(L"AB[ICon=1]C", false);
+        screen.SetPremultipliedAlpha(TRUE, TRUE);
         text.SetHWA(screen.GetDriver(), true, &screen);
         Check(draw(L"AB[ICon=1]C", true) == first);
         const auto partial = draw(L"[ICon=1]AAAAA", true, false, 0.5);
         Check(draw(L"[ICon=1]AAAAA", true, false, 0.75) > partial);
         Check(draw(L"[ICon=1]AAAAA", true) > partial);
+        // Check both premultiplied paths against opaque backgrounds. A
+        // straight-alpha screen would multiply edge coverage a second time.
+        for (bool gpu : {false, true}) {
+            text.SetHWA(screen.GetDriver(), true, gpu ? &screen : nullptr);
+            for (int bg : {17, 238}) for (int alpha : {64, 128}) {
+                text.SetColor((DWORD(alpha) << 24) | (bg == 17 ? 0xffffff : 0), true);
+                text.GetFormat(L"WAa", FORMAT_IGNORE_DEFAULTFLAG, true);
+                text.CalculateRange(&rect);
+                NeoStr::RenderOptions options;
+                screen.BeginRendering(TRUE, 0xff000000u | (bg * 0x10101));
+                text.RenderPerChar(&rect, options);
+                Microsoft::WRL::ComPtr<ID3D11RenderTargetView> view;
+                context->OMGetRenderTargets(1, &view, nullptr);
+                Check(view);
+                NeoStr::BlitOptions blit;
+                text.BlitResult(&screen, &rect, blit);
+                screen.EndRendering();
+                CheckScreen(device, context, view.Get(), alpha, bg);
+            }
+        }
         fprintf(stderr, "Fusion D3D11 text, icons, crop, reveal and fallback passed\n");
     }
     DestroyWindow(window);
