@@ -22,7 +22,11 @@ struct NeoStrFontCacheGDIPlus :public NeoStrFontCache {
     NeoStrFontCacheGDIPlus(Measurement mode = Measurement::GDI) : measurement(mode) {}
 
     using LogFontHash = size_t;
-    using FontCache = std::map<LogFontHash, Font*>;
+    struct CachedFont {
+        std::unique_ptr<Font> font;
+        TEXTMETRIC metrics{};
+    };
+    using FontCache = std::map<LogFontHash, CachedFont>;
 
     using CharSizeCacheWithFont = std::map<LogFontHash, CharSizeCacheItem>;
 
@@ -41,7 +45,6 @@ struct NeoStrFontCacheGDIPlus :public NeoStrFontCache {
     NeoStrFont GetFont(const NeoStrFontInfo& fontInfo) const override;
     CharSize GetCharSize(const char32_t wChar, const NeoStrFontInfo& fontInfo) override;
 
-    Font* GetFontPointer(const LOGFONT& logFont) const;
     Font* GetFontPointerWithCache(const LOGFONT& logFont) const;
     CharSize GetCharSizeWithCache(const char32_t wChar,
          const LOGFONT& logFont);
@@ -55,6 +58,7 @@ struct NeoStrFontCacheGDIPlus :public NeoStrFontCache {
 private:
     std::vector<std::filesystem::path> privateFiles;
     std::vector<std::pair<HANDLE, std::vector<char>>> memoryFonts;
+    const CachedFont& Resolve(const LOGFONT& logFont) const;
     bool Register(const std::filesystem::path& path, const char* data, size_t size);
 };
 
@@ -83,7 +87,7 @@ struct CharSizeCacheItem {
         GetTextMetrics(hdc, &tm);
     }
 
-    explicit CharSizeCacheItem(Font& font);
+    explicit CharSizeCacheItem(const TEXTMETRIC& metrics);
     ~CharSizeCacheItem() {
         if (!hdc) return;
         SelectObject(hdc, hOldObj);

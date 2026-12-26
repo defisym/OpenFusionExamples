@@ -101,7 +101,9 @@ An optional second argument gives the root of a checkout containing the
 untracked Fusion SDK, Boost and OpenSSL dependencies. The runner writes binaries to the
 intermediate directory. The font tests create a temporary folder with copies
 of installed Arial faces and remove it afterwards. Microsoft YaHei collection
-checks run when msyh.ttc is installed.
+checks run when msyh.ttc is installed. The bundled SetoFont sample exercises
+file and memory registration, drawing and teardown with both measurement
+policies. The tests register private fonts only in their own process.
 
 - `NeoStrCoreRegression.cpp` uses a recording renderer and adapter without
   Windows or Fusion headers. It checks style scopes, newlines, nested remarks,

@@ -30,9 +30,6 @@ void NeoStrFontCacheGDIPlus::Alloc() {
 void NeoStrFontCacheGDIPlus::Release() {
     NeoStrFontCache::Release();
 
-    if (pFontCache) {
-        for (const auto& [key, font] : *pFontCache) delete font;
-    }
     delete pFontCache;
     pFontCache = nullptr;
 
@@ -85,7 +82,6 @@ bool NeoStrFontCacheGDIPlus::Register(const std::filesystem::path& path, const c
 
     for (auto& face : faces) embedFontList.push_back(std::move(face));
     // A previous lookup may have cached a system fallback.
-    for (const auto& [key, font] : *pFontCache) delete font;
     pFontCache->clear();
     pCharSzCacheWithFont->clear();
     return true;
@@ -107,75 +103,63 @@ CharSize NeoStrFontCacheGDIPlus::GetCharSize(const char32_t wChar,
     return GetCharSizeWithCache(wChar, logFont);
 }
 
-Font* NeoStrFontCacheGDIPlus::GetFontPointer(const LOGFONT& logFont) const {
-    do {
-        if (pFontCollection == nullptr) { break; }
+// Font::GetFamily on a private GDI+ font can return a family that is
+// still owned by its collection. Read the metrics from the selected family
+// while GetFamilies' clones are alive. Keep only the values in the cache.
+static TEXTMETRIC MeasureFamily(const Font& font, const FontFamily& family) {
+    TEXTMETRIC tm{};
+    const auto style = font.GetStyle() & (Gdiplus::FontStyleBold | Gdiplus::FontStyleItalic);
+    const auto em = family.GetEmHeight(style);
+    if (!em) return tm;
+    const double scale = static_cast<double>(font.GetSize()) / em;
+    tm.tmAscent = std::lround(scale * family.GetCellAscent(style));
+    tm.tmDescent = std::lround(scale * family.GetCellDescent(style));
+    tm.tmHeight = tm.tmAscent + tm.tmDescent;
+    const auto spacing = std::lround(scale * family.GetLineSpacing(style));
+    tm.tmExternalLeading = (std::max)(0L, spacing - tm.tmHeight);
+    return tm;
+}
 
-        const int n = pFontCollection->GetFamilyCount();
-        if (n == 0) { break; }
+const NeoStrFontCacheGDIPlus::CachedFont& NeoStrFontCacheGDIPlus::Resolve(const LOGFONT& logFont) const {
+    const auto key = LogFontHasher(logFont);
+    if (const auto it = pFontCache->find(key); it != pFontCache->end()) return it->second;
 
-        int found;
-        auto pFFS = std::make_unique<FontFamily[]>(n);
-        pFontCollection->GetFamilies(n, pFFS.get(), &found);
-
-        if (found == 0) { break; }
-        wchar_t name[LF_FACESIZE] = { 0 };
-
-        struct MatchedFont {
-            FontNameScore score = 0;
-            const FontName* pFontName = nullptr;
-            const FontFamily* pFamily = nullptr;
-        };
-
-        std::vector<MatchedFont> matchNameVec = {};
-        matchNameVec.reserve(found);
-
-        const auto fontName = std::wstring(logFont.lfFaceName);
-
-        for (int i = 0; i < found; i++) {
-            memset(name, 0, LF_FACESIZE * sizeof(wchar_t));
-            pFFS[i].GetFamilyName(name);
-
-            const auto pFontName = GetEmbedFontName(name);
-            if (pFontName == nullptr) { continue; }
-
-            const auto score = pFontName->GetMatchScore(fontName);
-            if (score == 0) { continue; }
-
-            matchNameVec.emplace_back(score, pFontName, &pFFS[i]);
+    CachedFont entry;
+    const auto size = std::abs(float(logFont.lfHeight));
+    const auto style = GetFontStyle(logFont);
+    const int count = pFontCollection ? pFontCollection->GetFamilyCount() : 0;
+    if (count > 0) {
+        auto families = std::make_unique<FontFamily[]>(count);
+        int found = 0;
+        pFontCollection->GetFamilies(count, families.get(), &found);
+        const FontFamily* best = nullptr;
+        FontNameScore bestScore = 0;
+        for (int i = 0; i < found; ++i) {
+            wchar_t name[LF_FACESIZE]{};
+            if (families[i].GetFamilyName(name) != Gdiplus::Ok) continue;
+            const auto* face = GetEmbedFontName(name);
+            if (!face) continue;
+            const auto score = face->GetMatchScore(logFont.lfFaceName);
+            if (score <= bestScore) continue;
+            bestScore = score;
+            best = &families[i];
         }
-
-        if (matchNameVec.empty()) { break; }
-        std::ranges::sort(matchNameVec,
-            [] (const MatchedFont& l, const MatchedFont& r) {return l.score > r.score; });
-
-        return new Font(matchNameVec.front().pFamily,
-            (float)abs(logFont.lfHeight),
-            GetFontStyle(logFont),
-            Gdiplus::UnitWorld);
-    } while (false);
-
-    // use global font collection
-    return new Font(logFont.lfFaceName,
-        (float)abs(logFont.lfHeight),
-        GetFontStyle(logFont),
-        Gdiplus::UnitWorld,
-        nullptr);
+        if (best) {
+            entry.font = std::make_unique<Font>(best, size, style, Gdiplus::UnitWorld);
+            if (measurement == Measurement::GDIPlus) entry.metrics = MeasureFamily(*entry.font, *best);
+        }
+    }
+    if (!entry.font) {
+        entry.font = std::make_unique<Font>(logFont.lfFaceName, size, style, Gdiplus::UnitWorld, nullptr);
+        FontFamily family;
+        if (measurement == Measurement::GDIPlus && entry.font->GetFamily(&family) == Gdiplus::Ok)
+            entry.metrics = MeasureFamily(*entry.font, family);
+    }
+    return pFontCache->emplace(key, std::move(entry)).first->second;
 }
 
 Font* NeoStrFontCacheGDIPlus::GetFontPointerWithCache(const LOGFONT& logFont) const {
-    const auto logFontHash = LogFontHasher(logFont);
-    const auto it = pFontCache->find(logFontHash);
-
-    if (it != pFontCache->end()) {
-        return it->second;
-    }
-    else {
-        const auto newFont = GetFontPointer(logFont);
-        (*pFontCache)[logFontHash] = newFont;
-
-        return newFont;
-    }
+    return Resolve(logFont).font.get();
 }
 
 CharSize NeoStrFontCacheGDIPlus::GetCharSizeWithCache(const char32_t wChar, const LOGFONT& logFont) {
@@ -208,7 +192,7 @@ CharSize NeoStrFontCacheGDIPlus::GetCharSizeWithCache(const char32_t wChar, cons
         if (measurement == Measurement::GDI) {
             pCharSzCacheWithFont->try_emplace(logFontHash, logFont);
         } else {
-            pCharSzCacheWithFont->try_emplace(logFontHash, *GetFontPointerWithCache(logFont));
+            pCharSzCacheWithFont->try_emplace(logFontHash, Resolve(logFont).metrics);
         }
 
 #ifdef COUNT_GDI_OBJECT
@@ -236,23 +220,9 @@ const CharSizeCacheItem& NeoStrFontCacheGDIPlus::GetCharSizeCacheItem(const LOGF
     return GetCharSizeCacheItem(logFont);
 }
 
-// Adapted from GDI+Measure (cad70a57). The typographic metrics use the
-// actual family and style, including private fonts and synthetic styles.
-CharSizeCacheItem::CharSizeCacheItem(Font& font)
-    : measureBitmap(std::make_unique<Bitmap>(1, 1, PixelFormat32bppARGB)),
-      measureGraphics(std::make_unique<Graphics>(measureBitmap.get())) {
-    FontFamily family;
-    if (font.GetFamily(&family) != Gdiplus::Ok) return;
-    const auto style = font.GetStyle() & (Gdiplus::FontStyleBold | Gdiplus::FontStyleItalic);
-    const auto em = family.GetEmHeight(style);
-    if (!em) return;
-    const double scale = static_cast<double>(font.GetSize()) / em;
-    tm.tmAscent = std::lround(scale * family.GetCellAscent(style));
-    tm.tmDescent = std::lround(scale * family.GetCellDescent(style));
-    tm.tmHeight = tm.tmAscent + tm.tmDescent;
-    const auto spacing = std::lround(scale * family.GetLineSpacing(style));
-    tm.tmExternalLeading = (std::max)(0L, spacing - tm.tmHeight);
-}
+CharSizeCacheItem::CharSizeCacheItem(const TEXTMETRIC& metrics)
+    : tm(metrics), measureBitmap(std::make_unique<Bitmap>(1, 1, PixelFormat32bppARGB)),
+      measureGraphics(std::make_unique<Graphics>(measureBitmap.get())) {}
 
 CharSize NeoStrFontCacheGDIPlus::MeasureGDIPlus(char32_t ch, Font& font, CharSizeCacheItem& item) {
     CharSize size{0, item.tm.tmHeight};

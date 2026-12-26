@@ -237,7 +237,7 @@ static long WINAPI ReadFontExpression(headerObject*, WPARAM type, LPARAM) {
     return type == TYPE_STRING ? reinterpret_cast<long>(fontKey) : prefixLength;
 }
 
-static void CheckFontAction(HMODULE module) {
+static void CheckFontAction(HMODULE module, const wchar_t* sample) {
     namespace fs = std::filesystem;
     wchar_t windows[MAX_PATH]{};
     Check(GetWindowsDirectoryW(windows, MAX_PATH));
@@ -344,6 +344,61 @@ static void CheckFontAction(HMODULE module) {
     run(packed, L"test", 1, false);
     Check(cache.GetFontPointerWithCache(object.logFont)->GetLastStatus() == Gdiplus::Ok);
     Check(cache.GetCharSizeWithCache(U'A', object.logFont).width > 0);
+
+    // SetoFont is the private Japanese font shipped with the NeoStr example.
+    // Exercise both measurement policies through collection destruction.
+    cache.Alloc();
+    const auto custom = dir / "sample";
+    Check(fs::create_directory(custom));
+    Check(fs::copy_file(sample, custom / "example.ttf"));
+    wcscpy_s(object.logFont.lfFaceName, L"SetoFont");
+    auto draw = [&](NeoStrFontCacheGDIPlus& fonts) {
+        Check(fonts.FontEmbed(L"SetoFont") && fonts.FontEmbed(L"\u702c\u6238\u30d5\u30a9\u30f3\u30c8"));
+        const auto& item = fonts.GetCharSizeCacheItem(object.logFont);
+        Check(item.tm.tmHeight > 0);
+        if (item.hdc) {
+            wchar_t selected[LF_FACESIZE]{};
+            Check(GetTextFaceW(item.hdc, LF_FACESIZE, selected) && fonts.FontEmbed(selected));
+        }
+        NeoStr text(object.logFont, 0, 0, &data.ctx, &fonts);
+        text.GetFormat(L"\u6708\u5149");
+        RECT box{0, 0, 160, 80};
+        const auto bounds = text.CalculateRange(&box);
+        Check(bounds.maxWidth > 0 && bounds.totalHeight > 0);
+        Bitmap bmp(160, 80, PixelFormat32bppARGB);
+        Graphics gfx(&bmp);
+        gfx.Clear(Gdiplus::Color(0, 0, 0, 0));
+        NeoStr::RenderOptions options;
+        options.UpdateRenderCallback(nullptr, [&] { return &gfx; });
+        text.RenderPerChar(&box, options);
+        int ink = 0;
+        for (int y = 0; y < 80; ++y) for (int x = 0; x < 160; ++x) {
+            Gdiplus::Color pixel;
+            bmp.GetPixel(x, y, &pixel);
+            ink += pixel.GetAlpha() != 0;
+        }
+        Check(ink > 10);
+        // File and memory fonts can differ slightly at antialiased edges.
+        // Their layout must agree within the same measurement policy.
+        return std::pair{bounds.maxWidth, bounds.totalHeight};
+    };
+    run(custom, L"", 1, true);
+    const auto plain = draw(cache);
+    cache.Alloc();
+    Check(font.OpenFile(sample) && font.Encrypt());
+    Check(font.SaveFile((packed / "face.bin").c_str(), false));
+    run(packed, L"test", 1, true);
+    Check(draw(cache) == plain);
+    cache.Alloc();
+
+    NeoStrFontCacheGDIPlus plus(NeoStrFontCacheGDIPlus::Measurement::GDIPlus);
+    plus.Alloc();
+    Check(plus.EmbedFontFromFile(sample));
+    const auto measured = draw(plus);
+    plus.Alloc();
+    Check(plus.EmbedFontFromMemory(reinterpret_cast<const char*>(font.GetInputData()), font.GetInputDataLength()));
+    Check(draw(plus) == measured);
+    plus.Release();
     std::fprintf(stderr, "Fusion font files, folders, styles, decryption and refresh passed\n");
 }
 
@@ -556,12 +611,12 @@ int wmain(int argc, wchar_t** argv) {
 #endif
     cSurface::FreeSurfaces();
     GlobalData data;
-    Check(argc == 2);
+    Check(argc == 3);
     const auto module = LoadLibraryW(argv[1]);
     Check(module);
     CheckLogicalSizes(module, data);
     CheckFormatAction(module, data);
-    CheckFontAction(module);
+    CheckFontAction(module, argv[2]);
     FreeLibrary(module);
     CheckUnicode(data);
     CompareMeasurements(data.fontCache);

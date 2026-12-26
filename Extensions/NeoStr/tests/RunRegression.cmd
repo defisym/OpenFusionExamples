@@ -46,6 +46,6 @@ cl /nologo /std:c++latest /EHsc /O2 /Gy /Zc:wchar_t- /MD /DNDEBUG /DWIN32 /D_WIN
     /link /OPT:REF /LTCG /LIBPATH:"%sdk%\Extensions\_3rdLib\Encrypt-sdk\x86\lib" libcrypto.lib crypt32.lib ws2_32.lib bcrypt.lib ^
     /LIBPATH:"%sdk%\Extensions\Lib" mmfs2.lib user32.lib gdi32.lib shell32.lib advapi32.lib comdlg32.lib ole32.lib %gpuLibs%
 if errorlevel 1 exit /b 1
-"%build%\test.exe" "%build%\NeoStr.mfx" > "%build%\results.txt"
+"%build%\test.exe" "%build%\NeoStr.mfx" "%root%\NeoStr\ToInstall\Files\Examples\NeoStr\font.ttf" > "%build%\results.txt"
 if not "%errorlevel%"=="0" exit /b 1
 type "%build%\results.txt"
