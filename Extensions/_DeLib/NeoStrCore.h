@@ -18,6 +18,7 @@
 #include "RandGenerator.h"
 
 #include "NeoStrRenderer.h"
+#include "NeoStrAdapter.h"
 #include "NeoStrFormatParser.h"
 
 class NeoStrCore : private NeoStrFormats {
@@ -989,7 +990,7 @@ public:
         if (opt.bClipToObject) opt.SetClip(true, width, rc->bottom - rc->top);
         if (!renderer.Begin(width + borderOffsetX * 2, totalHeight + borderOffsetY * 2)) return false;
         RenderInto(rc, opt);
-        if (!renderer.Submit(adapter)) return false;
+        if (!renderer.Submit()) return false;
         DrawIcons();
         adapter.Finish();
         return true;

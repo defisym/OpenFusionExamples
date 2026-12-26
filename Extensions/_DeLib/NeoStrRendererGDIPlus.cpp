@@ -2,9 +2,9 @@
 #include "NeoStrDefinitions.h"
 #include "UnicodeConversion.h"
 
-NeoStrRendererGDIPlus::NeoStrRendererGDIPlus(const LOGFONT& base,
+NeoStrRendererGDIPlus::NeoStrRendererGDIPlus(NeoStrFrameSink<Bitmap>& sink, const LOGFONT& base,
     NeoStrContextGDIPlus* context, NeoStrFontCacheGDIPlus* cache)
-    : base(base), context(context), cache(cache) {
+    : sink(sink), base(base), context(context), cache(cache) {
     if (!context) {
         ownedContext = std::make_unique<NeoStrContextGDIPlus>();
         this->context = ownedContext.get();
@@ -104,27 +104,18 @@ void NeoStrRendererGDIPlus::Draw(char32_t ch, float x, float y, std::uint32_t ar
     }
 }
 
-bool NeoStrRendererGDIPlus::Submit(NeoStrTextureSink& sink) {
+bool NeoStrRendererGDIPlus::Submit() {
     if (!graphics || !bitmap) return false;
     target = nullptr;
     graphics.reset();
+#ifdef _BLUR
     const int width = bitmap->GetWidth();
     const int height = bitmap->GetHeight();
-#ifdef _BLUR
     Blur blur;
     BlurParams params{5, FALSE};
     RECT area{0, 0, width, height};
     blur.SetParameters(&params);
     bitmap->ApplyEffect(&blur, &area);
 #endif
-    BitmapData data{};
-    const Rect areaToRead(0, 0, width, height);
-    if (bitmap->LockBits(&areaToRead, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB,
-        &data) != Gdiplus::Ok) return false;
-    struct Lock {
-        Bitmap& bitmap;
-        BitmapData& data;
-        ~Lock() { bitmap.UnlockBits(&data); }
-    } lock{*bitmap, data};
-    return sink.Submit({static_cast<const std::uint8_t*>(data.Scan0), width, height, data.Stride});
+    return sink.Submit(*bitmap);
 }

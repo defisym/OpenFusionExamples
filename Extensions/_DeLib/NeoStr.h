@@ -14,12 +14,12 @@
 #include "NeoStrAdapterFusion.h"
 
 struct NeoStrWindows {
-    NeoStrRendererGDIPlus glyphs;
     NeoStrAdapterFusion fusion;
+    NeoStrRendererGDIPlus glyphs;
 
     NeoStrWindows(const LOGFONT& font, NeoStrContextGDIPlus* context,
         NeoStrFontCacheGDIPlus* cache, NeoStrAdapterFusion::IConData* icons)
-        : glyphs(font, context, cache), fusion(icons) {}
+        : fusion(icons), glyphs(fusion, font, context, cache) {}
 };
 
 class NeoStr : private NeoStrWindows, public NeoStrCore {

@@ -6,12 +6,16 @@ break cache, a `NeoStrRenderer` and a `NeoStrAdapter` for its entire lifetime.
 implementation when they use the same font library.
 
 A renderer measures glyphs and draws the main text and all remarks into one
-frame. Its only output to the adapter is a synchronous call to
-`NeoStrTextureSink::Submit`. The view contains straight-alpha BGRA8 pixels
-with a signed byte stride from the logical top row. Copy it during the call.
-After a successful copy, the core places runtime icons and calls `Finish`.
-Only the Fusion adapter deals with DIB orientation, the separate alpha plane,
-premultiplication, hardware upload, scrolling and blitting.
+frame. The core calls `Submit()` without handling the frame or its format.
+Each backend binds a compatible `NeoStrFrameSink<Frame>` at construction.
+The sink borrows the frame only during the call and must outlive the renderer.
+Icons and `Finish` run only after a successful submission.
+
+On Windows, GDI+ releases its graphics context and passes the original `Bitmap&`
+to the Fusion adapter. The adapter locks the bitmap, copies its signed-stride
+rows into the Fusion DIB and separates alpha. It then composites icons, applies
+premultiplication when needed and uploads the result. A different backend can
+submit its own native type without exposing pixel storage to the core.
 
 Windows uses the original GDI measurements by default. To evaluate the
 alternative from `GDI+Measure`, create a `NeoStrFontCacheGDIPlus` with

@@ -96,18 +96,27 @@ static void CompareMeasurements(NeoStrFontCacheGDIPlus& gdi) {
 
 // Use the real Fusion DIB implementation. Hardware upload and BlitEx require
 // a Fusion display and are outside this host test.
-static void CheckTextureTransfer() {
+static void CheckBitmapTransfer() {
     NeoStrAdapterFusion::IConData icons;
     NeoStrAdapterFusion adapter(&icons);
     // Two pixels per row, four bytes of padding. Test both stride signs.
-    const std::uint8_t pixels[] = {
+    std::uint8_t pixels[] = {
         1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0,
         9, 10, 11, 12, 13, 14, 15, 16, 0, 0, 0, 0
     };
-    Check(!adapter.Submit({pixels, 2, 2, 7}));
     for (int stride : {12, -12}) {
         auto* first = stride < 0 ? pixels + 12 : pixels;
-        Check(adapter.Submit({first, 2, 2, stride}));
+        Bitmap frame(2, 2, stride, PixelFormat32bppARGB, first);
+        Check(frame.GetLastStatus() == Gdiplus::Ok);
+        const Gdiplus::Rect bounds(0, 0, 2, 2);
+        BitmapData lock{};
+        Check(frame.LockBits(&bounds, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &lock) == Gdiplus::Ok);
+        Check(!adapter.Submit(frame));
+        Check(frame.UnlockBits(&lock) == Gdiplus::Ok);
+        Check(adapter.Submit(frame));
+        // The adapter must not retain the lock or the borrowed bitmap.
+        Check(frame.LockBits(&bounds, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &lock) == Gdiplus::Ok);
+        Check(frame.UnlockBits(&lock) == Gdiplus::Ok);
         auto* surface = adapter.StagingSurface();
         for (int y = 0; y < 2; ++y) {
             COLORREF rgb{};
@@ -131,40 +140,49 @@ static void CheckTextureTransfer() {
     Check(icons.resizeCache.size() == 3);
 }
 
-struct Capture : NeoStrTextureSink {
+struct Capture : NeoStrFrameSink<Bitmap> {
     int count = 0;
     bool accept = false;
-    bool Submit(const NeoStrTexture& frame) override {
+    NeoStrAdapterFusion adapter;
+
+    bool Submit(Bitmap& frame) override {
         ++count;
-        Check(frame.width == 100 && frame.height == 50);
+        Check(frame.GetWidth() == 100 && frame.GetHeight() == 50);
+        if (!accept) return false;
+        Check(adapter.Submit(frame));
+        auto* surface = adapter.StagingSurface();
+        auto* alpha = surface->LockAlpha();
+        Check(alpha);
         int visible = 0;
-        for (int y = 0; y < frame.height; ++y) {
-            auto* row = frame.pixels + y * frame.stride;
-            for (int x = 0; x < frame.width; ++x) {
-                auto* p = row + 4 * x;
-                if (p[3] > 0) {
-                    Check(p[2] > p[0] && p[3] <= 128);
+        for (int y = 0; y < 50; ++y) {
+            for (int x = 0; x < 100; ++x) {
+                Color pixel;
+                Check(frame.GetPixel(x, y, &pixel) == Gdiplus::Ok);
+                Check(alpha[y * surface->GetAlphaPitch() + x] == pixel.GetAlpha());
+                if (pixel.GetAlpha() > 0) {
+                    Check(pixel.GetR() > pixel.GetB() && pixel.GetAlpha() <= 128);
                     ++visible;
                 }
             }
         }
+        surface->UnlockAlpha();
         Check(visible > 0);
-        return accept;
+        return true;
     }
 };
 
 static void CheckSubmission() {
-    NeoStrRendererGDIPlus renderer(TestFont(), nullptr, nullptr);
     Capture sink;
+    NeoStrRendererGDIPlus renderer(sink, TestFont(), nullptr, nullptr);
     for (bool accept : {false, true}) {
         sink.accept = accept;
         Check(renderer.Begin(100, 50));
         renderer.SelectFont(renderer.InitialStyle());
-        renderer.Draw(L'X', 1, 2, 0x80ff0000, nullptr);
-        Check(renderer.Submit(sink) == accept);
+        renderer.Draw(U'X', 1, 2, 0x80ff0000, nullptr);
+        Check(renderer.Submit() == accept);
     }
     Check(sink.count == 2);
-    Check(!renderer.Submit(sink));
+    Check(!renderer.Submit());
     Check(!renderer.Begin(0, 50));
 }
 
@@ -323,9 +341,12 @@ static void CheckUnicode(GlobalData& data) {
 int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     cSurface::InitializeSurfaces();
-    CheckTextureTransfer();
-    cSurface::FreeSurfaces();
+    NeoStrContextGDIPlus context;
+    Check(context.Initialize());
+    CheckBitmapTransfer();
+    context.Shutdown();
     CheckSubmission();
+    cSurface::FreeSurfaces();
     GlobalData data;
     Check(argc == 2);
     const auto module = LoadLibraryW(argv[1]);

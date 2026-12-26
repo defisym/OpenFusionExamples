@@ -1,6 +1,8 @@
 #pragma once
 
 #include "NeoStrAdapter.h"
+#include "NeoStrDefinitionGDIPlus.h"
+#include <cstddef>
 #include "UnicodeConversion.h"
 #include <map>
 #include <tuple>
@@ -10,9 +12,8 @@
 #include <memory>
 #include <ranges>
 
-// Windows Fusion surface ownership and hardware upload. This adapter
-// consumes pixel rows, never a graphics object from the font library.
-class NeoStrAdapterFusion final : public NeoStrAdapter {
+// All access to GDI+ pixel storage and Fusion surfaces stays on the Windows side.
+class NeoStrAdapterFusion final : public NeoStrAdapter, public NeoStrFrameSink<Bitmap> {
 public:
     using ControlParams = std::vector<std::wstring_view>;
     using IConLib = std::map<DWORD, LPSURFACE>;
@@ -196,14 +197,26 @@ public:
     // The staging surface remains owned by this adapter until the next submission.
     cSurface* StagingSurface() const { return memory.get(); }
 
-    bool Submit(const NeoStrTexture& frame) override {
+    bool Submit(Bitmap& bitmap) override {
         ready = false;
-        const int w = frame.width;
-        const int h = frame.height;
-        if (!frame.pixels || w <= 0 || h <= 0 || w > D3D11_TEXTURE_SIZE || h > D3D11_TEXTURE_SIZE)
-            return false;
+        const int w = static_cast<int>(bitmap.GetWidth());
+        const int h = static_cast<int>(bitmap.GetHeight());
+        if (w <= 0 || h <= 0 || w > D3D11_TEXTURE_SIZE || h > D3D11_TEXTURE_SIZE) return false;
+
+        const Gdiplus::Rect bounds(0, 0, w, h);
+        BitmapData data{};
+        if (bitmap.LockBits(&bounds, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB,
+            &data) != Gdiplus::Ok) return false;
+        struct Unlock {
+            Bitmap& bitmap;
+            BitmapData& data;
+            ~Unlock() { bitmap.UnlockBits(&data); }
+        } unlock{bitmap, data};
+
+        const auto* pixels = static_cast<const std::uint8_t*>(data.Scan0);
+        const std::ptrdiff_t stride = data.Stride;
         const int bytes = w * 4;
-        if (frame.stride > -bytes && frame.stride < bytes) return false;
+        if (!pixels || (stride > -bytes && stride < bytes)) return false;
         if (!memory || memory->GetWidth() != w || memory->GetHeight() != h) {
             memory.reset(CreateSurface(32, w, h));
             if (!memory || !memory->IsValid()) {
@@ -220,7 +233,7 @@ public:
         // Fusion DIB color rows are bottom-up. Its separate alpha plane
         // is top-down, like the logical rows in the submitted frame.
         for (int y = 0; y < h; ++y) {
-            const auto* row = frame.pixels + y * frame.stride;
+            const auto* row = pixels + y * stride;
             auto* dst = surface.pData + (h - 1 - y) * surface.pitch;
             std::memcpy(dst, row, bytes);
             auto* alpha = surface.pAlphaData + y * surface.alphaPitch;

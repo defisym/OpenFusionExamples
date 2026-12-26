@@ -1,7 +1,6 @@
 #pragma once
 
 #include "NeoStrLayout.h"
-#include "NeoStrAdapter.h"
 
 struct NeoStrFontMetrics {
     long descent;
@@ -19,5 +18,6 @@ struct NeoStrRenderer {
     virtual void SelectFont(const NeoStrFontStyle& style) = 0;
     virtual void Draw(char32_t ch, float x, float y, std::uint32_t argb,
         const CharSize* debugBounds) = 0;
-    virtual bool Submit(NeoStrTextureSink& sink) = 0;
+    // Hand off the completed frame using the backend-specific binding.
+    virtual bool Submit() = 0;
 };

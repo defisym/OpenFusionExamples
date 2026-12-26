@@ -1,11 +1,13 @@
 #pragma once
 
 #include "NeoStrRenderer.h"
+#include "NeoStrAdapter.h"
 #include "NeoStrContextGDIPlus.h"
 #include "NeoStrFontCacheGDIPlus.h"
 
 // No Fusion headers, surfaces, objects or hardware driver dependencies.
 class NeoStrRendererGDIPlus final : public NeoStrRenderer {
+    NeoStrFrameSink<Bitmap>& sink;
     LOGFONT base;
     std::unique_ptr<NeoStrContextGDIPlus> ownedContext;
     std::unique_ptr<NeoStrFontCacheGDIPlus> ownedCache;
@@ -24,7 +26,8 @@ public:
     Gdiplus::SmoothingMode smoothing = Gdiplus::SmoothingModeHighQuality;
     Gdiplus::PixelOffsetMode pixelOffset = Gdiplus::PixelOffsetModeHalf;
 
-    NeoStrRendererGDIPlus(const LOGFONT& base, NeoStrContextGDIPlus* context,
+    NeoStrRendererGDIPlus(NeoStrFrameSink<Bitmap>& sink, const LOGFONT& base,
+        NeoStrContextGDIPlus* context,
         NeoStrFontCacheGDIPlus* cache);
     ~NeoStrRendererGDIPlus() override;
     NeoStrContextGDIPlus* Context() const { return context; }
@@ -36,6 +39,6 @@ public:
     bool Begin(int width, int height) override;
     void SelectFont(const NeoStrFontStyle& style) override;
     void Draw(char32_t ch, float x, float y, std::uint32_t argb, const CharSize* debugBounds) override;
-    bool Submit(NeoStrTextureSink& sink) override;
+    bool Submit() override;
     void SetExternalTarget(Graphics* external) { target = external; }
 };

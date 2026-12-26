@@ -2,7 +2,10 @@
 #include "NeoStrCore.h"
 #include <cassert>
 
+// A native frame for this fixture is the recorded text, with no pixel storage.
 struct RecordingRenderer : NeoStrRenderer {
+    NeoStrFrameSink<std::u32string>& sink;
+    explicit RecordingRenderer(NeoStrFrameSink<std::u32string>& sink) : sink(sink) {}
     int begins = 0;
     std::u32string text;
     std::vector<NeoStrFontStyle> styles;
@@ -26,21 +29,19 @@ struct RecordingRenderer : NeoStrRenderer {
         styles.push_back(current);
         colors.push_back(color);
     }
-    bool Submit(NeoStrTextureSink& sink) override {
-        const std::uint8_t pixel[] = {5, 10, 15, 20};
-        return sink.Submit({pixel, 1, 1, 4});
-    }
+    bool Submit() override { return sink.Submit(text); }
 };
 
-struct RecordingAdapter : NeoStrAdapter {
+struct RecordingAdapter : NeoStrAdapter, NeoStrFrameSink<std::u32string> {
     std::string events;
+    std::u32string submitted;
     bool accept = true;
     std::uint32_t ResolveIcon(ControlParams& params) override {
         assert(params.size() == 2 && params.front() == U"frame" && params.back() == U"dir");
         return 42;
     }
-    bool Submit(const NeoStrTexture& texture) override {
-        assert(texture.pixels[3] == 20);
+    bool Submit(std::u32string& frame) override {
+        submitted = frame;
         events += 'T';
         return accept;
     }
@@ -78,8 +79,8 @@ static void CheckFormatScopes() {
 
 int main() {
     CheckFormatScopes();
-    RecordingRenderer renderer;
     RecordingAdapter adapter;
+    RecordingRenderer renderer(adapter);
     WordBreakHandler words;
     NeoStrCore core(renderer, adapter, words, {U"Default", -20}, 0xff203040, 0);
     NeoStrCore::RenderOptions options;
@@ -89,7 +90,7 @@ int main() {
         core.GetFormat(raw);
         core.CalculateRange(&bounds);
         const auto submitted = core.RenderPerChar(&bounds, options);
-        assert(submitted == adapter.accept);
+        assert(submitted == adapter.accept && adapter.submitted == renderer.text);
     };
     static_assert(!WordBreakHandler::NotEmpty(U"\t \u0085\u00a0\u1680\u180e\u2000\u200a"
         U"\u2028\u2029\u202f\u205f\u3000"));

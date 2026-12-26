@@ -1,27 +1,20 @@
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <string_view>
 #include <vector>
 
-// Borrowed straight-alpha BGRA8 pixels. Row 0 is the top row, stride is
-// signed and measured in bytes. A consumer must copy before Submit returns.
-struct NeoStrTexture {
-    const std::uint8_t* pixels;
-    int width;
-    int height;
-    std::ptrdiff_t stride;
+// A backend binds its native frame type to a compatible receiver at construction.
+// The renderer owns the frame and lends it for the duration of Submit.
+template<class Frame>
+struct NeoStrFrameSink {
+    virtual ~NeoStrFrameSink() = default;
+    virtual bool Submit(Frame& frame) = 0;
 };
 
-struct NeoStrTextureSink {
-    virtual ~NeoStrTextureSink() = default;
-    virtual bool Submit(const NeoStrTexture& texture) = 0;
-};
-
-// Icons are Fusion resources. Composite them after the text has been copied
-// and before uploading the completed frame to the runtime.
-struct NeoStrAdapter : NeoStrTextureSink {
+// The core only needs runtime resources and composition after a successful submit.
+struct NeoStrAdapter {
+    virtual ~NeoStrAdapter() = default;
     using ControlParams = std::vector<std::u32string_view>;
     virtual std::uint32_t ResolveIcon(ControlParams& params) = 0;
     virtual void DrawIcon(std::uint32_t id, int x, int y, int size, bool resample) = 0;
