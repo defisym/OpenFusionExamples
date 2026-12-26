@@ -8,6 +8,7 @@
 
 // Common Include
 #include	"common.h"
+#include <bit>
 
 // Quick memo: content of the eventInformations arrays
 // ---------------------------------------------------
@@ -172,60 +173,50 @@ short expressionsInfos[]=
 // ============================================================================
 
 long WINAPI DLLExport Condition_OnFunc(LPRDATA rdPtr, long param1, long param2) {
-	const auto FuncName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	return StrEqu(FuncName, rdPtr->FuncNameStack->back().c_str());
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	return Func::Condition(rdPtr->func, CND_CONDITION_OF, a);
 }
 
 long WINAPI DLLExport Condition_FuncHasParamAt(LPRDATA rdPtr, long param1, long param2) {
-	const auto Pos = (size_t)CNC_GetStringParameter(rdPtr);
-
-    return HasParam(rdPtr, Pos);
+	const auto a = CNC_GetStringParameter(rdPtr);
+	return Func::Condition(rdPtr->func, CND_CONDITION_FHPA, a);
 }
 long WINAPI DLLExport Condition_FuncHasReturnAt(LPRDATA rdPtr, long param1, long param2) {
-	const auto Pos = (size_t)CNC_GetStringParameter(rdPtr);
-
-	return HasReturn(rdPtr, Pos);
+	const auto a = CNC_GetStringParameter(rdPtr);
+	return Func::Condition(rdPtr->func, CND_CONDITION_FHRA, a);
 }
 
 long WINAPI DLLExport Condition_GlobalHasTempParam(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring ParamName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	return (*rdPtr->GlobalTempParam).contains(ParamName);
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	return Func::Condition(rdPtr->func, CND_CONDITION_GHTP, a);
 }
 long WINAPI DLLExport Condition_FuncHasTempParam(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring FuncName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-	const std::wstring ParamName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	return HasTempParam(rdPtr, FuncName, ParamName) ;
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	const Func::Argument b = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	return Func::Condition(rdPtr->func, CND_CONDITION_FHTP, a, b);
 }
 long WINAPI DLLExport Condition_CurerntFuncHasTempParam(LPRDATA rdPtr, long param1, long param2) {
-	const auto ParamName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	return !rdPtr->FuncNameStack->empty() && HasTempParam(rdPtr, rdPtr->FuncNameStack->back(), ParamName);
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	return Func::Condition(rdPtr->func, CND_CONDITION_CFHTP, a);
 }
 
 long WINAPI DLLExport Condition_FuncParamAtIsNum(LPRDATA rdPtr, long param1, long param2) {
-	const auto Pos = (size_t)CNC_GetStringParameter(rdPtr);
-
-	return DataIsNum(rdPtr->FuncParamStack->back().at(Pos));
+	const auto a = CNC_GetStringParameter(rdPtr);
+	return Func::Condition(rdPtr->func, CND_CONDITION_FPAIN, a);
 }
 long WINAPI DLLExport Condition_FuncReturnAtIsNum(LPRDATA rdPtr, long param1, long param2) {
-	const auto Pos = (size_t)CNC_GetStringParameter(rdPtr);
-
-	return DataIsNum(rdPtr->FuncReturn->at(Pos));
+	const auto a = CNC_GetStringParameter(rdPtr);
+	return Func::Condition(rdPtr->func, CND_CONDITION_FRAIN, a);
 }
 
 long WINAPI DLLExport Condition_FuncTempParamIsNum(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring FuncName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-	const std::wstring ParamName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	return DataIsNum(TempParam(rdPtr, FuncName, ParamName));
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	const Func::Argument b = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	return Func::Condition(rdPtr->func, CND_CONDITION_FTPIN, a, b);
 }
 long WINAPI DLLExport Condition_CurerntFuncTempParamIsNum(LPRDATA rdPtr, long param1, long param2) {
-	const auto ParamName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	return DataIsNum(TempParam(rdPtr, rdPtr->FuncNameStack->back(), ParamName));
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	return Func::Condition(rdPtr->func, CND_CONDITION_CFTPIN, a);
 }
 
 long WINAPI DLLExport Condition_OnIterateObject(LPRDATA rdPtr, long param1, long param2) {
@@ -284,59 +275,43 @@ long WINAPI DLLExport Condition_OILHasObject(LPRDATA rdPtr, long param1, long pa
 // ============================================================================
 
 short WINAPI DLLExport Action_SetGlobalParamStr(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring ParamName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-	const std::wstring Param = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	(*rdPtr->GlobalTempParam)[ParamName] = Data(Param);
-
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	const Func::Argument b = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_SSGP, a, b);
 	return 0;
 }
 short WINAPI DLLExport Action_SetGlobalParamVal(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring ParamName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-	const float Param = GetFloatParam(rdPtr);
-	
-	(*rdPtr->GlobalTempParam)[ParamName] = Data(Param);
-
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	const float b = GetFloatParam(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_SVGP, a, b);
 	return 0;
 }
 
 short WINAPI DLLExport Action_SetTempParamStr(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring FuncName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-	const std::wstring ParamName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-	const std::wstring Param = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	TempParam(rdPtr, FuncName, ParamName) = Data(Param);
-
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	const Func::Argument b = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	const Func::Argument c = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_STV, a, b, c);
 	return 0;
 }
 short WINAPI DLLExport Action_SetTempParamVal(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring FuncName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-	const std::wstring ParamName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	long p1 = CNC_GetFloatParameter(rdPtr);
-	const float Param = *(float*)&p1;
-
-	TempParam(rdPtr, FuncName, ParamName) = Data(Param);
-
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	const Func::Argument b = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	const float c = GetFloatParam(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_STVV, a, b, c);
 	return 0;
 }
 
 short WINAPI DLLExport Action_SetCurrentTempParamStr(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring ParamName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-	const std::wstring Param = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	TempParam(rdPtr, rdPtr->FuncNameStack->back(), ParamName) = Data(Param);
-
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	const Func::Argument b = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_SCTV, a, b);
 	return 0;
 }
 short WINAPI DLLExport Action_SetCurrentTempParamVal(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring ParamName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	long p1 = CNC_GetFloatParameter(rdPtr);
-	const float Param = *(float*)&p1;
-
-	TempParam(rdPtr, rdPtr->FuncNameStack->back(), ParamName) = Data(Param);
-
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	const float b = GetFloatParam(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_SCTVV, a, b);
 	return 0;
 }
 
@@ -353,45 +328,30 @@ short WINAPI DLLExport Action_PassReturnVal(LPRDATA rdPtr, long param1, long par
 }
 
 short WINAPI DLLExport Action_SetAllReturn(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring Return = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-	rdPtr->FuncReturn->clear();
-	UpdateReturn(rdPtr, Return);
-
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_SAR, a);
 	return 0;
 }
 
 short WINAPI DLLExport Action_SetReturnValueStr(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring Return = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	rdPtr->FuncReturn->clear();
-	rdPtr->FuncReturn->reserve(DefaultVecSize);
-	rdPtr->FuncReturn->emplace_back(Data(Return));
-
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_SR, a);
 	return 0;
 }
 short WINAPI DLLExport Action_SetReturnValueVal(LPRDATA rdPtr, long param1, long param2) {
-	long p1 = CNC_GetFloatParameter(rdPtr);
-	const float Return = *(float*)&p1;
-
-	rdPtr->FuncReturn->clear();
-	rdPtr->FuncReturn->reserve(DefaultVecSize);
-	rdPtr->FuncReturn->emplace_back(Data(Return));
-
+	const float a = GetFloatParam(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_SRV, a);
 	return 0;
 }
 
 short WINAPI DLLExport Action_PushReturnValueStr(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring Return = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-	rdPtr->FuncReturn->emplace_back(Data(Return));
-	
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_PR, a);
 	return 0;
 }
 short WINAPI DLLExport Action_PushReturnValueVal(LPRDATA rdPtr, long param1, long param2) {
-	long p1 = CNC_GetFloatParameter(rdPtr);
-	const float Return = *(float*)&p1;
-
-	rdPtr->FuncReturn->emplace_back(Data(Return));
-
+	const float a = GetFloatParam(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_PRV, a);
 	return 0;
 }
 
@@ -406,27 +366,15 @@ short WINAPI DLLExport Action_CallFunc(LPRDATA rdPtr, long param1, long param2) 
 }
 
 short WINAPI DLLExport Action_SetLoopIndex(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring FuncName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-	const auto LoopIndex = (size_t)CNC_GetIntParameter(rdPtr);
-
-	const auto& name = GetFuncNameWithRecursiveID(rdPtr, FuncName);
-
-	if (rdPtr->FuncLoopIndex->contains(name)) {
-		(*rdPtr->FuncCurLoopIndex)[name] = LoopIndex;
-	}
-
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	const auto b = CNC_GetIntParameter(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_SLI, a, b);
 	return 0;
 }
 
 short WINAPI DLLExport Action_StopLoop(LPRDATA rdPtr, long param1, long param2) {
-	const std::wstring FuncName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
-
-	const auto& name = GetFuncNameWithRecursiveID(rdPtr, FuncName);
-
-	if (rdPtr->FuncLoopIndex->contains(name)) {
-		(*rdPtr->FuncCurLoopIndex)[name] = (*rdPtr->FuncLoopIndex)[name];
-	}
-
+	const Func::Argument a = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+	Func::Action(rdPtr->func, ACT_ACTION_SL, a);
 	return 0;
 }
 
@@ -440,8 +388,8 @@ short WINAPI DLLExport Action_Ternary(LPRDATA rdPtr, long param1, long param2) {
 	std::wstring ParamB = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 
 	CallFuncCore(rdPtr,
-		Result ? FuncNameA : FuncNameB,
-		Result ? ParamA : ParamB);
+		Func::Choose(Result, FuncNameA, FuncNameB),
+		Func::Choose(Result, ParamA, ParamB));
 
 	return 0;
 }
@@ -471,7 +419,7 @@ short WINAPI DLLExport Action_IterateObjectFunc(LPRDATA rdPtr, long param1, long
 	std::wstring Param = (LPCWSTR)CNC_GetStringParameter(rdPtr);
 
 	IterateObjectCore(rdPtr, oil, [&] (const ObjectSelection::SelObj& toIterate) {
-		const FuncInfoObject funcObj(rdPtr, *rdPtr->pOnItObjName, Param);
+		const FuncInfoObject funcObj(rdPtr->func, *rdPtr->pOnItObjName, Param);
 
 		rdPtr->pSelect->KeepScopeCall(rdPtr->bKeepScope, [&] () {
 			for (const auto& object : toIterate) {
@@ -665,234 +613,103 @@ long WINAPI DLLExport Expression_CallFuncRS(LPRDATA rdPtr,long param1) {
 }
 
 long WINAPI DLLExport Expression_GetParamRV(LPRDATA rdPtr, long param1) {
-	const auto Pos = (size_t)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
-
+	const auto a = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
 #ifndef RUN_ONLY
-	if (rdPtr->FuncParamStack->empty()) {
-		NotInFuncError<long>();
-	}
+	if (rdPtr->func->FuncNameStack.empty()) NotInFuncError<long>();
 #endif
-
-	if (HasParam(rdPtr, Pos)) {
-		auto& ret = GetParam(rdPtr, Pos);
-		Data_StoV(ret);
-
-		return ReturnFloat(ret.Val);
-	}
-	else {
-		return 0;
-	}
+	return ReturnFloat(Func::Number(rdPtr->func, EXP_EXPRESSION_GVP, a));
 }
 
 long WINAPI DLLExport Expression_GetParamRS(LPRDATA rdPtr, long param1) {
-	const auto Pos = (size_t)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
-
+	const auto a = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
 #ifndef RUN_ONLY
-	if (rdPtr->FuncParamStack->empty()) {
-		NotInFuncError<std::wstring>();
-	}
+	if (rdPtr->func->FuncNameStack.empty()) NotInFuncError<long>();
 #endif
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
-	if (HasParam(rdPtr, Pos)) {
-		auto& ret = GetParam(rdPtr, Pos);
-		Data_VtoS(ret);
-
-		return (long)ret.Str.c_str();
-	}
-	else {
-		return (long)Default_Str;
-	}	
+	return reinterpret_cast<long>(Func::Text(rdPtr->func, EXP_EXPRESSION_GSP, a).c_str());
 }
 
 long WINAPI DLLExport Expression_GetRawParam(LPRDATA rdPtr, long param1) {
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+#ifndef RUN_ONLY
+	if (rdPtr->func->FuncNameStack.empty()) NotInFuncError<long>();
+#endif
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
-	return	!rdPtr->FuncRawParamStack->empty()
-		? (long)rdPtr->FuncRawParamStack->back().c_str()
-		: NotInFuncError<std::wstring>();
+	return reinterpret_cast<long>(Func::Text(rdPtr->func, EXP_EXPRESSION_GRP).c_str());
 }
 
 long WINAPI DLLExport Expression_GetGlobalParamRV(LPRDATA rdPtr, long param1) {
-	const std::wstring ParamName = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-
-	const auto it = rdPtr->GlobalTempParam->find(ParamName);
-
-	if (it != rdPtr->GlobalTempParam->end()) {
-		Data_StoV(it->second);
-
-		return ReturnFloat(it->second.Val);
-	}
-	else {
-		return 0;
-	}
+	const Func::Argument a = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
+	return ReturnFloat(Func::Number(rdPtr->func, EXP_EXPRESSION_GVGP, a));
 }
 
 long WINAPI DLLExport Expression_GetGlobalParamRS(LPRDATA rdPtr, long param1) {
-	const std::wstring ParamName = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+	const Func::Argument a = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
-	const auto it = rdPtr->GlobalTempParam->find(ParamName);
-
-	if (it != rdPtr->GlobalTempParam->end()) {
-		Data_VtoS(it->second);
-
-		return (long)it->second.Str.c_str();
-	}
-	else {
-		return (long)Default_Str;
-	}
+	return reinterpret_cast<long>(Func::Text(rdPtr->func, EXP_EXPRESSION_GSGP, a).c_str());
 }
 
 long WINAPI DLLExport Expression_GetTempParamRV(LPRDATA rdPtr, long param1) {
-	const std::wstring FuncName = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-	const std::wstring ParamName = (LPCTSTR)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_STRING);
-		
+	const Func::Argument a = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
+	const Func::Argument b = (LPCTSTR)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_STRING);
 #ifndef RUN_ONLY
-	if (!(*rdPtr->FuncTempParam).contains(GetFuncNameWithRecursiveID(rdPtr, FuncName))) {
-		NotInFuncError<long>();
-	}
+	if (!rdPtr->func->FuncTempParam.contains(GetFuncNameWithRecursiveID(rdPtr->func, a.text))) NotInFuncError<long>();
 #endif
-
-	auto& ret = TempParam(rdPtr, FuncName, ParamName);
-
-	if (ret.bDefault) {
-		return 0;
-	}
-
-	Data_StoV(ret);
-
-	return ReturnFloat(ret.Val);
+	return ReturnFloat(Func::Number(rdPtr->func, EXP_EXPRESSION_GVTP, a, b));
 }
 
 long WINAPI DLLExport Expression_GetTempParamRS(LPRDATA rdPtr, long param1) {
-	const std::wstring FuncName = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-	const std::wstring ParamName = (LPCTSTR)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_STRING);
-
+	const Func::Argument a = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
+	const Func::Argument b = (LPCTSTR)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_STRING);
 #ifndef RUN_ONLY
-	if (!(*rdPtr->FuncTempParam).contains(GetFuncNameWithRecursiveID(rdPtr, FuncName))) {
-		NotInFuncError<std::wstring>();
-	}
+	if (!rdPtr->func->FuncTempParam.contains(GetFuncNameWithRecursiveID(rdPtr->func, a.text))) NotInFuncError<long>();
 #endif
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	auto& ret = TempParam(rdPtr, rdPtr->FuncNameStack->back(), ParamName);
-
-	//This returns a pointer to the string for MMF.
-	if (ret.bDefault) {
-		return (long)Default_Str;
-	}
-
-	Data_VtoS(ret);
-
-	return (long)ret.Str.c_str();
+	return reinterpret_cast<long>(Func::Text(rdPtr->func, EXP_EXPRESSION_GSTP, a, b).c_str());
 }
 
 long WINAPI DLLExport Expression_GetCurrentTempParamRV(LPRDATA rdPtr, long param1) {
-	const std::wstring ParamName = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-
-	auto& ret = TempParam(rdPtr, rdPtr->FuncNameStack->back(), ParamName);
-
-	if (ret.bDefault) {
-		return 0;
-	}
-
-	Data_StoV(ret);
-
-	return ReturnFloat(ret.Val);
+	const Func::Argument a = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
+	return ReturnFloat(Func::Number(rdPtr->func, EXP_EXPRESSION_GVCTP, a));
 }
 
 long WINAPI DLLExport Expression_GetCurrentTempParamRS(LPRDATA rdPtr, long param1) {
-	const std::wstring ParamName = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+	const Func::Argument a = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	auto& ret = TempParam(rdPtr, rdPtr->FuncNameStack->back(), ParamName);
-
-	//This returns a pointer to the string for MMF.
-	if (ret.bDefault) {
-		return (long)Default_Str;
-	}
-
-	Data_VtoS(ret);
-
-	return (long)ret.Str.c_str();	
+	return reinterpret_cast<long>(Func::Text(rdPtr->func, EXP_EXPRESSION_GSCTP, a).c_str());
 }
 
 long WINAPI DLLExport Expression_GetRetRV(LPRDATA rdPtr, long param1) {
-	const auto Pos = (size_t)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
-	
-	if (HasReturn(rdPtr, Pos)) {
-		auto& ret = GetReturn(rdPtr, Pos);
-		Data_StoV(ret);
-
-		return ReturnFloat(ret.Val);
-	}
-	else {
-		return 0;
-	}
+	const auto a = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
+	return ReturnFloat(Func::Number(rdPtr->func, EXP_EXPRESSION_GVR, a));
 }
 
 long WINAPI DLLExport Expression_GetRetRS(LPRDATA rdPtr, long param1) {
-	const auto Pos = (size_t)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+	const auto a = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
-	if (HasReturn(rdPtr, Pos)) {
-		auto& ret = GetReturn(rdPtr, Pos);
-		Data_VtoS(ret);
-
-		return (long)ret.Str.c_str();
-	}
-	else {
-		return (long)Default_Str;
-	}
+	return reinterpret_cast<long>(Func::Text(rdPtr->func, EXP_EXPRESSION_GSR, a).c_str());
 }
 
 long WINAPI DLLExport Expression_GetRecursiveIndex(LPRDATA rdPtr, long param1) {
-	const std::wstring FuncName = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-
-	if (rdPtr->RecursiveIndex->contains(FuncName)) {
-		return (long)(*rdPtr->RecursiveIndex)[FuncName];
-	}
-	else {
-		return -1;
-	}
+	const Func::Argument a = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_GRI, a));
 }
 
-long WINAPI DLLExport Expression_GetParamSize(LPRDATA rdPtr, long param1) {	
-	return !rdPtr->FuncParamStack->empty()
-		? (long)rdPtr->FuncParamStack->back().size()
-		: NotInFuncError<long>();
+long WINAPI DLLExport Expression_GetParamSize(LPRDATA rdPtr, long param1) {
+#ifndef RUN_ONLY
+	if (rdPtr->func->FuncNameStack.empty()) NotInFuncError<long>();
+#endif
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_GPS));
 }
 
 long WINAPI DLLExport Expression_GetRetSize(LPRDATA rdPtr, long param1) {
-	return (long)rdPtr->FuncReturn->size();
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_GRS));
 }
 
 long WINAPI DLLExport Expression_TernaryRV(LPRDATA rdPtr,long param1) {
-	const bool Result = (bool)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
-
-	long p1 = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float ReturnA = *(float*)&p1;
-
-	long p2 = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float ReturnB = *(float*)&p2;
-		
-	return ReturnFloat(Result ? ReturnA : ReturnB);
+	const auto a = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
+	const float b = std::bit_cast<float>(CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	const float c = std::bit_cast<float>(CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	return ReturnFloat(Func::Number(rdPtr->func, EXP_EXPRESSION_TRV, a, b, c));
 }
 
 long WINAPI DLLExport Expression_TernaryRS(LPRDATA rdPtr, long param1) {
@@ -905,126 +722,84 @@ long WINAPI DLLExport Expression_TernaryRS(LPRDATA rdPtr, long param1) {
 	rdPtr->rHo.hoFlags |= HOF_STRING;
 
 	//This returns a pointer to the string for MMF.
-	return (long)(Result ? ReturnA : ReturnB);
+	return (long)Func::Choose(Result, ReturnA, ReturnB);
 }
 
 long WINAPI DLLExport Expression_GetCurrentFuncName(LPRDATA rdPtr, long param1) {
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+#ifndef RUN_ONLY
+	if (rdPtr->func->FuncNameStack.empty()) NotInFuncError<long>();
+#endif
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
-	return	!rdPtr->FuncNameStack->empty()
-		? (long)rdPtr->FuncNameStack->back().c_str()
-		: NotInFuncError<std::wstring>();
+	return reinterpret_cast<long>(Func::Text(rdPtr->func, EXP_EXPRESSION_GCFN).c_str());
 }
 
 long WINAPI DLLExport Expression_GetLoopIndex(LPRDATA rdPtr, long param1) {
-	const std::wstring FuncName = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-
-	const auto& name = GetFuncNameWithRecursiveID(rdPtr, FuncName);
-
-	if (rdPtr->FuncLoopIndex->contains(name)) {
-		return (long)(*rdPtr->FuncCurLoopIndex)[name];
-	}
-	else {
-		return -1;
-	}
+	const Func::Argument a = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_GLI, a));
 }
 
 long WINAPI DLLExport Expression_EquStr(LPRDATA rdPtr, long param1) {
-	const std::wstring a = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-	const std::wstring b = (LPCTSTR)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_STRING);
-
-	return a == b;
+	const Func::Argument a = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
+	const Func::Argument b = (LPCTSTR)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_STRING);
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_ES, a, b));
 }
 
 long WINAPI DLLExport Expression_EquVal(LPRDATA rdPtr, long param1) {
-	long p1 = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float a = *(float*)&p1;
-
-	long p2 = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float b = *(float*)&p2;
-
-	return abs(a - b) <= 1e-6;
+	const float a = std::bit_cast<float>(CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	const float b = std::bit_cast<float>(CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_EV, a, b));
 }
 
 long WINAPI DLLExport Expression_GreaterVal(LPRDATA rdPtr, long param1) {
-	long p1 = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float a = *(float*)&p1;
-
-	long p2 = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float b = *(float*)&p2;
-
-	return a > b;
+	const float a = std::bit_cast<float>(CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	const float b = std::bit_cast<float>(CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_GV, a, b));
 }
 
 long WINAPI DLLExport Expression_GreaterOrEqualVal(LPRDATA rdPtr, long param1) {
-	long p1 = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float a = *(float*)&p1;
-
-	long p2 = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float b = *(float*)&p2;
-
-	return a >= b;
+	const float a = std::bit_cast<float>(CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	const float b = std::bit_cast<float>(CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_GOEV, a, b));
 }
 
 long WINAPI DLLExport Expression_LowerVal(LPRDATA rdPtr, long param1) {
-	long p1 = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float a = *(float*)&p1;
-
-	long p2 = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float b = *(float*)&p2;
-
-	return a < b;
+	const float a = std::bit_cast<float>(CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	const float b = std::bit_cast<float>(CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_LV, a, b));
 }
 
 long WINAPI DLLExport Expression_LowerOrEqualVal(LPRDATA rdPtr, long param1) {
-	long p1 = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float a = *(float*)&p1;
-
-	long p2 = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT);
-	const float b = *(float*)&p2;
-
-	return a <= b;
+	const float a = std::bit_cast<float>(CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	const float b = std::bit_cast<float>(CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_FLOAT));
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_LOEV, a, b));
 }
 
 long WINAPI DLLExport Expression_CastToBool(LPRDATA rdPtr, long param1) {
-	const auto bRet = (bool(CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_LONG)));
-
-	return bRet;
+	const auto a = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_LONG);
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_CTB, a));
 }
 
 long WINAPI DLLExport Expression_Negate(LPRDATA rdPtr, long param1) {
-	const auto bRet= !(bool(CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_LONG)));
-
-	return bRet;
+	const auto a = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_LONG);
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_NEG, a));
 }
 
 long WINAPI DLLExport Expression_And(LPRDATA rdPtr, long param1) {
-	const auto a = bool(CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_LONG));
-	const auto b = bool(CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_LONG));
-
-	const auto bRet = a && b;
-
-	return bRet;
+	const auto a = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_LONG);
+	const auto b = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_LONG);
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_AND, a, b));
 }
 
 long WINAPI DLLExport Expression_Or(LPRDATA rdPtr, long param1) {
-	const auto a = bool(CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_LONG));
-	const auto b = bool(CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_LONG));
-
-	const auto bRet = a || b;
-
-	return bRet;
+	const auto a = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_LONG);
+	const auto b = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_LONG);
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_OR, a, b));
 }
 
 long WINAPI DLLExport Expression_Xor(LPRDATA rdPtr, long param1) {
-	const auto a = bool(CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_LONG));
-	const auto b = bool(CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_LONG));
-
-	const auto bRet = a ^ b;
-
-	return bRet;
+	const auto a = CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_LONG);
+	const auto b = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_LONG);
+	return static_cast<long>(Func::Number(rdPtr->func, EXP_EXPRESSION_XOR, a, b));
 }
 
 long WINAPI DLLExport Expression_GetObjectAlpha(LPRDATA rdPtr, long param1) {

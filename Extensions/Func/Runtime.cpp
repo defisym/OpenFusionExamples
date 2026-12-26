@@ -74,37 +74,7 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 
 	rdPtr->pScope = new std::map<std::wstring, void*>;
 
-	rdPtr->FuncNameStack = new VEC;
-	rdPtr->FuncNameStack->reserve(DefaultVecSize);
-
-	rdPtr->FuncRawParamStack = new VEC;
-	rdPtr->FuncRawParamStack->reserve(DefaultVecSize);	
-
-	rdPtr->FuncParamStack = new PARAMSTACK;
-	rdPtr->FuncParamStack->reserve(DefaultVecSize);
-
-	rdPtr->FuncManglingName = new MANGLINGNAME;
-	rdPtr->FuncManglingName->reserve(DefaultVecSize);
-
-	rdPtr->FuncTempParam = new TPARAM;
-	rdPtr->FuncTempParam->reserve(DefaultVecSize);
-
-	rdPtr->GlobalTempParam = new PARAMMAP;
-	rdPtr->GlobalTempParam->reserve(DefaultVecSize);
-
-	rdPtr->FuncReturn = new PARAMVEC;
-
-	rdPtr->FuncLoopIndex = new LIDX;
-	rdPtr->FuncLoopIndex->reserve(DefaultVecSize);
-
-	rdPtr->FuncCurLoopIndex = new LIDX;
-	rdPtr->FuncCurLoopIndex->reserve(DefaultVecSize);
-
-	rdPtr->RecursiveIndex = new LIDX;
-	rdPtr->RecursiveIndex->reserve(DefaultVecSize);
-
-	rdPtr->pPreviousFuncName = new std::wstring;
-	rdPtr->defaultData = Data();
+	rdPtr->func = new FuncState;
 
 	rdPtr->pSelect = new ObjectSelection(rdPtr);
 	rdPtr->pOnItObjName = new std::wstring;
@@ -136,24 +106,7 @@ short WINAPI DLLExport DestroyRunObject(LPRDATA rdPtr, long fast)
 
 	delete rdPtr->pScope;
 
-	delete rdPtr->FuncManglingName;	
-
-	delete rdPtr->FuncNameStack;
-	delete rdPtr->FuncRawParamStack;
-
-	delete rdPtr->FuncParamStack;
-	delete rdPtr->FuncTempParam;
-
-	delete rdPtr->FuncReturn;
-
-	delete rdPtr->GlobalTempParam;
-
-	delete rdPtr->FuncLoopIndex;
-	delete rdPtr->FuncCurLoopIndex;
-
-	delete rdPtr->RecursiveIndex;
-
-	delete rdPtr->pPreviousFuncName;
+	delete rdPtr->func;
 
 	delete rdPtr->pSelect;
 	delete rdPtr->pOnItObjName;
@@ -641,5 +594,3 @@ void WINAPI DLLExport EditDebugItem(LPRDATA rdPtr, int id)
 */
 #endif // !defined(RUN_ONLY)
 }
-
-

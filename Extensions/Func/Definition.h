@@ -1,5 +1,10 @@
 #pragma once
 
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
 enum class DataType { VALUE, STRING };
 
 struct Data {
@@ -33,28 +38,18 @@ struct Data {
 };
 
 typedef std::vector<std::wstring> VEC;
-typedef VEC* LPVEC;
 
 typedef std::unordered_map<std::wstring, size_t> LIDX;	//loop index
-typedef LIDX* LPLIDX;
 
 typedef std::vector<Data> PARAMVEC;
-typedef PARAMVEC* LPPARAMVEC;
 
 typedef std::vector<PARAMVEC> PARAMSTACK;
-typedef PARAMSTACK* LPPARAMSTACK;
 
 typedef std::unordered_map<std::wstring, std::wstring> MANGLINGNAME;
-typedef MANGLINGNAME* LPMANGLINGNAME;
 
 typedef std::unordered_map<std::wstring, Data> PARAMMAP;
-typedef PARAMMAP* LPPARAMMAP;
 
 typedef std::unordered_map<std::wstring, PARAMMAP> TPARAM;
-typedef TPARAM* LPTPARAM;
-
-typedef std::wstring STRING;
-typedef STRING* LPSTRING;
 
 constexpr auto DefaultVecSize = 20;
 
@@ -62,3 +57,28 @@ constexpr auto Delimiter = L'|';
 
 constexpr auto ONFUNC = 0;
 constexpr auto ONITOBJ = 9;
+
+// One owner per Fusion object. All nested calls share the return vector.
+struct FuncState {
+	VEC FuncNameStack, FuncRawParamStack;
+	LIDX RecursiveIndex, FuncLoopIndex, FuncCurLoopIndex;
+	PARAMSTACK FuncParamStack;
+	PARAMVEC FuncReturn;
+	MANGLINGNAME FuncManglingName;
+	TPARAM FuncTempParam;
+	PARAMMAP GlobalTempParam;
+	std::wstring previousFuncName;
+	Data defaultData;
+
+	FuncState() {
+		FuncNameStack.reserve(DefaultVecSize);
+		FuncRawParamStack.reserve(DefaultVecSize);
+		FuncParamStack.reserve(DefaultVecSize);
+		FuncManglingName.reserve(DefaultVecSize);
+		FuncTempParam.reserve(DefaultVecSize);
+		GlobalTempParam.reserve(DefaultVecSize);
+		FuncLoopIndex.reserve(DefaultVecSize);
+		FuncCurLoopIndex.reserve(DefaultVecSize);
+		RecursiveIndex.reserve(DefaultVecSize);
+	}
+};
