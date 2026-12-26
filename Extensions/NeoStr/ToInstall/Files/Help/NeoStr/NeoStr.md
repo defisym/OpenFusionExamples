@@ -17,6 +17,35 @@ String that based on GDI Plus, with scaling, rotating & format control support
 
 `[Command]` if not match follows, will be displayed as untouched depend on your flag settings
 
+### Named formats
+
+In the Event Editor, choose **Format → Define Format** and pass one string.
+
+```text
+Title=[Font=Arial][Size=24][B][Color=#FFFF8000]
+```
+
+Use the name in the display string. In this example, both "Before" and "after"
+are green. Only "Heading" is bold and orange.
+
+```text
+[Color=#FF00FF00]Before [Title]Heading[/Title] after[/Color]
+```
+
+- Each action defines one name on the current object. Names are case insensitive.
+  Redefine a name to refresh existing text, or pass `Title=` to remove it.
+- Use opening style tags only. For example, `Note=[Size=-2][I][C=#FF808080]`
+  makes the text two points smaller than its surrounding text.
+- Named formats can nest in display text. Close the innermost one first.
+  Its closing tag restores the styles in effect when it opened.
+  `[!]` closes all active named formats and resets the usual styles.
+- A definition cannot replace a built-in command or alias, refer to another
+  named format, insert text or icons, or run control commands such as `Tag`,
+  `Trigger` or `Remark`. An invalid command sequence leaves the previous
+  definition intact. Style arguments follow the usual built-in parsing rules.
+- Ignore lists match the name as written in the display text. For example,
+  `[^=Title]` lets `Title` through as a group.
+
 ### Ignore
 
 `[^ = Exclude, ...]` ignore all formats after this exclude given ones
@@ -331,6 +360,8 @@ set to non-strike out
   - Set ICon Key Value
     - *return the surface pointer here*
 
+  - Define Format
+    - Register one named style sequence on this object. See [Named formats](#named-formats).
   - Set Filter Flag
 
   - Set ICon Offset

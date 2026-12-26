@@ -38,10 +38,10 @@ public:
 
     NeoStr(const LOGFONT& font, COLORREF color, DWORD flags,
         NeoStrContextGDIPlus* context = nullptr, NeoStrFontCacheGDIPlus* cache = nullptr,
-        IConData* icons = nullptr)
+        IConData* icons = nullptr, NeoStrFormatDefinitions* definitions = nullptr)
         : NeoStrWindows(font, context, cache, icons),
           NeoStrCore(glyphs, fusion, *glyphs.Cache()->pWordBreakCache,
-              glyphs.InitialStyle(), GetDWORD(GetColor(color, false)), flags) {}
+              glyphs.InitialStyle(), GetDWORD(GetColor(color, false)), flags, definitions) {}
 
     static Color GetColor(std::wstring_view hex) {
         return Color(_h2d(hex.data(), hex.size()));

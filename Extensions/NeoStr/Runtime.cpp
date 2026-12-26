@@ -116,6 +116,7 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 
 	rdPtr->bStrChanged = true;
 	rdPtr->pStr = new std::wstring(&edPtr->pText);
+	rdPtr->pFormats = new NeoStrFormatDefinitions;
 	
 	rdPtr->bFontChanged = true;
 
@@ -192,6 +193,7 @@ short WINAPI DLLExport DestroyRunObject(LPRDATA rdPtr, long fast)
 	
 	delete rdPtr->pStr;
 	delete rdPtr->pNeoStr;
+	delete rdPtr->pFormats;
 
     delete static_cast<NeoStr::IConData*>(rdPtr->pIConData);
 	delete static_cast<NeoStr::IConParamParser*>(rdPtr->pIConParamParser);

@@ -168,13 +168,92 @@ static void CheckSubmission() {
     Check(!renderer.Begin(0, 50));
 }
 
-int main() {
+// Exercise the built extension's actual jump tables. Only the Fusion parameter
+// callbacks are simulated. Use strict filtering so unknown tags remain visible.
+static const wchar_t* input;
+static long prefixLength;
+
+static long WINAPI ReadString(headerObject*, WPARAM, LPARAM) {
+    return reinterpret_cast<long>(input);
+}
+
+static long WINAPI ReadNumber(headerObject*, WPARAM, LPARAM) {
+    return std::exchange(prefixLength, 0);
+}
+
+static void CheckFormatAction(HMODULE module, GlobalData& data) {
+    using GetInfo = short (WINAPI*)(mv*, fpKpxRunInfos);
+    using GetCode = short (WINAPI*)(mv*, short);
+    using GetAction = LPINFOEVENTSV2 (WINAPI*)(mv*, short);
+    const auto getInfo = reinterpret_cast<GetInfo>(GetProcAddress(module, "GetRunObjectInfos"));
+    const auto getCode = reinterpret_cast<GetCode>(GetProcAddress(module, "GetActionCodeFromMenu"));
+    const auto getAction = reinterpret_cast<GetAction>(GetProcAddress(module, "GetActionInfos"));
+    kpxRunInfos info{};
+    Check(getInfo && getCode && getAction && getInfo(nullptr, &info));
+    Check(info.numOfActions == ACT_LAST && ACT_ACTION_DEFINEFORMAT == 34);
+    for (short code = 0; code < ACT_LAST; ++code) {
+        Check(getCode(nullptr, 25000 + code) == code);
+    }
+    const auto action = getAction(nullptr, ACT_ACTION_DEFINEFORMAT);
+    Check(action && action->nParams == 1);
+    const auto params = reinterpret_cast<const short*>(action + 1);
+    Check(params[0] == PARAM_EXPSTRING && params[1] == M_FORMAT_DEFINITION);
+    wchar_t label[128]{};
+    Check(LoadStringW(module, M_FORMAT_DEFINITION, label, 128) > 0);
+    const auto menu = LoadMenuW(module, MAKEINTRESOURCEW(MN_ACTIONS));
+    Check(menu && GetMenuStringW(menu, IDMN_ACTION_DEFINEFORMAT, label, 128, MF_BYCOMMAND) > 0);
+    DestroyMenu(menu);
+
+    auto runtime = std::make_unique<RunHeader>();
+    auto& callbacks = runtime->rh4.rh4KpxFunctions;
+    callbacks[RFUNCTION_GETPARAM].routine = ReadString;
+    callbacks[RFUNCTION_GETPARAM1].routine = ReadString;
+    callbacks[RFUNCTION_GETPARAM2].routine = ReadNumber;
+    NeoStrFormatDefinitions formats;
+    std::wstring result;
+    RUNDATA object{};
+    object.rHo.hoAdRunHeader = runtime.get();
+    object.pFormats = &formats;
+    object.pData = &data;
+    object.logFont = TestFont();
+    object.pExpRet = &result;
+    using Action = short (WINAPI*)(LPRDATA, long, long);
+    using Expression = long (WINAPI*)(LPRDATA, long);
+    const auto define = reinterpret_cast<Action*>(info.actions)[ACT_ACTION_DEFINEFORMAT];
+    const auto expressions = reinterpret_cast<Expression*>(info.expressions);
+    input = L"Title=[Size=20][B][C=#FFFF8000]";
+    Check(define && define(&object, 0, 0) == 0 && object.bStrChanged);
+    input = L"[Title]ABC[/Title]";
+    expressions[EXP_EXPRESSION_GFS](&object, 0);
+    Check(result == L"ABC");
+    prefixLength = 2;
+    expressions[EXP_EXPRESSION_GRSBFSL](&object, 0);
+    Check(result == L"[Title]AB");
+
+    // Recreating the display object with another font preserves local formats.
+    for (const int height : {-18, -24}) {
+        object.logFont.lfHeight = height;
+        NeoStr text(object.logFont, 0, 0, &data.ctx, &data.fontCache, &data.iconData, &formats);
+        text.GetFormat(input, 0);
+        Check(std::wstring_view(text.GetText()) == L"ABC");
+    }
+    NeoStr other(TestFont(), 0, 0, &data.ctx, &data.fontCache);
+    other.GetFormat(input, 0);
+    Check(std::wstring_view(other.GetText()) == input);
+}
+
+int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     cSurface::InitializeSurfaces();
     CheckTextureTransfer();
     cSurface::FreeSurfaces();
     CheckSubmission();
     GlobalData data;
+    Check(argc == 2);
+    const auto module = LoadLibraryW(argv[1]);
+    Check(module);
+    CheckFormatAction(module, data);
+    FreeLibrary(module);
     CompareMeasurements(data.fontCache);
     RenderCase(data, L"A[B]B[I]C[/I]D[/B]E", L"ABCDE");
     RenderCase(data, L"[F=Times New Roman][Size=18]W[S=+3]i[/S][!]M", L"WiM");

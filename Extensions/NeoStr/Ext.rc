@@ -192,6 +192,7 @@ BEGIN
             MENUITEM "Link Object", IDMN_ACTION_LO
             MENUITEM "Set ICon Key Value", IDMN_ACTION_SOKV
             MENUITEM SEPARATOR  
+            MENUITEM "Define Format", IDMN_ACTION_DEFINEFORMAT
             MENUITEM "Set Filter Flag", IDMN_ACTION_SFF
             MENUITEM SEPARATOR            
             MENUITEM "Set ICon Offset", IDMN_ACTION_SIO
@@ -565,6 +566,8 @@ BEGIN
     M_OVERWRITE             "1 = OverWrite Current Key, 0 = Do Nothing if Already Have"
 
     M_ACTION_SFF            "Set Filter Flag to %0"
+    M_ACTION_DEFINEFORMAT   "Define Format %0"
+    M_FORMAT_DEFINITION     "Name=[Style][Style=value], e.g. Title=[B][Size=24]"
     M_FILTERFLAG            "Filter Flag"
 
     M_ACTION_FRD            "Force Redraw"

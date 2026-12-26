@@ -16,7 +16,19 @@ premultiplication, hardware upload, scrolling and blitting.
 Windows uses the original GDI measurements by default. To evaluate the
 alternative from `GDI+Measure`, create a `NeoStrFontCacheGDIPlus` with
 `NeoStrFontCacheGDIPlus::Measurement::GDIPlus` before `Alloc`. Use a separate
-cache for each policy. Neither the text syntax nor the saved properties change.
+cache for each policy. The measurement policy leaves saved properties unchanged.
+
+## Format commands
+
+`NeoStrFormatParser::FindStyle` maps each built-in name and alias to one
+handler. For example, `Weight` and `W` use `FontNumber` with the font weight
+member. A reversible style added here also works inside named formats.
+
+Call `core.DefineFormat(L"Title=[B][Size=24]")` before `GetFormat`, then use
+`[Title]Heading[/Title]` in the original string. The parser stores the handler
+and its argument, evaluates relative values on entry and restores the stack
+depths on exit. A borrowed `NeoStrFormatDefinitions` must outlive the core.
+Fusion holds one set per runtime object, including its filters and remarks.
 
 ## Host checks
 
@@ -24,7 +36,7 @@ Use an x86 VS developer prompt and the project's matching v143 toolset. Build
 `Release Unicode|Win32` first. Set `PostBuildEventUseInBuild=false` to avoid
 installing the build. Add the Unicode runtime directory containing `mmfs2.dll`
 to `PATH`. From `Extensions\NeoStr` run the following with the actual
-intermediate directory containing the Release object files.
+intermediate directory containing the Release object files and `NeoStr.mfx`.
 
 ```bat
 tests\RunRegression.cmd Obj\Unicode\Release
@@ -36,8 +48,11 @@ to the intermediate directory.
 
 - `NeoStrCoreRegression.cpp` uses a recording renderer and adapter without
   Windows or Fusion headers. It checks style scopes, newlines, nested remarks,
-  partial visibility, icon ordering and rejected frames.
-- `NeoStrRegression.cpp` exercises the GDI+ renderer, actual Fusion memory
+  redefinition, removal, invalid definitions, raw offsets, partial visibility,
+  icon ordering and rejected frames.
+- `NeoStrRegression.cpp` loads `NeoStr.mfx`, checks menu IDs and calls the
+  format action and two expressions through the exported jump tables with
+  simulated parameter callbacks. It also exercises the GDI+ renderer, actual Fusion memory
   surfaces, positive and negative row strides, icon caching and the raw-prefix
   operation. It reports measurement differences to stderr and writes layout
   and pixel signatures to `results.txt`. Compare results on the same host with

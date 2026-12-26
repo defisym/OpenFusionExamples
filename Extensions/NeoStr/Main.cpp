@@ -84,6 +84,8 @@ short actionsInfos[]=
 		IDMN_ACTION_SCROLL_D, M_ACTION_SCROLL_D, ACT_ACTION_SCROLL_D, 0, 0,
 		IDMN_ACTION_SCROLL_SSC, M_ACTION_SCROLL_SSC, ACT_ACTION_SCROLL_SSC, 0, 2, PARAM_EXPRESSION, PARAM_EXPRESSION, M_SCROLLCOEFX, M_SCROLLCOEFY,
 
+		IDMN_ACTION_DEFINEFORMAT, M_ACTION_DEFINEFORMAT, ACT_ACTION_DEFINEFORMAT, 0, 1, PARAM_EXPSTRING, M_FORMAT_DEFINITION,
+
 		};
 
 // Definitions of parameters for each expression
@@ -858,6 +860,14 @@ short WINAPI DLLExport Action_SetRenderOption_TagCallbackIndexManaged(LPRDATA rd
 }
 
 
+short WINAPI DLLExport Action_DefineFormat(LPRDATA rdPtr, long param1, long param2) {
+	const auto definition = reinterpret_cast<LPCWSTR>(CNC_GetStringParameter(rdPtr));
+	if (definition && rdPtr->pFormats->DefineFormat(definition)) {
+		ReDisplay(rdPtr);
+	}
+	return 0;
+}
+
 short WINAPI DLLExport Action_Format_NewFormat(LPRDATA rdPtr, long param1, long param2) {
 	LPCWSTR pStr = (LPCWSTR)CNC_GetStringParameter(rdPtr);
 
@@ -1111,7 +1121,7 @@ long WINAPI DLLExport Expression_GetFilteredString(LPRDATA rdPtr, long param1) {
     NeoStr filter(rdPtr->logFont, 0, 0,
         &rdPtr->pData->ctx,
         &rdPtr->pData->fontCache,
-        &rdPtr->pData->iconData);
+        &rdPtr->pData->iconData, rdPtr->pFormats);
 
 	filter.GetFormat(pStr,
 		flags == static_cast<size_t>(-1)
@@ -1303,7 +1313,7 @@ long WINAPI DLLExport Expression_GetRawStringByFilteredStringLength(LPRDATA rdPt
     NeoStr filter(rdPtr->logFont, 0, 0,
         &rdPtr->pData->ctx,
         &rdPtr->pData->fontCache,
-		&rdPtr->pData->iconData);
+        &rdPtr->pData->iconData, rdPtr->pFormats);
 
 	try {		
 		filter.GetFormat(pStr
@@ -1490,6 +1500,8 @@ short (WINAPI * ActionJumps[])(LPRDATA rdPtr, long param1, long param2) =
 
 			Action_Scroll_Disable,
 			Action_Scroll_SetScrollCoef,
+
+			Action_DefineFormat,
 
 			0
 			};

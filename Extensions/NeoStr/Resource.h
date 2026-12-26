@@ -176,6 +176,7 @@
 
 #define	IDMN_ACTION_SCROLL_D		25032
 #define	IDMN_ACTION_SCROLL_SSC		25033
+#define IDMN_ACTION_DEFINEFORMAT    25034
 
 // Action strings
 #define M_ACTION_CS                 5000
@@ -228,6 +229,7 @@
 
 #define	M_ACTION_SCROLL_D			5032
 #define	M_ACTION_SCROLL_SSC			5033
+#define M_ACTION_DEFINEFORMAT       5034
 
 // Titles of action parameters
 #define M_WIDTH				        5501
@@ -280,6 +282,7 @@
 
 #define M_SCROLLCOEFX				5537
 #define M_SCROLLCOEFY				5538
+#define M_FORMAT_DEFINITION         5539
 
 //	Conditions
 //--------------------

@@ -59,7 +59,7 @@ inline void HandleUpdate(LPRDATA rdPtr, RECT rc) {
         rdPtr->pNeoStr = new NeoStr(rdPtr->logFont, rdPtr->dwColor, rdPtr->dwAlignFlags,
             &rdPtr->pData->ctx,
             &rdPtr->pData->fontCache,
-            GetIConData(rdPtr));
+            GetIConData(rdPtr), rdPtr->pFormats);
 
 		LPSURFACE wSurf = WinGetSurface((int)rdPtr->rHo.hoAdRunHeader->rhIdEditWin);
 		int sfDrv = wSurf->GetDriver();
