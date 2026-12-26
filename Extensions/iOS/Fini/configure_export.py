@@ -17,7 +17,8 @@ except ImportError:
     from xcode_project import Project,render,words,version,payload_digest
 
 
-def configure(bundle,common=None,target=None,minimum='17.0',dry_run=False):
+def configure(bundle,common=None,target=None,minimum='17.0',dry_run=False,*,plugin='Fini'):
+    if not plugin.isidentifier():raise ValueError('Invalid plugin library name')
     bundle=Path(bundle).resolve()
     if bundle.suffix!='.xcodeproj':
         found=list(bundle.glob('*.xcodeproj'))
@@ -29,7 +30,7 @@ def configure(bundle,common=None,target=None,minimum='17.0',dry_run=False):
     if len(apps)!=1:raise ValueError('Expected one App target; use --target')
     app_id,app=apps[0]
     for sdk in ('iphoneos','iphonesimulator'):
-        native=root/f'libFini_{sdk}.a'
+        native=root/f'lib{plugin}_{sdk}.a'
         if not native.is_file() or (native.read_bytes()[:8]!=b'!<arch>\n' and native.read_bytes()[:4] not in (b'\xca\xfe\xba\xbe',b'\xbe\xba\xfe\xca',b'\xca\xfe\xba\xbf',b'\xbf\xba\xfe\xca')):raise ValueError('Missing/invalid exported archive: '+str(native))
     destination=root/'Frameworks/OFEEncryption.xcframework';source=Path(common).resolve() if common else destination
     if not (source/'Info.plist').is_file():raise ValueError('Supply the separately built common runtime with --common /path/to/OFEEncryption.xcframework')
@@ -108,7 +109,7 @@ def configure(bundle,common=None,target=None,minimum='17.0',dry_run=False):
                 if base and not any(flags[i:i+len(base)] == base for i in range(len(flags)-len(base)+1)):
                     flags = base + flags
 
-                for flag in ('$(inherited)', f'-lFini_{sdk}', '-ObjC', '-lc++', '-lz'):
+                for flag in ('$(inherited)', f'-l{plugin}_{sdk}', '-ObjC', '-lc++', '-lz'):
                     if flag not in flags:
                         flags.append(flag)
                 settings[name] = flags

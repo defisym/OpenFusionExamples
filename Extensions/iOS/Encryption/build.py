@@ -15,6 +15,7 @@ def main():
     p.add_argument('--openssl',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--prepare-openssl',action='store_true')
+    p.add_argument('--handoff',type=Path,help='NativeArtifacts output directory')
     a=p.parse_args();root=Path(__file__).resolve().parent;extensions=root.parents[1];out=a.output.resolve()
     sys.path.insert(0,str(extensions/'_Script/Encryption'))
     sys.path.insert(0,str(root.parent/'Tools'))
@@ -56,7 +57,7 @@ def main():
         from apple_artifacts import stage,REPO
         sources=['Extensions/_DeLib/Encryption/'+name for name in ('CAPI.h','CAPI.cpp','Core.h','KeyGen.h')]+['Extensions/_DeLib/FileAccess.h','Extensions/_DeLib/UnicodeConversion.h','Extensions/iOS/Encryption/build.py','Extensions/_Script/Encryption/prepare_openssl.py']
         licenses={'OpenSSL-LICENSE.txt':a.openssl/'LICENSE.txt'} if (a.openssl/'LICENSE.txt').is_file() else {}
-        stage(final,'OFEEncryption',sources,root/'Prebuilt',extra_files=licenses)
+        stage(final,'OFEEncryption',sources,a.handoff or root/'Prebuilt',extra_files=licenses)
         print('Shared runtime for all plugins:',final)
 
 if __name__=='__main__':main()

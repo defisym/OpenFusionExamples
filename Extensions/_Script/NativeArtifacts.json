@@ -79,6 +79,72 @@
       "label": "FFmpeg {version} Android arm64-v8a LGPL shared OpenSSL TLS SDK",
       "workflow": "ffmpeg-native-artifacts.yml",
       "version_file": "Extensions/_3rdLib/FFmpeg-build/FFmpegVersion.cmake"
+    },
+    "neopic-ios": {
+      "host": "macos",
+      "inputs": [
+        "Extensions/iOS/NeoPic/build.py",
+        "Extensions/iOS/NeoPic/OFENeoPic.mm",
+        "Extensions/iOS/NeoPic/Runtime/OFENeoPic.h",
+        "Extensions/_DeLib/NeoPic",
+        "Extensions/_DeLib/NeoPic*.h",
+        "Extensions/_DeLib/Encryption/CAPI.h",
+        "Extensions/_DeLib/Animation.h",
+        "Extensions/_DeLib/ArithmeticTraits.h",
+        "Extensions/_DeLib/ArithmeticUtilities.h",
+        "Extensions/_DeLib/StringTraits.h",
+        "Extensions/_DeLib/StringUtilities.h",
+        "Extensions/_DeLib/NineSlice.h",
+        "Extensions/_DeLib/HotSpot.h",
+        "Extensions/_DeLib/RGB.h",
+        "Extensions/_DeLib/MemoryConstants.h",
+        "Extensions/_DeLib/UnicodeConversion.h",
+        "Extensions/_3rdLib/Json*.h",
+        "Extensions/_3rdLib/EasingFunctions.h",
+        "Extensions/_3rdLib/nlohmann"
+      ],
+      "command": [
+        "{python}",
+        "Extensions/iOS/NeoPic/build.py",
+        "--work",
+        "{work}",
+        "--output",
+        "{output}"
+      ],
+      "required": [
+        "libNeoPic_iphoneos.a",
+        "libNeoPic_iphonesimulator.a",
+        "OFENeoPic.h",
+        "nlohmann-LICENSE.txt"
+      ],
+      "label": "NeoPic iOS 17.0 arm64 device and arm64 x86_64 simulator"
+    },
+    "encryption-ios": {
+      "host": "macos",
+      "inputs": [
+        "Extensions/iOS/Encryption/build.py",
+        "Extensions/iOS/Tools/apple_artifacts.py",
+        "Extensions/_DeLib/Encryption",
+        "Extensions/_DeLib/FileAccess.h",
+        "Extensions/_DeLib/UnicodeConversion.h",
+        "Extensions/_Script/Encryption/prepare_openssl.py"
+      ],
+      "command": [
+        "{python}",
+        "Extensions/iOS/Encryption/build.py",
+        "--prepare-openssl",
+        "--openssl",
+        "{work}/openssl",
+        "--output",
+        "{work}/framework",
+        "--handoff",
+        "{output}"
+      ],
+      "required": [
+        "manifest.json",
+        "OFEEncryption.xcframework.zip"
+      ],
+      "label": "OFEEncryption iOS 17.0 shared runtime"
     }
   }
 }
