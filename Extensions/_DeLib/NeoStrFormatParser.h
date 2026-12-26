@@ -43,40 +43,6 @@ struct NeoStrCommand {
 
     bool Is(View key) const { return StringViewIEqu(name, key); }
 
-    enum class Style {
-        Unknown, CharOffsetX, CharOffsetY, RemarkOffsetX, RemarkOffsetY, IConOffsetX,
-        IConOffsetY, IConScale, IConResample, Align, Shake, Color, Face, Size,
-        Bold, NoBold, Italic, NoItalic, Underline, NoUnderline, StrikeOut, NoStrikeOut
-    };
-
-    Style GetStyle() const {
-        static constexpr std::pair<View, Style> names[] = {
-            {L"CharOffsetX", Style::CharOffsetX},
-            {L"CharOffsetY", Style::CharOffsetY},
-            {L"RemarkOffsetX", Style::RemarkOffsetX},
-            {L"RemarkOffsetY", Style::RemarkOffsetY},
-            {L"IConOffsetX", Style::IConOffsetX},
-            {L"IConOffsetY", Style::IConOffsetY},
-            {L"IConScale", Style::IConScale},
-            {L"IConResample", Style::IConResample},
-            {L"Align", Style::Align},
-            {L"Shake", Style::Shake},
-            {L"Color", Style::Color}, {L"C", Style::Color},
-            {L"Font", Style::Face}, {L"F", Style::Face},
-            {L"Size", Style::Size}, {L"S", Style::Size},
-            {L"Bold", Style::Bold}, {L"B", Style::Bold},
-            {L"!Bold", Style::NoBold}, {L"!B", Style::NoBold},
-            {L"Italic", Style::Italic}, {L"I", Style::Italic},
-            {L"!Italic", Style::NoItalic}, {L"!I", Style::NoItalic},
-            {L"Underline", Style::Underline}, {L"U", Style::Underline},
-            {L"!Underline", Style::NoUnderline}, {L"!U", Style::NoUnderline},
-            {L"StrikeOut", Style::StrikeOut},
-            {L"!StrikeOut", Style::NoStrikeOut}, {L"!S", Style::NoStrikeOut},
-        };
-        for (const auto& [key, style] : names) if (Is(key)) return style;
-        return Style::Unknown;
-    }
-
     static void Split(View text, NeoStrFormats::ControlParams& result) {
         result.clear();
         for (;;) {
@@ -157,41 +123,60 @@ class NeoStrFormatParser {
         }
     };
 
-    template<class T, class Run>
-    void Offset(const Command& cmd, NeoStrFormatStack<T, Run>& stack, float T::* field) {
+    template<auto Stack, auto Field>
+    void Offset(const Command& cmd) {
+        auto& stack = this->*Stack;
         auto value = stack.Current();
         if (!cmd.closing) {
             const Number n(cmd.param);
-            value.*field = cmd.param == L"!" ? stack.Default().*field
-                : n.Resolve(value.*field, _stof(n.digits));
+            value.*Field = cmd.param == L"!" ? stack.Default().*Field
+                : n.Resolve(value.*Field, _stof(n.digits));
         }
         stack.Apply(at, cmd.closing, value);
     }
 
-    using Style = Command::Style;
-
-    bool FontCommand(Style style, const Command& cmd) {
+    template<auto Field, auto Value>
+    void SetFont(const Command& cmd) {
         auto value = font.Current();
-        const auto& initial = font.Default();
-        const bool reset = cmd.param == L"!";
-        if (style == Style::Face) {
-            value.face = reset ? initial.face : std::wstring(cmd.param);
-        } else if (style == Style::Size) {
-            // S historically selects size. Use StrikeOut for the positive style.
-            const Number n(cmd.param);
-            if (!cmd.closing) value.height = reset ? initial.height
-                : n.Resolve<int>(value.height, fontHeight(_stoi(n.digits)));
-        } else if (style == Style::Bold) value.weight = 700;
-        else if (style == Style::NoBold) value.weight = 400;
-        else if (style == Style::Italic) value.italic = true;
-        else if (style == Style::NoItalic) value.italic = false;
-        else if (style == Style::Underline) value.underline = true;
-        else if (style == Style::NoUnderline) value.underline = false;
-        else if (style == Style::StrikeOut) value.strikeOut = true;
-        else if (style == Style::NoStrikeOut) value.strikeOut = false;
-        else return false;
+        value.*Field = Value;
         font.Apply(at, cmd.closing, value);
-        return true;
+    }
+
+    template<int NeoStrFontStyle::*Field, bool points = false>
+    void FontNumber(const Command& cmd) {
+        auto value = font.Current();
+        if (cmd.param == L"!") value.*Field = font.Default().*Field;
+        else if (!cmd.closing) {
+            const Number n(cmd.param);
+            const int amount = _stoi(n.digits);
+            value.*Field = n.Resolve(value.*Field, points ? fontHeight(amount) : amount);
+        }
+        font.Apply(at, cmd.closing, value);
+    }
+
+    void Face(const Command& cmd) {
+        auto value = font.Current();
+        if (!cmd.closing) value.face = cmd.param == L"!" ? View(font.Default().face) : cmd.param;
+        font.Apply(at, cmd.closing, value);
+    }
+
+    void Resample(const Command& cmd) {
+        auto value = icon.Current();
+        value.iConResample = cmd.param == L"!" ? icon.Default().iConResample : _stoi(cmd.param) != 0;
+        icon.Apply(at, cmd.closing, value);
+    }
+
+    void Align(const Command& cmd) {
+        const auto value = cmd.param == L"!" ? align.Default()
+            : (align.Current() & ~(NeoStrAlign::Center | NeoStrAlign::Right)) | _stoi(cmd.param);
+        align.Apply(at, cmd.closing, value);
+    }
+
+    void Color(const Command& cmd) {
+        const Number n(cmd.param);
+        const auto value = cmd.closing || cmd.param == L"!" ? color.Default()
+            : n.Resolve(color.Current(), ParseColor(n.digits));
+        color.Apply(at, cmd.closing, value);
     }
 
     std::uint32_t ParseColor(View value) {
@@ -223,32 +208,52 @@ class NeoStrFormatParser {
         shake.Apply(at, cmd.closing, value);
     }
 
+    using Handler = void (NeoStrFormatParser::*)(const Command&);
+    struct Rule {
+        View name, alias;
+        Handler apply;
+    };
+
+    // Each reversible style is declared once. S selects size, while !S
+    // historically disables strikeout.
+    static const Rule* FindStyle(View name) {
+        using P = NeoStrFormatParser;
+        using FontStyle = NeoStrFontStyle;
+        static constexpr Rule rules[] = {
+            {L"Font", L"F", &P::Face},
+            {L"Size", L"S", &P::FontNumber<&FontStyle::height, true>},
+            {L"Weight", L"W", &P::FontNumber<&FontStyle::weight>},
+            {L"Bold", L"B", &P::SetFont<&FontStyle::weight, 700>},
+            {L"!Bold", L"!B", &P::SetFont<&FontStyle::weight, 400>},
+            {L"Italic", L"I", &P::SetFont<&FontStyle::italic, true>},
+            {L"!Italic", L"!I", &P::SetFont<&FontStyle::italic, false>},
+            {L"Underline", L"U", &P::SetFont<&FontStyle::underline, true>},
+            {L"!Underline", L"!U", &P::SetFont<&FontStyle::underline, false>},
+            {L"StrikeOut", {}, &P::SetFont<&FontStyle::strikeOut, true>},
+            {L"!StrikeOut", L"!S", &P::SetFont<&FontStyle::strikeOut, false>},
+            {L"Color", L"C", &P::Color},
+            {L"Shake", {}, &P::Shake},
+            {L"Align", {}, &P::Align},
+            {L"CharOffsetX", {}, &P::Offset<&P::offset, &F::CharOffsetDisplay::charOffsetX>},
+            {L"CharOffsetY", {}, &P::Offset<&P::offset, &F::CharOffsetDisplay::charOffsetY>},
+            {L"RemarkOffsetX", {}, &P::Offset<&P::remark, &F::RemarkDisplay::remarkOffsetX>},
+            {L"RemarkOffsetY", {}, &P::Offset<&P::remark, &F::RemarkDisplay::remarkOffsetY>},
+            {L"IConOffsetX", {}, &P::Offset<&P::icon, &F::IConDisplay::iConOffsetX>},
+            {L"IConOffsetY", {}, &P::Offset<&P::icon, &F::IConDisplay::iConOffsetY>},
+            {L"IConScale", {}, &P::Offset<&P::icon, &F::IConDisplay::iConScale>},
+            {L"IConResample", {}, &P::Resample},
+        };
+        if (name.empty()) return nullptr;
+        for (const auto& rule : rules) {
+            if (StringViewIEqu(name, rule.name) || StringViewIEqu(name, rule.alias)) return &rule;
+        }
+        return nullptr;
+    }
+
     bool ApplyStyle(const Command& cmd) {
-        const auto style = cmd.GetStyle();
-        if (style == Style::Unknown) return false;
-        if (Ignored(cmd)) return true;
-        if (style == Style::CharOffsetX) Offset(cmd, offset, &F::CharOffsetDisplay::charOffsetX);
-        else if (style == Style::CharOffsetY) Offset(cmd, offset, &F::CharOffsetDisplay::charOffsetY);
-        else if (style == Style::RemarkOffsetX) Offset(cmd, remark, &F::RemarkDisplay::remarkOffsetX);
-        else if (style == Style::RemarkOffsetY) Offset(cmd, remark, &F::RemarkDisplay::remarkOffsetY);
-        else if (style == Style::IConOffsetX) Offset(cmd, icon, &F::IConDisplay::iConOffsetX);
-        else if (style == Style::IConOffsetY) Offset(cmd, icon, &F::IConDisplay::iConOffsetY);
-        else if (style == Style::IConScale) Offset(cmd, icon, &F::IConDisplay::iConScale);
-        else if (style == Style::IConResample) {
-            auto value = icon.Current();
-            value.iConResample = cmd.param == L"!" ? icon.Default().iConResample : _stoi(cmd.param) != 0;
-            icon.Apply(at, cmd.closing, value);
-        } else if (style == Style::Align) {
-            const auto value = cmd.param == L"!" ? align.Default()
-                : (align.Current() & ~(NeoStrAlign::Center | NeoStrAlign::Right)) | _stoi(cmd.param);
-            align.Apply(at, cmd.closing, value);
-        } else if (style == Style::Shake) Shake(cmd);
-        else if (style == Style::Color) {
-            const Number n(cmd.param);
-            const auto value = cmd.closing || cmd.param == L"!" ? color.Default()
-                : n.Resolve(color.Current(), ParseColor(n.digits));
-            color.Apply(at, cmd.closing, value);
-        } else return FontCommand(style, cmd);
+        const auto* rule = FindStyle(cmd.name);
+        if (!rule) return false;
+        if (!Ignored(cmd)) (this->*rule->apply)(cmd);
         return true;
     }
 

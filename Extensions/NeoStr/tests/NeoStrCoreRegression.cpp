@@ -78,6 +78,13 @@ int main() {
 
     render(L"[Font=Other][F=!]A[/F]B[/Font]C");
     assert(renderer.styles[0].face == L"Default" && renderer.styles[1].face == L"Other");
+    render(L"[Weight=600]A[w=+100]B[/W]C[W=-200]D[w=!]E[/W][/W][/Weight]F");
+    assert(renderer.styles[0].weight == 600 && renderer.styles[1].weight == 700);
+    assert(renderer.styles[2].weight == 600 && renderer.styles[3].weight == 400);
+    assert(renderer.styles[4].weight == 400 && renderer.styles[5].weight == 400);
+    render(L"[StrikeOut]A[!S]B[/!S][S=12]C");
+    assert(renderer.styles[0].strikeOut && !renderer.styles[1].strikeOut);
+    assert(renderer.styles[2].strikeOut && renderer.styles[2].height == -12);
     render(L"[C=16,32,48]A[C=+#00000001]B[C=!]C");
     assert(renderer.colors[0] == 0xff102030 && renderer.colors[1] == 0xff102031);
     assert(renderer.colors[2] == 0xff203040);

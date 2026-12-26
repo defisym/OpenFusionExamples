@@ -163,6 +163,13 @@ if RGB param is less than four, then it's referred in the following order:
 
 See `Values General`
 
+#### Weight
+
+`[Weight=600][/Weight]` or `[W=600][/W]`
+
+Use `+100` or `-100` for a relative change and `!` for the base weight.
+The Windows GDI+ renderer uses bold for weights of 600 and above.
+
 #### Bold
 
 `[Bold][/Bold]`&`[B][/B]`
@@ -189,7 +196,7 @@ set to non-underline
 
 #### Strike Out
 
-`[StrikeOut][/StrikeOut]`&`[S][/S]`
+`[StrikeOut][/StrikeOut]` (the short form `S` selects size)
 
 `[!StrikeOut][/!StrikeOut]`&`[!S][/!S]`
 
