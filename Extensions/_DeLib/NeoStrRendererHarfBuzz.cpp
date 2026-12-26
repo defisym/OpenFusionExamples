@@ -9,7 +9,9 @@ using Microsoft::WRL::ComPtr;
 
 bool NeoStrRendererHarfBuzz::Begin(int width, int height) {
     failed = false;
-    recording = enabled && Cache()->measurement == NeoStrFontCacheGDIPlus::Measurement::GDI;
+    // A rejected Begin has no matching Submit to leave recording mode.
+    recording = enabled && width > 0 && height > 0
+        && Cache()->measurement == NeoStrFontCacheGDIPlus::Measurement::GDI;
 #ifdef _BLUR
     recording = false;
 #endif
@@ -17,7 +19,7 @@ bool NeoStrRendererHarfBuzz::Begin(int width, int height) {
     frame.width = (std::min)(width, int(D3D11_TEXTURE_SIZE));
     frame.height = (std::min)(height, int(D3D11_TEXTURE_SIZE));
     frame.batch->Begin();
-    return width > 0 && height > 0;
+    return true;
 }
 
 void NeoStrRendererHarfBuzz::SelectFont(const NeoStrFontStyle& style) {
@@ -61,7 +63,10 @@ bool NeoStrRendererHarfBuzz::Replay() {
 }
 
 bool NeoStrRendererHarfBuzz::Submit() {
-    if (failed) return false;
+    if (failed) {
+        failed = false;
+        return false;
+    }
     if (!recording) return NeoStrRendererGDIPlus::Submit();
     ComPtr<IDWriteFactory> factory;
     ComPtr<IDWriteGdiInterop> interop;

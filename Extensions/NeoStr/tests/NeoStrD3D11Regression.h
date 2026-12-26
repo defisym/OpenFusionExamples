@@ -34,6 +34,32 @@ static int CheckScreen(ID3D11Device* device, ID3D11DeviceContext* context,
     return red;
 }
 
+// A rejected frame has no Submit. A subsequent external draw also skips Begin.
+static void CheckRejectedFrame(GlobalData& data) {
+    NeoStrAdapterFusion sink;
+    NeoStrRendererHarfBuzz renderer(sink, sink, TestFont(), &data.ctx, &data.fontCache);
+    renderer.EnableGPU(true);
+    Check(!renderer.Begin(0, 64));
+    Bitmap bitmap(64, 64, PixelFormat32bppARGB);
+    {
+        Graphics canvas(&bitmap);
+        canvas.Clear(Color(0, 0, 0, 0));
+        renderer.SetExternalTarget(&canvas);
+        renderer.SelectFont(renderer.InitialStyle());
+        renderer.Draw(U'A', 2, 2, 0xffffffff, nullptr);
+        renderer.SetExternalTarget(nullptr);
+    }
+    int pixels = 0;
+    for (int y = 0; y < 64; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            Color pixel;
+            Check(bitmap.GetPixel(x, y, &pixel) == Gdiplus::Ok);
+            pixels += pixel.GetAlpha() != 0;
+        }
+    }
+    Check(pixels > 0);
+}
+
 static void CheckGPU() {
     HWND window = CreateWindowExW(0, L"STATIC", L"NeoStr offscreen", WS_POPUP,
         0, 0, 320, 128, nullptr, nullptr, GetModuleHandle(nullptr), nullptr);
@@ -51,6 +77,7 @@ static void CheckGPU() {
         auto* context = static_cast<ID3D11DeviceContext*>(info.m_pD3D11Context);
         Check(device && context);
         GlobalData data;
+        CheckRejectedFrame(data);
         auto font = TestFont();
         font.lfHeight = -40;
         NeoStr text(font, RGB(255, 0, 0), 0, &data.ctx, &data.fontCache, &data.iconData);
