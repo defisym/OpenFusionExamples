@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(FuncCore LANGUAGES CXX)
+add_library(FuncCore STATIC ../../Func/FuncABI.cpp)
+target_include_directories(FuncCore PRIVATE ../../_DeLib)
+target_compile_features(FuncCore PRIVATE cxx_std_20)
+set_target_properties(FuncCore PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
