@@ -127,6 +127,20 @@ int main() {
     assert(renderer.colors[1] == 0xff808080 && renderer.styles[2] == renderer.styles[0]);
     assert(renderer.colors[2] == 0xffff8000 && renderer.colors[3] == 0xff00ff00);
     assert(renderer.styles[3].face == L"Default" && renderer.colors[4] == 0xff203040);
+    // Fusion can change the base color after layout, without changing the text.
+    render(L"A[!]B");
+    core.SetArgb(0xff112233);
+    assert(core.RenderPerChar(&bounds, options));
+    assert(renderer.colors[0] == 0xff112233 && renderer.colors[1] == 0xff112233);
+    render(L"[Title]A[/Title]B");
+    core.SetArgb(0xff445566);
+    assert(core.RenderPerChar(&bounds, options));
+    assert(renderer.colors[0] == 0xffff8000 && renderer.colors[1] == 0xff445566);
+    render(L"[Title]A");
+    core.SetArgb(0xff203040);
+    assert(core.RenderPerChar(&bounds, options));
+    assert(renderer.colors[0] == 0xffff8000);
+
     render(L"[B][Note][Note]A[/Note]B[/Note]C");
     assert(renderer.styles[0].height == -16 && renderer.styles[1].height == -18);
     assert(renderer.styles[2].height == -20 && renderer.styles[2].weight == 700);

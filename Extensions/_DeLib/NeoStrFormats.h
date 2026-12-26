@@ -211,6 +211,7 @@ struct NeoStrFormats {
         std::uint32_t color;
     };
 
+    bool hasColorCommands = false;
     std::vector<FormatColor> colorFormat;
 
     // for font control

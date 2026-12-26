@@ -355,21 +355,16 @@ public:
     }
 
     void SetArgb(std::uint32_t color) {
-        const auto bColorChanged = this->dwTextColor != color;
-
-        if (bColorChanged && !this->colorFormat.empty()) {
-            // no color format, update default
-            if (this->colorFormat.size() == 1) {
-                this->colorFormat.at(0).color = color;
-            }
-            // has color format, update format
-            // a full refresh is needed as there are diff commands
-            else {
-                this->GetFormat(this->pRawText, this->previousFlag, true);
-            }
+        if (dwTextColor == color) return;
+        dwTextColor = color;
+        if (colorFormat.empty()) return;
+        // An explicit style at offset zero can coalesce with the default run.
+        // Re-evaluate relative colors and closing tags against the new base.
+        if (hasColorCommands) {
+            GetFormat(pRawText, previousFlag, true);
+        } else {
+            for (auto& run : colorFormat) run.color = color;
         }
-
-        this->dwTextColor = color;
     }
 
     inline void SetBorderOffset(const unsigned short borderOffsetX, unsigned short borderOffsetY) {

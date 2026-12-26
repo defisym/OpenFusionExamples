@@ -190,6 +190,7 @@ class NeoStrFormatParser {
     }
 
     void Color(const Command& cmd) {
+        out.hasColorCommands = true;
         const Number n(cmd.param);
         const auto value = cmd.closing || cmd.param == L"!" ? color.Default()
             : n.Resolve(color.Current(), ParseColor(n.digits));
@@ -368,6 +369,7 @@ public:
         out.remarkFormat.clear();
         out.iConFormat.clear();
         out.bShake = false;
+        out.hasColorCommands = false;
     }
 
     // Raw and filtered text use separate buffers of at least length + 1.
