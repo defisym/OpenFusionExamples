@@ -1,0 +1,11 @@
+{
+  "ndk": "28.2.13676358",
+  "cmake": "3.22.1",
+  "minimum_cmake": [3, 22],
+  "command_line_tools": "19.0",
+  "native_api": 26,
+  "abis": ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"],
+  "java": ["Extensions/CRunNeoPic.java", "_DeLib/NeoPicNative.java", "_DeLib/NeoPicStorage.java",
+           "_DeLib/NeoPicImage.java", "_DeLib/FusionStorage.java", "_DeLib/AndroidFiles.java",
+           "_DeLib/FileAccess.java", "_DeLib/FusionInput.java"]
+}

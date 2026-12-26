@@ -1,0 +1,64 @@
+package _DeLib;
+
+import Banks.CImage;
+import OpenGL.GLRenderer;
+import Runtime.MMFRuntime;
+import android.opengl.EGL14;
+import android.opengl.EGLContext;
+import android.opengl.GLES20;
+import java.nio.ByteBuffer;
+
+/** A GPU lease shared by displays of the same native texture variant. */
+public final class NeoPicImage {
+    final long token;
+    int users;
+    private final EGLContext context;
+    private CImage image;
+
+    NeoPicImage(long app, long object, long token, int w, int h, boolean filter, ByteBuffer pixels) {
+        this.token = token;
+        context = EGL14.eglGetCurrentContext();
+        if (EGL14.EGL_NO_CONTEXT.equals(context)) throw new IllegalStateException("No Fusion GL context");
+        pixels.clear();
+        if (!NeoPicNative.upload(app, object, token, pixels, MMFRuntime.inst.texPremultiply))
+            throw new IllegalStateException("NeoPic texture changed during upload");
+        GLRenderer.inst.renderFlush();
+        int[] previous = new int[2];
+        GLES20.glGetIntegerv(GLES20.GL_TEXTURE_BINDING_2D, previous, 0);
+        GLES20.glGetIntegerv(GLES20.GL_UNPACK_ALIGNMENT, previous, 1);
+        CImage created = new CImage(filter) {
+            @Override public void onDestroy() {}
+        };
+        try {
+            created.createTexture(w, h, filter);
+            if (created.texture() <= 0) throw new IllegalStateException("Fusion texture allocation failed");
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, created.texture());
+            GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+            GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, w, h,
+                                  GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels);
+            image = created;
+        } finally {
+            if (image == null) created.destroy();
+            GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, previous[1]);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, previous[0]);
+        }
+    }
+
+    boolean valid() {
+        return image != null && !image.isEmpty() && context.equals(EGL14.eglGetCurrentContext())
+                && image.texture() > 0;
+    }
+
+    void close() {
+        if (image == null) return;
+        if (valid() && GLRenderer.inst != null) GLRenderer.inst.renderFlush();
+        image.destroy();
+        image = null;
+    }
+
+    public void draw(int[] info, float[] transform, int shader, int effect, int param) {
+        GLRenderer.inst.renderScaledRotatedImage(image, info[10] != 0, transform[2],
+            transform[0], transform[1], info[4], info[5], info[0], info[1], info[2], info[3],
+            shader, effect, param);
+    }
+}
