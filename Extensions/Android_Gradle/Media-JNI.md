@@ -68,7 +68,11 @@ No new Fusion object is needed for file access. The adapters use
 `CRunApp.openHFile()` for Fusion embedded files and OBB/platform resolution, plus
 Android's native file, assets, URL and ContentResolver APIs. Sources needing a
 seekable native filename are materialized in private cache storage and retained
-until the decoder finishes using them. AES keys use Windows' UTF-16/Win32 derivation.
+until the decoder finishes using them. FFmpeg directly reads seekable
+`content://` descriptors (including bounded asset ranges) through the shared
+random-access AVIO reader; it does not implicitly copy a selected movie even
+when the Cache property is enabled. The explicit Cache action can still
+materialize a source for reuse. AES keys use Windows' UTF-16/Win32 derivation.
 
 | Input | Example | Requirement |
 | --- | --- | --- |
@@ -92,8 +96,12 @@ a device file unless Fusion resolves it as an embedded binary.
 
 Both extensions report open failures through their existing behavior/logs. Inspect
 `OFE.FFMpeg`/`OFE.SDL_Mixer` in logcat for missing files, denied URI grants, bad AES
-keys or unavailable decoders. File materialization, open and seek remain synchronous;
-large files/downloads need enough private cache space and can block the run thread.
+keys or unavailable decoders. FFmpeg URI playback requires a seekable descriptor
+or a previously explicitly cached source. A pipe/stream-only provider fails
+instead of silently copying a potentially huge input; use a local file or
+explicitly cache it first. File materialization, decoder open and seek remain
+synchronous; explicit large copies/downloads and slow providers can still block
+the run thread.
 MIDI soundfonts/instrument configuration remain external data, as with Mixer X on
 Windows; compiling the MIDI decoders does not bundle instrument banks.
 
@@ -141,8 +149,10 @@ buffering run in the original `Encryption/KeyGen.h` and C API, including on
 Windows; there is no production Java Cipher/key-derivation implementation.
 Java retains Fusion's file resolver, application storage and lease ownership.
 Uncached encrypted video now uses the seekable C reader from libofe_crypto.
-A stream-only provider may need a temporary ciphertext file. Explicit caching
-and Mixer retain the existing materialization behavior. JNI passes
+Seekable content descriptors use the same C reader without temporary ciphertext
+or plaintext files. Explicit caching and Mixer retain the existing
+materialization behavior; other stream-only resources can still require a
+temporary file. JNI passes
 UTF-16 units and explicitly selects legacy Win32 seed width even on arm64/x86_64.
 
 Android OpenSSL follows `Extensions/_3rdLib/Encrypt-build/EncryptVersion.cmake`,

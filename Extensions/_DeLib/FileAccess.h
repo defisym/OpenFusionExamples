@@ -13,7 +13,10 @@
 #include <string>
 #include <utility>
 #include <vector>
-#if defined(__ANDROID__) && !defined(__LP64__) && __ANDROID_API__ < 24
+#ifndef _WIN32
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -128,6 +131,59 @@ public:
 #endif
     }
 };
+
+#ifndef _WIN32
+// A borrowed POSIX descriptor may refer to a bounded asset within a larger file.
+// Own a duplicate and use positional reads: playback and preview share the source
+// without sharing the descriptor's seek position.
+class FileDescriptorSource final : public RandomAccessSource {
+    struct Descriptor {
+        int fd = -1;
+        ~Descriptor() { if (fd >= 0) ::close(fd); }
+    } file_;
+    std::uint64_t offset_ = 0, size_ = 0;
+
+public:
+    // An unknown length (-1) means the remainder of a seekable file.
+    FileDescriptorSource(int fd, std::int64_t offset, std::int64_t length) {
+        static_assert(sizeof(off_t) >= 8, "Build with _FILE_OFFSET_BITS=64");
+        checkFile(fd >= 0 && offset >= 0 && length >= -1, Failure::argument,
+                  "Invalid file descriptor range");
+        do { file_.fd = ::fcntl(fd, F_DUPFD_CLOEXEC, 0); }
+        while (file_.fd < 0 && errno == EINTR);
+        checkFile(file_.fd >= 0, Failure::io, "Duplicate media descriptor");
+        struct stat info{};
+        checkFile(::fstat(file_.fd, &info) == 0 && info.st_size >= 0 &&
+                  ::lseek(file_.fd, 0, SEEK_CUR) >= 0,
+                  Failure::io, "Media descriptor is not seekable; use a local file");
+        checkFile(offset <= info.st_size &&
+                  (length < 0 || length <= info.st_size - offset),
+                  Failure::argument, "Media descriptor range exceeds file");
+        offset_ = static_cast<std::uint64_t>(offset);
+        size_ = static_cast<std::uint64_t>(length < 0 ? info.st_size - offset : length);
+    }
+
+    FileDescriptorSource(const FileDescriptorSource&) = delete;
+    FileDescriptorSource& operator=(const FileDescriptorSource&) = delete;
+
+    std::uint64_t size() const override { return size_; }
+
+    std::size_t read_at(std::uint64_t offset, Byte* output, std::size_t capacity) override {
+        checkFile(offset <= size_, Failure::argument, "Source offset beyond EOF");
+        const auto count = (std::min)({size_ - offset, std::uint64_t(capacity),
+            std::uint64_t((std::numeric_limits<ssize_t>::max)())});
+        if (!count) return 0;
+        checkFile(output != nullptr, Failure::argument, "Missing source output");
+        ssize_t result;
+        do {
+            result = ::pread(file_.fd, output, static_cast<std::size_t>(count),
+                             static_cast<off_t>(offset_ + offset));
+        } while (result < 0 && errno == EINTR);
+        checkFile(result >= 0, Failure::io, "Read media descriptor");
+        return static_cast<std::size_t>(result);
+    }
+};
+#endif
 
 // Pass a lifetime token for retained buffers. A borrowed span must outlive every cursor.
 class MemorySource final : public RandomAccessSource {

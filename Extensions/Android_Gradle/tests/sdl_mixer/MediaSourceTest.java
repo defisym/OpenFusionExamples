@@ -23,6 +23,11 @@ public final class MediaSourceTest {
         try(MediaSource web=one.open(remote,"",false)){
             check(Arrays.equals(Files.readAllBytes(new File(web.path).toPath()),bytes),"HTTPS uses platform opener");
         }
+        try(MediaSource cached=one.findCached(name,"")) {
+            check(cached!=null && cached.path.equals(read.path),"explicit cache lookup reuses materialized file");
+        }
+        check(one.findCached("missing","")==null && one.findCached(name,"other key")==null,
+            "cache-only lookup does not materialize a missing source");
         one.erase(name);check(file.isFile(),"erase retains active reader");read.close();check(!file.exists(),"last reader releases erased file");
         byte[] material=MediaSource.keyMaterial("1234567890abcdef");Cipher cipher=Cipher.getInstance("AES/CBC/PKCS5Padding");
         cipher.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(Arrays.copyOfRange(material,0,16),"AES"),new IvParameterSpec(Arrays.copyOfRange(material,16,32)));

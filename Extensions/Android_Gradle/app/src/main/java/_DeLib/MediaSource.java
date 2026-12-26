@@ -54,6 +54,11 @@ public final class MediaSource implements AutoCloseable {
             });
             return new MediaSource(lease.path,lease);
         }
+        public synchronized MediaSource findCached(String name,String key) throws Exception {
+            if(closed)throw new IllegalStateException("Media source application ended");
+            FileAccess.Lease lease=store.findCached(identity(name,key));
+            return lease==null?null:new MediaSource(lease.path,lease);
+        }
         public synchronized void cache(String name,String key) throws Exception {try(MediaSource source=open(name,key,true)) {}}
         public synchronized void erase(String name) {store.erase(name);}
         @Override public synchronized void close(){closed=true;store.close();}

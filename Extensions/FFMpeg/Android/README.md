@@ -96,7 +96,12 @@ FFmpeg streaming URLs. Fusion embedded binary names and OBB/platform paths use
 `CRunApp.openHFile()`. The application-owned file resolver lives in Fusion native
 `CExtStorage` (FFMG), resets at Restart Application and releases on exit; instances
 only release their own readers. AES/CBC and UTF-16/Win32 key derivation match
-Windows. Sources needing a native seekable filename are materialized in private
+Windows. Seekable content URIs use a duplicated ContentResolver file descriptor
+through the shared positional AVIO reader (including encrypted video and bounded
+asset ranges). Opening a URI does not implicitly create a private file, even if
+Cache is enabled; an explicitly cached source is reused when available.
+Stream-only descriptors require explicit caching or a readable local file.
+Other sources needing a native seekable filename are materialized in private
 cache; cache erase preserves active readers. Android scoped-storage/URI permissions
 still apply: see the combined guide for paths and grants. The Android CI SDK
 links its pinned OpenSSL statically into FFmpeg. For uncached, unencrypted HTTPS,
