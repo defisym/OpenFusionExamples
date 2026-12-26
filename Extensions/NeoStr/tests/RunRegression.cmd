@@ -42,8 +42,9 @@ cl /nologo /std:c++latest /EHsc /O2 /Gy /Zc:wchar_t- /MD /DNDEBUG /DWIN32 /D_WIN
     /I"%sdk%\Extensions\_3rdLib\Boost" ^
     /I"%sdk%\Extensions\_3rdLib" ^
     /I"%sdk%\Extensions\_3rdLib\Encrypt-sdk\x86\include" ^
-    /Fo"%build%\test.obj" /Fe"%build%\test.exe" "%root%\NeoStr\tests\NeoStrRegression.cpp" "%build%\NeoStr*.obj" ^
-    /link /OPT:REF /LTCG /LIBPATH:"%sdk%\Extensions\Lib" mmfs2.lib user32.lib gdi32.lib shell32.lib advapi32.lib comdlg32.lib ole32.lib %gpuLibs%
+    /Fo"%build%\test.obj" /Fe"%build%\test.exe" "%root%\NeoStr\tests\NeoStrRegression.cpp" "%build%\NeoStr*.obj" "%build%\Encryption.obj" ^
+    /link /OPT:REF /LTCG /LIBPATH:"%sdk%\Extensions\_3rdLib\Encrypt-sdk\x86\lib" libcrypto.lib crypt32.lib ws2_32.lib bcrypt.lib ^
+    /LIBPATH:"%sdk%\Extensions\Lib" mmfs2.lib user32.lib gdi32.lib shell32.lib advapi32.lib comdlg32.lib ole32.lib %gpuLibs%
 if errorlevel 1 exit /b 1
 "%build%\test.exe" "%build%\NeoStr.mfx" > "%build%\results.txt"
 if not "%errorlevel%"=="0" exit /b 1

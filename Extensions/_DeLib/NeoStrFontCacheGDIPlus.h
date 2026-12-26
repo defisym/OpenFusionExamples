@@ -51,6 +51,11 @@ struct NeoStrFontCacheGDIPlus :public NeoStrFontCache {
     static int GetFontStyle(const LOGFONT& logFont);
     static CharSize GetCharSizeRaw(const char32_t wChar, const HDC hdc);
     static size_t LogFontHasher(const LOGFONT& logFont);
+
+private:
+    std::vector<std::filesystem::path> privateFiles;
+    std::vector<std::pair<HANDLE, std::vector<char>>> memoryFonts;
+    bool Register(const std::filesystem::path& path, const char* data, size_t size);
 };
 
 struct CharSizeCacheItem {

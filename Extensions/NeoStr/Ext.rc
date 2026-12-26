@@ -539,6 +539,7 @@ BEGIN
     M_ACTION_EF             "Embed Font %0, Decrypt Key %1"
 
     M_FONTNAME              "Font File Path"
+    M_FONT_SOURCE           "Font File or Folder"
     M_KEY                   "16 Characters Long En/Decrypt Key, E.g. '12345678ABCDEFGH'"
 
     M_ACTION_LA             "Link Active %0"

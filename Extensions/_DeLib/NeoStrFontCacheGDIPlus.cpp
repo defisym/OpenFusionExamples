@@ -41,24 +41,54 @@ void NeoStrFontCacheGDIPlus::Release() {
 
     delete pFontCollection;
     pFontCollection = nullptr;
+    for (const auto& file : privateFiles) RemoveFontResourceExW(file.c_str(), FR_PRIVATE, nullptr);
+    for (const auto& [handle, bytes] : memoryFonts) RemoveFontMemResourceEx(handle);
+    privateFiles.clear();
+    memoryFonts.clear();
 }
 
-// reference:
-//  https://stackoverflow.com/questions/42595856/fonts-added-with-addfontresourceex-are-not-working-in-gdi
-//  https://docs.microsoft.com/zh-cn/windows/win32/api/gdiplusheaders/nf-gdiplusheaders-privatefontcollection-addfontfile
-//  https://www.codeproject.com/Articles/42041/How-to-Use-a-Font-Without-Installing-it
-//  https://blog.csdn.net/analogous_love/article/details/45845971
-
-bool NeoStrFontCacheGDIPlus::EmbedFontFromFile(const std::filesystem::path& filePath) {    
-    auto gdipRet = pFontCollection->AddFontFile(filePath.wstring().c_str());
-
-    return gdipRet == Gdiplus::Status::Ok;
+// Register with GDI too, so Fusion's built-in String can use private fonts.
+// Keep decrypted bytes alive until the GDI+ collection is released.
+bool NeoStrFontCacheGDIPlus::EmbedFontFromFile(const std::filesystem::path& path) {
+    return Register(path, nullptr, 0);
 }
 
-bool NeoStrFontCacheGDIPlus::EmbedFontFromMemory(const char* pData, const size_t sz) {
-    auto gdipRet = pFontCollection->AddMemoryFont((const PBYTE)pData, (DWORD)sz);
+bool NeoStrFontCacheGDIPlus::EmbedFontFromMemory(const char* data, size_t size) {
+    return data && size && size <= INT_MAX && Register({}, data, size);
+}
 
-    return gdipRet == Gdiplus::Status::Ok;
+bool NeoStrFontCacheGDIPlus::Register(const std::filesystem::path& path, const char* data, size_t size) {
+    if (!CacheValid()) return false;
+    auto faces = data ? GetFontNamesFromMemory(data, size) : GetFontNamesFromFile(path);
+    std::erase_if(faces, [this](const FontName& face) { return FontEmbed(face); });
+    if (faces.empty()) return false;
+
+    if (data) {
+        std::vector<char> bytes(data, data + size);
+        DWORD count = 0;
+        auto handle = AddFontMemResourceEx(bytes.data(), DWORD(size), nullptr, &count);
+        if (!handle) return false;
+        if (pFontCollection->AddMemoryFont(bytes.data(), int(size)) != Gdiplus::Ok) {
+            RemoveFontMemResourceEx(handle);
+            return false;
+        }
+        memoryFonts.emplace_back(handle, std::move(bytes));
+    }
+    else {
+        if (!AddFontResourceExW(path.c_str(), FR_PRIVATE, nullptr)) return false;
+        if (pFontCollection->AddFontFile(path.c_str()) != Gdiplus::Ok) {
+            RemoveFontResourceExW(path.c_str(), FR_PRIVATE, nullptr);
+            return false;
+        }
+        privateFiles.push_back(path);
+    }
+
+    for (auto& face : faces) embedFontList.push_back(std::move(face));
+    // A previous lookup may have cached a system fallback.
+    for (const auto& [key, font] : *pFontCache) delete font;
+    pFontCache->clear();
+    pCharSzCacheWithFont->clear();
+    return true;
 }
 
 bool NeoStrFontCacheGDIPlus::HasFont(const NeoStrFontInfo& fontInfo) const {

@@ -226,6 +226,127 @@ static long WINAPI ReadNumber(headerObject*, WPARAM, LPARAM) {
     return std::exchange(prefixLength, 0);
 }
 
+#include "NeoStrFontFolder.h"
+
+static const wchar_t* fontKey;
+static long WINAPI ReadFontParameter(headerObject*, WPARAM, LPARAM) {
+    return reinterpret_cast<long>(std::exchange(input, fontKey));
+}
+
+static long WINAPI ReadFontExpression(headerObject*, WPARAM type, LPARAM) {
+    return type == TYPE_STRING ? reinterpret_cast<long>(fontKey) : prefixLength;
+}
+
+static void CheckFontAction(HMODULE module) {
+    namespace fs = std::filesystem;
+    wchar_t windows[MAX_PATH]{};
+    Check(GetWindowsDirectoryW(windows, MAX_PATH));
+    const auto fonts = fs::path(windows) / L"Fonts";
+    NeoStrFontFolder folder(fonts / "arial.ttf");
+    const auto& dir = folder.path;
+    Check(fs::copy_file(fonts / "arialbd.ttf", dir / "bold.TTF"));
+    Check(NeoStrFontCache::GetFontNamesFromFile(dir / "invalid.ttc").empty());
+    Check(NeoStrFontCache::GetFontNamesFromMemory("OTTO", 4).empty());
+    if (fs::exists(fonts / "msyh.ttc")) {
+        const auto names = NeoStrFontCache::GetFontNamesFromFile(fonts / "msyh.ttc");
+        Check(names.size() > 1 && names[0].HasName(L"Microsoft YaHei"));
+    }
+
+    using GetInfo = short (WINAPI*)(mv*, fpKpxRunInfos);
+    using Action = short (WINAPI*)(LPRDATA, long, long);
+    const auto getInfo = reinterpret_cast<GetInfo>(GetProcAddress(module, "GetRunObjectInfos"));
+    kpxRunInfos info{};
+    Check(getInfo && getInfo(nullptr, &info));
+    const auto embed = reinterpret_cast<Action*>(info.actions)[ACT_ACTION_EF];
+    wchar_t label[128]{};
+    Check(embed && LoadStringW(module, M_FONT_SOURCE, label, 128) > 0);
+    auto runtime = std::make_unique<RunHeader>();
+    auto& callbacks = runtime->rh4.rh4KpxFunctions;
+    callbacks[RFUNCTION_GETPARAM].routine = ReadFontParameter;
+    callbacks[RFUNCTION_GETPARAM1].routine = ReadString;
+    callbacks[RFUNCTION_GETPARAM2].routine = ReadFontExpression;
+    GlobalData data;
+    RUNDATA object{};
+    object.rHo.hoAdRunHeader = runtime.get();
+    object.rHo.hoNumNext = -1;
+    object.logFont = TestFont();
+    object.pData = &data;
+    objectsList list{};
+    list.oblOffset = &object.rHo;
+    objInfoList oi{};
+    runtime->rhObjectList = &list;
+    runtime->rhOiList = &oi;
+    runtime->rhNumberOi = 1;
+    auto& cache = data.fontCache;
+    auto run = [&](const fs::path& path, const wchar_t* key, size_t expected, bool changed) {
+        object.bFontChanged = false;
+        input = path.c_str();
+        fontKey = key;
+        Check(embed(&object, 0, 0) == 0);
+        Check(cache.embedFontList.size() == expected && object.bFontChanged == changed);
+    };
+    using Expression = long (WINAPI*)(LPRDATA, long);
+    const auto family = reinterpret_cast<Expression*>(info.expressions)[EXP_EXPRESSION_GFN];
+    std::wstring result;
+    object.pExpRet = &result;
+    auto name = [&](const fs::path& file, const wchar_t* key, long index) {
+        input = file.c_str();
+        fontKey = key;
+        prefixLength = index;
+        return std::wstring(reinterpret_cast<const wchar_t*>(family(&object, 0)));
+    };
+    Check(name(dir / "copy.ttf", L"", 0) == L"Arial");
+    Check(name(dir / "broken.otf", L"", 0).empty());
+    Check(name(dir / "copy.ttf", L"", -1).empty());
+    run({}, L"", 0, false);
+    run(dir / "missing", L"", 0, false);
+    cache.GetCharSizeWithCache(U'A', object.logFont);
+    cache.GetFontPointerWithCache(object.logFont);
+    run(dir, L"", 2, true);
+    Check(cache.pCharSzCacheWithFont->empty() && cache.pFontCache->empty());
+    Check(cache.FontEmbed(L"Arial") && cache.FontEmbed(L"Arial Bold"));
+    run(dir, L"", 2, false);
+    run(dir / "copy.ttf", L"", 2, false);
+    cache.Alloc();
+    {
+        wcscpy_s(object.logFont.lfFaceName, L"Consolas");
+        NeoStr text(object.logFont, 0, 0, &data.ctx, &cache);
+        text.GetFormat(L"A[F=Arial]B");
+        object.pNeoStr = &text;
+        run(dir / "other.dat", L"", 1, true);
+        object.pNeoStr = nullptr;
+        object.logFont = TestFont();
+    }
+    cache.Alloc();
+
+    if (fs::exists(fonts / "msyh.ttc")) {
+        wcscpy_s(object.logFont.lfFaceName, L"Microsoft YaHei");
+        const auto faces = NeoStrFontCache::GetFontNamesFromFile(fonts / "msyh.ttc");
+        Check(name(fonts / "msyh.ttc", L"", long(faces[0].FamilyNames.size())) == faces[1].FamilyNames.front());
+        run(fonts / "msyh.ttc", L"", faces.size(), true);
+        cache.Alloc();
+        object.logFont = TestFont();
+    }
+
+    // Encrypted assets need not use a font extension. A bad entry must
+    // not stop later files. Access the collection after decryption ends.
+    const auto packed = dir / "packed";
+    Check(fs::create_directory(packed));
+    std::ofstream(packed / "broken.bin") << "invalid";
+    Encryption font;
+    font.GenerateKey(L"test");
+    Check(font.OpenFile((fonts / "arial.ttf").c_str()) && font.Encrypt());
+    Check(font.SaveFile((packed / "face.bin").c_str(), false));
+    Check(name(packed / "face.bin", L"test", 0) == L"Arial");
+    Check(name(packed / "face.bin", L"wrong", 0).empty());
+    run(packed, L"wrong", 0, false);
+    run(packed, L"test", 1, true);
+    run(packed, L"test", 1, false);
+    Check(cache.GetFontPointerWithCache(object.logFont)->GetLastStatus() == Gdiplus::Ok);
+    Check(cache.GetCharSizeWithCache(U'A', object.logFont).width > 0);
+    std::fprintf(stderr, "Fusion font files, folders, styles, decryption and refresh passed\n");
+}
+
 static void CheckLogicalSizes(HMODULE module, GlobalData& data) {
     using Gdi = NeoStrRendererGDIPlus;
     for (int dpi : {96, 120, 144, 168, 192, 216, 240, 288}) {
@@ -440,6 +561,7 @@ int wmain(int argc, wchar_t** argv) {
     Check(module);
     CheckLogicalSizes(module, data);
     CheckFormatAction(module, data);
+    CheckFontAction(module);
     FreeLibrary(module);
     CheckUnicode(data);
     CompareMeasurements(data.fontCache);

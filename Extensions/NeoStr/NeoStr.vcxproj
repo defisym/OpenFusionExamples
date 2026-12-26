@@ -352,6 +352,7 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
     <ClInclude Include="..\_DeLib\NeoStrHarfBuzzBatch.h" />
     <ClInclude Include="..\_DeLib\NeoStrD3D11Frame.h" />
     <ClInclude Include="..\_DeLib\NeoStrRendererHarfBuzz.h" />
+    <ClInclude Include="..\_DeLib\NeoStrFontFiles.h" />
     <ClInclude Include="..\_DeLib\NeoStr.h" />
     <ClInclude Include="..\_DeLib\NeoStrContext.h" />
     <ClInclude Include="..\_DeLib\NeoStrContextFreeType.h" />

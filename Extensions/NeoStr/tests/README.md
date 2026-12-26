@@ -71,6 +71,20 @@ and its argument, evaluates relative values on entry and restores the stack
 depths on exit. A borrowed `NeoStrFormatDefinitions` must outlive the core.
 Fusion holds one set per runtime object, including its filters and remarks.
 
+## Embedded fonts
+
+Pass one file or a directory to the existing `Embed Font` action. A directory
+is read in filename order without recursion. Plain directories accept .ttf,
+.otf, .ttc and .otc, case-insensitively. With a key, NeoStr tries each regular
+file because encrypted assets may have custom names. For a single file the
+extension is unrestricted. Invalid files and duplicate faces are skipped.
+Windows requires both GDI and GDI+ to accept each file. Prefer fonts with
+TrueType outlines for compatibility.
+
+The shared OpenType renderer exposes `AddFonts(path)` and `AddFonts(blob)`.
+Both return the number of newly registered faces. A platform can supply a
+decrypted or packaged font as a HarfBuzz blob. Register before layout.
+
 ## Host checks
 
 Use an x86 VS developer prompt and the project's matching v143 toolset. Build
@@ -84,8 +98,10 @@ tests\RunRegression.cmd Obj\Unicode\Release
 ```
 
 An optional second argument gives the root of a checkout containing the
-untracked Fusion SDK, Boost and OpenSSL dependencies. The runner writes only
-to the intermediate directory.
+untracked Fusion SDK, Boost and OpenSSL dependencies. The runner writes binaries to the
+intermediate directory. The font tests create a temporary folder with copies
+of installed Arial faces and remove it afterwards. Microsoft YaHei collection
+checks run when msyh.ttc is installed.
 
 - `NeoStrCoreRegression.cpp` uses a recording renderer and adapter without
   Windows or Fusion headers. It checks style scopes, newlines, nested remarks,

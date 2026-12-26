@@ -229,6 +229,9 @@
     <ClInclude Include="..\_DeLib\NeoStrRendererHarfBuzz.h">
       <Filter>NeoStr\Backends</Filter>
     </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrFontFiles.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
     <ClInclude Include="..\_DeLib\NeoStr.h">
       <Filter>NeoStr</Filter>
     </ClInclude>

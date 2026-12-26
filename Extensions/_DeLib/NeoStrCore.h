@@ -280,6 +280,15 @@ public:
 
     int GetFontSize(int points) const { return renderer.PointHeight(points); }
 
+    // An embedded face can replace a fallback in a format run or a remark.
+    template<class Match>
+    bool UsesFont(const Match& matches) const {
+        if (matches(initialFont.face)) return true;
+        for (const auto& run : fontFormat) if (matches(run.style.face)) return true;
+        for (const auto& child : remarks) if (child && child->UsesFont(matches)) return true;
+        return false;
+    }
+
     inline CharSize GetDefaultCharSize() const {
         return this->defaultCharSz;
     }

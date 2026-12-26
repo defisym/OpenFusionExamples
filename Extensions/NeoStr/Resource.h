@@ -283,6 +283,7 @@
 #define M_SCROLLCOEFX				5537
 #define M_SCROLLCOEFY				5538
 #define M_FORMAT_DEFINITION         5539
+#define M_FONT_SOURCE               5540
 
 //	Conditions
 //--------------------

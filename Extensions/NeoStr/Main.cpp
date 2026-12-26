@@ -8,6 +8,7 @@
 
 // Common Include
 #include	"common.h"
+#include "NeoStrFontFiles.h"
 
 // Quick memo: content of the eventInformations arrays
 // ---------------------------------------------------
@@ -48,7 +49,7 @@ short actionsInfos[]=
 		IDMN_ACTION_S, M_ACTION_S, ACT_ACTION_S,	0, 2, PARAM_EXPRESSION, PARAM_EXPRESSION, M_WIDTH, M_HEIGHT,
 		IDMN_ACTION_R, M_ACTION_R, ACT_ACTION_R,	0, 1, PARAM_EXPRESSION, M_ANGLE,
 
-		IDMN_ACTION_EF, M_ACTION_EF, ACT_ACTION_EF,	0, 2, PARAM_EXPSTRING, PARAM_EXPSTRING, M_FONTNAME, M_KEY,
+		IDMN_ACTION_EF, M_ACTION_EF, ACT_ACTION_EF,	0, 2, PARAM_EXPSTRING, PARAM_EXPSTRING, M_FONT_SOURCE, M_KEY,
 
 		IDMN_ACTION_LA, M_ACTION_LA, ACT_ACTION_LA,	0, 1, PARAM_OBJECT, M_ACTIVE,
 		
@@ -395,137 +396,40 @@ short WINAPI DLLExport Action_Rotate(LPRDATA rdPtr, long param1, long param2) {
 	return 0;
 }
 
-// https://docs.microsoft.com/zh-cn/windows/win32/gdi/font-installation-and-deletion
-// https://docs.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-addfontresourceexa
 short WINAPI DLLExport Action_EmbedFont(LPRDATA rdPtr, long param1, long param2) {
-	std::wstring FilePath = GetFullPathNameStr((LPCTSTR)CNC_GetStringParameter(rdPtr));
-	LPCTSTR Key = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+    const std::filesystem::path path = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+    const std::wstring key = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+    if (path.empty()) return 0;
 
-	bool bFromMem = !StrEmpty(Key);	
-
-	std::unique_ptr<Encryption> pE = nullptr;
-	
-	if (bFromMem) {
-		pE = std::make_unique<Encryption>();		
-		pE->GenerateKey(Key);
-
-		pE->OpenFile(FilePath.c_str());
-		pE->Decrypt();
-	}
-
-    auto fontName = bFromMem
-        ? NeoStrFontCache::GetFontNamesFromMemory(reinterpret_cast<char*>(pE->GetOutputData()),
-                                                pE->GetOutputDataLength())
-        : NeoStrFontCache::GetFontNamesFromFile(FilePath.c_str());
-
-    // already embedded
-    if (rdPtr->pData->fontCache.FontEmbed(fontName)) {
-        return 0;
+    auto& cache = rdPtr->pData->fontCache;
+    const auto first = cache.embedFontList.size();
+    for (const auto& file : NeoStrFontFiles(path, !key.empty())) {
+        if (key.empty()) {
+            cache.EmbedFontFromFile(file);
+            continue;
+        }
+        Encryption font;
+        font.GenerateKey(key.c_str());
+        if (!font.OpenFile(file.c_str()) || !font.Decrypt()) continue;
+        cache.EmbedFontFromMemory(reinterpret_cast<const char*>(font.GetOutputData()), font.GetOutputDataLength());
     }
+    if (first == cache.embedFontList.size()) return 0;
 
-	struct GDIEmbedHelper {
-		HANDLE hMem = nullptr;
-		DWORD fontNum = 0;
-
-		DWORD flags = FR_PRIVATE;
-
-		bool EmbedFontFromMemory(PVOID pFileView, DWORD cjSizes){
-			hMem = AddFontMemResourceEx(pFileView, cjSizes, 0, &fontNum);
-			return hMem != nullptr;
-		}
-        bool RemoveFontFromMemory() const {
-			return RemoveFontMemResourceEx(hMem);
-		}
-
-		bool EmbedFontFromFile(LPCWSTR pName){
-			fontNum = AddFontResourceEx(pName, flags, 0) != 0;
-			return fontNum != 0;
-		}
-        bool RemoveFontFromFile(LPCWSTR pName) const {
-			return RemoveFontResourceEx(pName, flags, 0);
-		}
-	};
-
-	GDIEmbedHelper gdiEmbedHelper = {};
-
-	// GDI embed, compatible with Fusion built-in string under D3D9
-	// aka replace the old font embed object
-    auto bGDIEmbed = bFromMem
-        ? gdiEmbedHelper.EmbedFontFromMemory(pE->GetOutputData(),
-            pE->GetOutputDataLength())
-        : gdiEmbedHelper.EmbedFontFromFile(FilePath.c_str());
-
-	if (!bGDIEmbed) { return 0;	}
-
-	// NeoStr embed
-    auto bNeoStrEmbed = bFromMem
-        ? rdPtr->pData->fontCache.EmbedFontFromMemory((const char*)pE->GetOutputData(),
-            (size_t)pE->GetOutputDataLength())
-        : rdPtr->pData->fontCache.EmbedFontFromFile(FilePath);
-
-//#define _FONTEMBEDDEBUG
-#ifdef _FONTEMBEDDEBUG
-	MSGBOX((std::wstring)L"Embed " + FilePath +
-		(std::wstring)(bNeoStrEmbed ? L" Not OK" : L" OK"));
-
-    for (const auto& font : fc.embedFontList) {
-        OutputDebugStringW(L"NewFont\n");
-
-        OutputDebugStringW(L"FamilyNames\n");
-        for (const auto& it : font.FamilyNames) {
-            OutputDebugStringW(it.c_str());
-            OutputDebugStringW(L"\n");
-        }
-        OutputDebugStringW(L"SubFamilyNames\n");
-        for (const auto& it : font.SubFamilyNames) {
-            OutputDebugStringW(it.c_str());
-            OutputDebugStringW(L"\n");
-        }
-
-        OutputDebugStringW(L"FullNames\n");
-        for (const auto& it : font.FullNames) {
-            OutputDebugStringW(it.c_str());
-            OutputDebugStringW(L"\n");
-        }
-
-        OutputDebugStringW(L"PreferredFamilyNames\n");
-        for (const auto& it : font.PreferredFamilyNames) {
-            OutputDebugStringW(it.c_str());
-            OutputDebugStringW(L"\n");
-        }
-
-        OutputDebugStringW(L"PreferredSubFamilyNames\n");
-        for (const auto& it : font.PreferredSubFamilyNames) {
-            OutputDebugStringW(it.c_str());
-            OutputDebugStringW(L"\n");
-        }
-
-        OutputDebugStringW(L"\n");
-    }	
-#endif // _FONTEMBEDDEBUG
-
-	// rollback if NeoStr embed failed
-	if (!bNeoStrEmbed) {
-		auto bGDIRemove = bFromMem
-			? gdiEmbedHelper.RemoveFontFromMemory()
-			: gdiEmbedHelper.RemoveFontFromFile(FilePath.c_str());
-
-		return 0;
-	}
-
-	// embed success, add to embed list
-    rdPtr->pData->fontCache.AddEmbedFont(fontName);
-
-	//refresh objects
-	ObjectSelection Oc(rdPtr->rHo.hoAdRunHeader);
-	Oc.IterateObjectWithIdentifier(rdPtr, rdPtr->rHo.hoIdentifier, [fontName](LPRO pObject) {
-		LPRDATA pObj = (LPRDATA)pObject;
-        if (fontName.HasName(pObj->logFont.lfFaceName)) {
-            pObj->bFontChanged = true;
-        }
-		});
-
-	return 0;
+    // Refresh each affected object once, including inline fonts and remarks.
+    auto imported = [&](const std::wstring& name) {
+        for (auto i = first; i < cache.embedFontList.size(); ++i)
+            if (cache.embedFontList[i].HasName(name)) return true;
+        return false;
+    };
+    ObjectSelection objects(rdPtr->rHo.hoAdRunHeader);
+    objects.IterateObjectWithIdentifier(rdPtr, rdPtr->rHo.hoIdentifier, [&](LPRO object) {
+        auto* text = reinterpret_cast<LPRDATA>(object);
+        if (text->pData != rdPtr->pData || text->bFontChanged) return;
+        text->bFontChanged = text->pNeoStr
+            ? text->pNeoStr->UsesFont([&](const auto& face) { return imported(utf32_to_wide(face)); })
+            : imported(text->logFont.lfFaceName);
+    });
+    return 0;
 }
 
 short WINAPI DLLExport Action_LinkActive(LPRDATA rdPtr, long param1, long param2) {
@@ -1023,40 +927,30 @@ long WINAPI DLLExport Expression_GetAngle(LPRDATA rdPtr, long param1) {
 
 long WINAPI DLLExport Expression_GetFontFamilyName(LPRDATA rdPtr, long param1) {
 	std::wstring filePath = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-	LPCTSTR Key = (LPCTSTR)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_STRING);
+	const std::wstring key = (LPCTSTR)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_STRING);
 
 	size_t pos = (size_t)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_INT);
 
-	bool bFromMem = !StrEmpty(Key);
-	Encryption* pE = nullptr;
-
-	if (bFromMem) {
-		pE = new Encryption;
-		pE->GenerateKey(Key);
-
-		pE->OpenFile(filePath.c_str());
-		pE->Decrypt();
-	}
-
-    auto fontName = bFromMem
-        ? NeoStrFontCache::GetFontNamesFromMemory(reinterpret_cast<char*>(pE->GetOutputData()),
-                                                pE->GetOutputDataLength())
-        : NeoStrFontCache::GetFontNamesFromFile(filePath.c_str());
-
-
-	delete pE;
-
-	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	try{
-		auto& name = fontName.FamilyNames.at(pos);
-		NewStr(*rdPtr->pExpRet, name);
-
-		return (long)rdPtr->pExpRet->c_str();
-
-	}catch(...) {
-		return (long)Empty_Str;
-	}
+    rdPtr->rHo.hoFlags |= HOF_STRING;
+    NeoStrFontCache::FontNames faces;
+    if (key.empty()) {
+        faces = NeoStrFontCache::GetFontNamesFromFile(filePath);
+    }
+    else {
+        Encryption font;
+        font.GenerateKey(key.c_str());
+        if (!font.OpenFile(filePath.c_str()) || !font.Decrypt()) return (long)Empty_Str;
+        faces = NeoStrFontCache::GetFontNamesFromMemory(
+            reinterpret_cast<const char*>(font.GetOutputData()), font.GetOutputDataLength());
+    }
+    for (const auto& face : faces) {
+        if (pos < face.FamilyNames.size()) {
+            NewStr(*rdPtr->pExpRet, face.FamilyNames[pos]);
+            return (long)rdPtr->pExpRet->c_str();
+        }
+        pos -= face.FamilyNames.size();
+    }
+    return (long)Empty_Str;
 }
 
 long WINAPI DLLExport Expression_GetCharX(LPRDATA rdPtr, long param1) {
