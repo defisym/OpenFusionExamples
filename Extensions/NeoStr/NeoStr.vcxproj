@@ -76,6 +76,7 @@
     <LibraryPath>..\Lib;..\_3rdLib\FreeType\lib\$(Platform);$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Run_Only Unicode|Win32'">
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
     <OutDir>.\Obj\Unicode\Run_Only\</OutDir>
     <IntDir>.\Obj\Unicode\Run_Only\</IntDir>
     <LinkIncremental>false</LinkIncremental>
@@ -379,6 +380,9 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
   </ItemGroup>
   <Import Project="..\_DeLib\Encryption.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="PublishNeoStr" AfterTargets="Build" Condition="'$(Configuration)|$(Platform)'=='Run_Only Unicode|Win32' and '$(DesignTimeBuild)'!='true'">
+    <Exec Command="call &quot;$(ProjectDir)..\_Script\NeoStr.bat&quot; --configuration &quot;$(Configuration)&quot; --fusion &quot;C:\Steam\steamapps\common\Clickteam Fusion 2.5&quot;" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>
