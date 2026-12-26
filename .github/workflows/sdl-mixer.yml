@@ -73,10 +73,12 @@ jobs:
           path: ${{ steps.mixer.outputs.path }}
           if-no-files-found: error
           retention-days: 30
-      - name: Compile packaged Fusion adapter and link device and simulator probes
+      - name: Compile packaged adapter, link both slices and play Opus and WavPack in Simulator
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python Extensions/iOS/SDL_Mixer/tests/verify.py
+        run: |
+          python -m pip install imageio-ffmpeg==0.6.0
+          python Extensions/iOS/SDL_Mixer/tests/verify.py
   playback:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
