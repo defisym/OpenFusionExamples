@@ -117,6 +117,8 @@
         "Extensions/_3rdLib/Base64.h",
         "Extensions/iOS/SDL_Mixer/build.py",
         "Extensions/iOS/SDL_Mixer/CMakeLists.txt",
+        "Extensions/_Script/AndroidNative.py",
+        "Extensions/SDL_Mixer/Android/cpp/AudioCodecs.cmake",
         "Extensions/iOS/SDL_Mixer/OFEMixer.h",
         "Extensions/iOS/SDL_Mixer/OFEMixer.mm",
         "Extensions/iOS/SDL_Mixer/exports.txt",

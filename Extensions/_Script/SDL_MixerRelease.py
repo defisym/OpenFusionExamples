@@ -49,6 +49,12 @@ def ios(mixer, crypto, output):
     for p in [adapter/'CRunSDL_Mixer.h', adapter/'CRunSDL_Mixer.mm', ROOT/'iOS/Files/FusionFiles.h']:
         payload['Classes/Extensions/'+p.name] = p.read_bytes()
     payload['Classes/Extensions/CRunSDL_Mixer.m'] = b'#import "CRunSDL_Mixer.h"\n'
+    notices = mixer/'Licenses'
+    if not (notices/'AudioCodecs').is_dir():
+        raise RuntimeError('Missing AudioCodecs notices')
+    for notice in sorted(notices.rglob('*')):
+        if notice.is_file():
+            payload['OFEMixer/'+notice.relative_to(mixer).as_posix()] = notice.read_bytes()
     payload['OFEMixer/install.rb'] = (adapter/'install.rb').read_bytes()
     payload['OFEMixer/OpenSSL-LICENSE.txt'] = (crypto/'OpenSSL-LICENSE.txt').read_bytes()
     extension_codec().write_extension('SDL_Mixer',payload,output)

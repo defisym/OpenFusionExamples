@@ -200,9 +200,11 @@ pause-state behavior. See [Android details](Android/README.md).
 
 ### iOS export
 
-Target iOS 17 or newer on arm64 devices and Apple Silicon simulators. The
-iOS build uses Mixer X's built-in codecs. The additional Android AudioCodecs
-suite (including Opus, WavPack and tracker libraries) is not bundled on iOS.
+Target iOS 17 or newer on arm64 devices and Apple Silicon simulators. Both
+slices statically link the same pinned AudioCodecs selection as Android
+(Opus, WavPack, ModPlug, XMP, GME with GENS, EDMIDI and FluidLite).
+The build checks each slice's link map and packages third-party notices
+under OFEMixer/Licenses.
 The EXT contains the Objective-C++ adapter and the OFEMixer and OFEEncryption
 dynamic XCFrameworks. After Fusion export, link and embed/sign both once.
 From the export root, `ruby OFEMixer/install.rb YourApp.xcodeproj` automates
