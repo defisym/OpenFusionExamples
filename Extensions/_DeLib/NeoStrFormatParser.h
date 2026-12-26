@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <utility>
 #include "NeoStrFormats.h"
 #include "StrNum.h"
 
@@ -31,6 +32,8 @@ struct NeoStrCommand {
         return View::npos;
     }
 
+    NeoStrCommand(View name, View param) : name(name), param(param) {}
+
     explicit NeoStrCommand(View body) {
         closing = body.starts_with(L'/');
         if (closing) body.remove_prefix(1);
@@ -58,6 +61,7 @@ struct NeoStrCommand {
 template<class T, class Run>
 class NeoStrFormatStack {
     std::vector<T> stack;
+    size_t floor = 1;
     std::vector<Run>& runs;
 
     void Record(NeoStrFormats::FormatBasic at) {
@@ -78,8 +82,17 @@ public:
     const T& Default() const { return stack.front(); }
     void Apply(NeoStrFormats::FormatBasic at, bool closing, const T& value) {
         if (!closing) stack.push_back(value);
-        else if (stack.size() > 1) stack.pop_back();
+        else if (stack.size() > floor) stack.pop_back();
         Record(at);
+    }
+    // A closing tag inside a named format cannot pop the outer style.
+    size_t EnterScope() { return std::exchange(floor, stack.size()); }
+    void LeaveScope(NeoStrFormats::FormatBasic at, size_t parent) {
+        if (stack.size() > floor) {
+            stack.resize(floor);
+            Record(at);
+        }
+        floor = parent;
     }
     void Reset(NeoStrFormats::FormatBasic at) {
         stack.resize(1);
@@ -87,7 +100,10 @@ public:
     }
 };
 
+class NeoStrFormatDefinitions;
+
 class NeoStrFormatParser {
+    friend class NeoStrFormatDefinitions;
     using F = NeoStrFormats;
     using View = std::wstring_view;
     using Command = NeoStrCommand;
@@ -95,6 +111,7 @@ class NeoStrFormatParser {
     using FontHeight = std::function<int(int)>;
 
     F& out;
+    const NeoStrFormatDefinitions& definitions;
     NeoStrFormatStack<F::CharOffsetDisplay, F::FormatCharOffsetDisplay> offset;
     NeoStrFormatStack<F::RemarkDisplay, F::FormatRemarkDisplay> remark;
     NeoStrFormatStack<F::IConDisplay, F::FormatIConDisplay> icon;
@@ -250,12 +267,30 @@ class NeoStrFormatParser {
         return nullptr;
     }
 
-    bool ApplyStyle(const Command& cmd) {
-        const auto* rule = FindStyle(cmd.name);
-        if (!rule) return false;
-        if (!Ignored(cmd)) (this->*rule->apply)(cmd);
-        return true;
+    struct Scope {
+        View name;
+        size_t offset, remark, icon, align, shake, color, font;
+    };
+    std::vector<Scope> scopes;
+
+    void EnterScope(View name) {
+        scopes.push_back({name, offset.EnterScope(), remark.EnterScope(), icon.EnterScope(),
+            align.EnterScope(), shake.EnterScope(), color.EnterScope(), font.EnterScope()});
     }
+
+    void LeaveScope() {
+        const auto& parent = scopes.back();
+        offset.LeaveScope(at, parent.offset);
+        remark.LeaveScope(at, parent.remark);
+        icon.LeaveScope(at, parent.icon);
+        align.LeaveScope(at, parent.align);
+        shake.LeaveScope(at, parent.shake);
+        color.LeaveScope(at, parent.color);
+        font.LeaveScope(at, parent.font);
+        scopes.pop_back();
+    }
+
+    bool ApplyStyle(const Command& cmd);
 
     bool Ignored(const Command& cmd) const {
         if (!ignoring) return false;
@@ -299,6 +334,7 @@ class NeoStrFormatParser {
             Command::Split(cmd.param, params);
             out.tagFormat.emplace_back(at.start, at.startWithNewLine, rawStart, params);
         } else if (cmd.Is(L"!")) {
+            while (!scopes.empty()) LeaveScope();
             // Icon and remark display settings have independent scopes.
             offset.Reset(at);
             align.Reset(at);
@@ -320,8 +356,9 @@ class NeoStrFormatParser {
 
 public:
     NeoStrFormatParser(F& out, const NeoStrFontStyle& initial, std::uint32_t argb, std::uint32_t flags,
-        FontHeight fontHeight, IconLookup lookup)
-        : out(out), offset(out.charOffsetFormat, out.charOffsetDisplay),
+        FontHeight fontHeight, IconLookup lookup, const NeoStrFormatDefinitions& definitions)
+        : out(out), definitions(definitions),
+          offset(out.charOffsetFormat, out.charOffsetDisplay),
           remark(out.remarkDisplayFormat, out.remarkDisplay),
           icon(out.iConDisplayFormat, out.iConDisplay), align(out.alignFormat, flags),
           shake(out.shakeFormat, {}), color(out.colorFormat, argb), font(out.fontFormat, initial),
@@ -375,3 +412,95 @@ public:
         }
     }
 };
+
+// A definition owns its arguments. Resolve handlers once, but evaluate relative
+// values against the active font, color and offsets each time the tag opens.
+class NeoStrFormatDefinitions {
+    using View = std::wstring_view;
+    using Command = NeoStrCommand;
+    using Parser = NeoStrFormatParser;
+
+    struct Step {
+        const Parser::Rule* rule;
+        std::wstring param;
+    };
+    struct Definition {
+        std::wstring name;
+        std::vector<Step> steps;
+    };
+    std::vector<Definition> entries;
+    size_t revision = 0;
+
+    static auto Find(auto& items, View name) {
+        return std::ranges::find_if(items, [name](const Definition& entry) {
+            return StringViewIEqu(name, entry.name);
+        });
+    }
+
+public:
+    size_t Revision() const { return revision; }
+
+    const std::vector<Step>* Lookup(View name) const {
+        const auto it = Find(entries, name);
+        return it == entries.end() ? nullptr : &it->steps;
+    }
+
+    bool DefineFormat(View expression) {
+        const auto equal = expression.find(L'=');
+        if (equal == View::npos) return false;
+        const auto name = Command::Trim(expression.substr(0, equal));
+        auto text = Command::Trim(expression.substr(equal + 1));
+        if (name.empty() || name.find_first_of(L"[]/,\r\n") != View::npos
+            || Parser::FindStyle(name)) return false;
+        for (auto reserved : {L"^", L"!^", L"!", L"Trigger", L"Tag", L"Remark", L"ICon"}) {
+            if (StringViewIEqu(name, reserved)) return false;
+        }
+
+        const auto it = Find(entries, name);
+        if (text.empty()) {
+            if (it == entries.end()) return false;
+            entries.erase(it);
+            ++revision;
+            return true;
+        }
+
+        // Compile into a temporary so a bad replacement keeps the old definition.
+        // Only opening built-in styles are reversible. No callbacks or recursion.
+        Definition next{std::wstring(name), {}};
+        while (!text.empty()) {
+            if (!text.starts_with(L'[')) return false;
+            const auto end = Command::FindEnd(text);
+            if (end == View::npos) return false;
+            const auto body = text.substr(1, end - 1);
+            if (body.find(L'[') != View::npos) return false;
+            const Command cmd(body);
+            const auto* rule = Parser::FindStyle(cmd.name);
+            if (cmd.closing || !rule) return false;
+            next.steps.push_back({rule, std::wstring(cmd.param)});
+            text = Command::Trim(text.substr(end + 1));
+        }
+        if (it == entries.end()) entries.push_back(std::move(next));
+        else *it = std::move(next);
+        ++revision;
+        return true;
+    }
+};
+
+inline bool NeoStrFormatParser::ApplyStyle(const Command& cmd) {
+    if (const auto* rule = FindStyle(cmd.name)) {
+        if (!Ignored(cmd)) (this->*rule->apply)(cmd);
+        return true;
+    }
+    const auto* steps = definitions.Lookup(cmd.name);
+    if (!steps) return false;
+    if (Ignored(cmd)) return true;
+    if (cmd.closing) {
+        if (!scopes.empty() && cmd.Is(scopes.back().name)) LeaveScope();
+    } else {
+        EnterScope(cmd.name);
+        for (const auto& step : *steps) {
+            (this->*step.rule->apply)(Command(step.rule->name, step.param));
+        }
+    }
+    return true;
+}

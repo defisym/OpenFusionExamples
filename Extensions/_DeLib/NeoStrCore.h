@@ -25,6 +25,10 @@ class NeoStrCore : private NeoStrFormats {
     NeoStrAdapter& adapter;
     WordBreakHandler& words;
     NeoStrFontStyle initialFont;
+    // A host can keep its definitions across renderer recreation. Remarks borrow the same set.
+    NeoStrFormatDefinitions localFormats;
+    NeoStrFormatDefinitions& formats;
+    size_t previousFormatRevision = 0;
     std::uint32_t dwTextColor = 0;
     NeoStrFontMetrics metrics;
     std::vector<std::unique_ptr<NeoStrCore>> remarks;
@@ -236,9 +240,10 @@ private:
 
 public:
     NeoStrCore(NeoStrRenderer& renderer, NeoStrAdapter& adapter, WordBreakHandler& words,
-        const NeoStrFontStyle& font, std::uint32_t argb, std::uint32_t flags)
+        const NeoStrFontStyle& font, std::uint32_t argb, std::uint32_t flags,
+        NeoStrFormatDefinitions* definitions = nullptr)
         : renderer(renderer), adapter(adapter), words(words), initialFont(font),
-          dwTextColor(argb), metrics(renderer.Metrics(font)) {
+          formats(definitions ? *definitions : localFormats), dwTextColor(argb), metrics(renderer.Metrics(font)) {
         SetAlign(flags, false);
         strPos.reserve(20);
         // non-stack based
@@ -459,6 +464,10 @@ private:
     }
 
 public:
+    bool DefineFormat(std::wstring_view expression) {
+        return formats.DefineFormat(expression);
+    }
+
     inline void GetFormat(const wchar_t* pStr
         , const size_t flags = FORMAT_IGNORE_DEFAULTFLAG
         , bool bForced = false      // force refresh
@@ -486,11 +495,12 @@ public:
 
         if (!bForced
             && this->pRawText != nullptr && StrEqu(pStr, this->pRawText)
-            && flags == previousFlag) {
+            && flags == previousFlag && previousFormatRevision == formats.Revision()) {
             return;
         }
 
         previousFlag = flags;
+        previousFormatRevision = formats.Revision();
         bFormatUpdated = true;
 
         // won't copy if this->pRawText is input
@@ -516,7 +526,7 @@ public:
         bChildShake = false;
         NeoStrFormatParser parser(*this, initialFont, dwTextColor, dwDTFlags,
             [this](int points) { return GetFontSize(points); },
-            [this](ControlParams& params) { return adapter.ResolveIcon(params); });
+            [this](ControlParams& params) { return adapter.ResolveIcon(params); }, formats);
         parser.Parse(pRawText, pInputLen, pText, flags, operation, operationParam);
         remarks.resize(remarkFormat.size());
         bTextValid = TextValid(pText, &pTextLen, flags & FORMAT_IGNORE_AllowEmptyCharStringAfterFormatParsing);
@@ -1262,7 +1272,7 @@ private:
 
             if (!child || child->initialFont != remarkFont) {
                 child = std::make_unique<NeoStrCore>(renderer, adapter, words,
-                    remarkFont, dwTextColor, dwDTFlags);
+                    remarkFont, dwTextColor, dwDTFlags, &formats);
             }
 
             auto pRemarkNeoStr = child.get();

@@ -51,7 +51,33 @@ struct RecordingAdapter : NeoStrAdapter {
     void Finish() override { events += 'F'; }
 };
 
+static void CheckFormatScopes() {
+    NeoStrFormatDefinitions formats;
+    assert(formats.DefineFormat(L"Effect=[Shake=X,0.1][Align=1][CharOffsetY=0.25]"
+        L"[RemarkOffsetX=0.5][IConScale=2][IConResample=1]"));
+    NeoStrFormats runs;
+    NeoStrFormatParser parser(runs, {}, 0, 0, {}, {}, formats);
+    std::wstring raw = L"A\r\n[Effect]B[/Effect][Tag=mark]C";
+    std::wstring filtered(raw.size(), L'\0');
+    parser.Parse(raw.data(), raw.size(), filtered.data(), 0, 0, 0);
+    assert(std::wstring_view(filtered.c_str()) == L"A\r\nBC");
+    assert(runs.tagFormat.at(0).rawStart == raw.find(L"[Tag"));
+    assert(runs.tagFormat[0].start == 2 && runs.tagFormat[0].startWithNewLine == 4);
+    assert(runs.bShake && runs.shakeFormat.at(1).shakeControl.amplitude == 0.1);
+    assert(runs.shakeFormat.at(2).shakeControl.shakeType == NeoStrFormats::ShakeType::ShakeType_None);
+    assert(runs.alignFormat.at(1).dwDTFlags == 1 && runs.alignFormat.at(2).dwDTFlags == 0);
+    assert(runs.charOffsetFormat.at(1).charOffsetDisplay.charOffsetY == 0.25f);
+    assert(runs.charOffsetFormat.at(2).charOffsetDisplay.charOffsetY == 0);
+    assert(runs.remarkDisplayFormat.at(1).remarkDisplay.remarkOffsetX == 0.5f);
+    assert(runs.remarkDisplayFormat.at(2).remarkDisplay.remarkOffsetX == 0);
+    assert(runs.iConDisplayFormat.at(1).iConDisplay.iConScale == 2);
+    assert(runs.iConDisplayFormat.at(1).iConDisplay.iConResample);
+    assert(runs.iConDisplayFormat.at(2).iConDisplay.iConScale == 1);
+    assert(!runs.iConDisplayFormat.at(2).iConDisplay.iConResample);
+}
+
 int main() {
+    CheckFormatScopes();
     RecordingRenderer renderer;
     RecordingAdapter adapter;
     WordBreakHandler words;
@@ -90,6 +116,57 @@ int main() {
     assert(renderer.colors[2] == 0xff203040);
     render(L"[/b][!I][U][!]Z");
     assert(renderer.text == L"Z" && !renderer.styles[0].underline);
+
+    assert(core.DefineFormat(L" Title = [Font=Arial] [Size=24][B][Color=#FFFF8000]"));
+    assert(core.DefineFormat(L"Note=[Size=-2][Italic][C=#FF808080]"));
+    render(L"[C=#FF00FF00][Title]A[Note]B[/note]C[/TITLE]D[/C]E");
+    assert(renderer.text == L"ABCDE");
+    assert(renderer.styles[0].face == L"Arial" && renderer.styles[0].height == -24);
+    assert(renderer.styles[0].weight == 700 && renderer.colors[0] == 0xffff8000);
+    assert(renderer.styles[1].height == -22 && renderer.styles[1].italic);
+    assert(renderer.colors[1] == 0xff808080 && renderer.styles[2] == renderer.styles[0]);
+    assert(renderer.colors[2] == 0xffff8000 && renderer.colors[3] == 0xff00ff00);
+    assert(renderer.styles[3].face == L"Default" && renderer.colors[4] == 0xff203040);
+    render(L"[B][Note][Note]A[/Note]B[/Note]C");
+    assert(renderer.styles[0].height == -16 && renderer.styles[1].height == -18);
+    assert(renderer.styles[2].height == -20 && renderer.styles[2].weight == 700);
+    render(L"[^][Title]A[/Title][^=Title][Title]B[/Title][!^]C");
+    assert(renderer.styles[0].weight == 400 && renderer.styles[1].weight == 700);
+    assert(renderer.styles[2].weight == 400);
+    render(L"[I][Title]A[!]B[/Title]C");
+    assert(renderer.styles[0].italic && !renderer.styles[1].italic);
+    assert(renderer.styles[2].weight == 400 && renderer.colors[2] == 0xff203040);
+    render(L"[U][Note][/I][/I][/I][/B]A[/Title][/Note]B[/U]C");
+    assert(renderer.styles[0].underline && renderer.styles[1].underline);
+    assert(!renderer.styles[2].underline);
+
+    for (auto invalid : {L"Title", L"=[]", L"b=[U]", L"Tag=[U]", L"Title=[Tag=x]",
+        L"Title=[B]text", L"Title=[ICon=x]", L"Title=[!]", L"Title=[/B]", L"Title=[B",
+        L"Title=[Note]", L"Title=[Title]", L"Title=[Font=[B]]", L"Title=[B][unknown]"}) {
+        assert(!core.DefineFormat(invalid));
+    }
+    const auto sameText = L"[Title]A[/Title]B";
+    render(sameText);
+    assert(renderer.styles[0].weight == 700);
+    assert(core.DefineFormat(L"TITLE=[W=500][U]"));
+    render(sameText);
+    assert(renderer.styles[0].weight == 500 && renderer.styles[0].underline);
+    assert(renderer.styles[1].weight == 400 && !renderer.styles[1].underline);
+    render(L"[Remark=2,[Title]Hi[/Title]]AB");
+    assert(renderer.text == L"ABHi" && renderer.styles.back().weight == 500);
+    try {
+        core.GetFormat(L"[Title]ABC[/Title]", 0, true,
+            FORMAT_OPERATION_GetRawStringByFilteredStringLength, 2);
+        assert(false);
+    } catch (const NeoStrFormatException& error) {
+        assert(error.GetFlag() == FORMAT_OPERATION_GetRawStringByFilteredStringLength);
+        assert(std::wstring_view(core.GetRawText()) == L"[Title]AB");
+    }
+    core.GetFormat(sameText, 0);
+    assert(std::wstring_view(core.GetText()) == L"AB");
+    assert(core.DefineFormat(L"Title="));
+    core.GetFormat(sameText, 0);
+    assert(std::wstring_view(core.GetText()) == sameText);
 
     const auto frames = renderer.begins;
     const auto annotated = L"[Remark=2,[U]Hi]AB[ICon=dir, frame]";
