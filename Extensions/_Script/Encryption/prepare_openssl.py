@@ -81,9 +81,9 @@ def prepare(kind,output,work,ndk=None,abis=None,api=26,archive=None):
                 if platform.system()!='Darwin':raise RuntimeError('iOS OpenSSL preparation requires macOS/Xcode')
                 sdk,arch,target=IOS[name]
                 sysroot=subprocess.check_output(['xcrun','--sdk',sdk,'--show-sdk-path'],text=True).strip()
-                compiler=subprocess.check_output(['xcrun','--sdk',sdk,'--find','clang'],text=True).strip()
-                environment.update({'CC':compiler,'CROSS_TOP':str(Path(sysroot).parent.parent),'CROSS_SDK':Path(sysroot).name,'SDKROOT':sysroot})
-                options+=['-isysroot',sysroot,'-arch',arch,'-mios-version-min=17.0' if sdk=='iphoneos' else '-mios-simulator-version-min=17.0']
+                # OpenSSL's xcrun targets select the SDK and architecture. Standalone
+                # sysroot/architecture arguments are interpreted as extra Configure targets.
+                options.append('-miphoneos-version-min=17.0' if sdk=='iphoneos' else '-mios-simulator-version-min=17.0')
                 identity=sysroot+'|17.0'
             signature=json.dumps({'source_sha512':SOURCE_SHA512,'target':target,'options':options,'toolchain':identity},sort_keys=True)
             marker=prefix/'fini-openssl.json'

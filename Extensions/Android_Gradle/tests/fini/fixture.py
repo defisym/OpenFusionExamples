@@ -3,10 +3,41 @@ from pathlib import Path
 
 def create(root):
     files={
-    'RunLoop/CRun.java': 'package RunLoop; public class CRun {public Application.CRunApp rhApp=new Application.CRunApp();}',
+    'android/app/Activity.java': 'package android.app; public class Activity extends android.content.Context { private final Application app=new Application(); public Application getApplication(){return app;} public boolean isFinishing(){return false;} public boolean isDestroyed(){return false;} }',
+    'android/app/Application.java': 'package android.app; public class Application {public java.util.ArrayList<ActivityLifecycleCallbacks> callbacks=new java.util.ArrayList<>(); public void registerActivityLifecycleCallbacks(ActivityLifecycleCallbacks c){callbacks.add(c);} public void unregisterActivityLifecycleCallbacks(ActivityLifecycleCallbacks c){callbacks.remove(c);} public interface ActivityLifecycleCallbacks {void onActivityCreated(Activity a,android.os.Bundle b);void onActivityStarted(Activity a);void onActivityResumed(Activity a);void onActivityPaused(Activity a);void onActivityStopped(Activity a);void onActivitySaveInstanceState(Activity a,android.os.Bundle b);void onActivityDestroyed(Activity a);}}',
+    'android/os/Bundle.java': 'package android.os; public class Bundle {}',
+    'android/os/Looper.java': 'package android.os; public class Looper {public static Looper getMainLooper(){return new Looper();}}',
+    'android/os/Handler.java': 'package android.os; public class Handler {public Handler(Looper l){} public boolean postDelayed(Runnable r,long t){return true;} public void removeCallbacks(Runnable r){}}',
+    'android/util/Log.java': 'package android.util; public class Log {public static int e(String tag,String message,Throwable error){throw new AssertionError(message,error);}}',
+    'Expressions/CValue.java': '''package Expressions; public class CValue {
+        public static final int TYPE_INT=0;
+        private Object value;
+        public CValue(Object value){this.value=value;}
+        public int getType(){return value instanceof Integer ? TYPE_INT : 1;}
+        public int getInt(){return ((Number)value).intValue();}
+        public double getDouble(){return ((Number)value).doubleValue();}
+        public String getString(){return (String)value;}
+        public void forceInt(int v){value=v;}
+        public void forceDouble(double v){value=v;}
+    }''',
+    'Extensions/CExtStorage.java': 'package Extensions; public class CExtStorage {public int id;}',
+    'RunLoop/CRun.java': '''package RunLoop; import Extensions.CExtStorage;
+    public class CRun {
+        public Application.CRunApp rhApp=new Application.CRunApp();
+        public int rh2PauseCompteur;
+        public CExtStorage getStorage(int id){for(CExtStorage e:rhApp.extensionStorage)if(e.id==id)return e;return null;}
+        public void delStorage(int id){rhApp.extensionStorage.remove(getStorage(id));}
+        public void addStorage(CExtStorage data,int id){data.id=id;rhApp.extensionStorage.add(data);}
+    }''',
     'RunLoop/CCreateObjectInfo.java': 'package RunLoop; public class CCreateObjectInfo {}',
     'RunLoop/CObjInfo.java':'package RunLoop; public class CObjInfo {public String oilName="Fini";}',
     'Application/CRunApp.java': '''package Application; public class CRunApp {
+        public CRunApp parentApp;
+        public Object file=new Object();
+        public RunLoop.CRun run;
+        public static final int SL_QUIT=1,SL_RESTART=2;
+        public int appRunningState;
+        public java.util.ArrayList<Extensions.CExtStorage> extensionStorage=new java.util.ArrayList<>();
         public String[] playerNames = new String[4];
         public class HFile {public java.io.InputStream stream;public void close(){try{stream.close();}catch(java.io.IOException e){throw new RuntimeException(e);}}}
         public HFile openHFile(String path){try{HFile f=new HFile();f.stream=new java.io.FileInputStream(path);return f;}catch(java.io.IOException e){return null;}}
@@ -70,7 +101,7 @@ def create(root):
 
         public java.io.InputStream openInputStream(android.net.Uri uri) { return null; }
     }''',
-    'Runtime/MMFRuntime.java':'''package Runtime; public class MMFRuntime extends android.content.Context {public static MMFRuntime inst=new MMFRuntime();public java.io.File getFilesDir(){return new java.io.File(System.getProperty("java.io.tmpdir"));}}'''
+    'Runtime/MMFRuntime.java':'''package Runtime; public class MMFRuntime extends android.app.Activity {public static MMFRuntime inst=new MMFRuntime();public java.io.File getFilesDir(){return new java.io.File(System.getProperty("java.io.tmpdir"));}}'''
     }
     for name,text in files.items():
         p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)

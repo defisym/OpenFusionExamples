@@ -1,12 +1,14 @@
-"""Shared Android encryption build/package/install functions for any plugin.
-Consumers link libofe_encryption.so; common binaries never belong in plugin ZIPs.
-"""
+"""Build the shared Android runtime and validate its files for Fusion plugin ZIPs."""
 import hashlib,json,os,platform,shutil,struct,zipfile
 from pathlib import Path
 EXT=Path(__file__).resolve().parents[3]
 ABIS={'armeabi-v7a':(1,40,'arm-linux-androideabi'),'arm64-v8a':(2,183,'aarch64-linux-android'),'x86':(1,3,'i686-linux-android'),'x86_64':(2,62,'x86_64-linux-android')}
 def validate_elf(path,abi):
-    data=Path(path).read_bytes();bits,machine,_=ABIS[abi]
+    validate_elf_bytes(Path(path).read_bytes(), abi, path)
+
+
+def validate_elf_bytes(data, abi, path):
+    bits,machine,_=ABIS[abi]
     if len(data)<64 or data[:4]!=b'\x7fELF' or data[4]!=bits or data[5]!=1 or struct.unpack_from('<H',data,18)[0]!=machine:
         raise RuntimeError(f'Wrong ABI or invalid ELF: {path} ({abi})')
     if bits==2:off=struct.unpack_from('<Q',data,32)[0];size,count=struct.unpack_from('<HH',data,54);alignment=48;fmt='<Q'
@@ -22,7 +24,7 @@ def validate_elf(path,abi):
     if not loads:raise RuntimeError(f'ELF has no load segments: {path}')
 
 
-def publish(abi_dirs, licenses, destination=None):
+def publish(abi_dirs, licenses, destination=None, *, include_sources=True):
     if destination is None:
         destination = Path(__file__).resolve().parent / 'ToInstall/OFEEncryption.zip'
     destination.parent.mkdir(parents=True,exist_ok=True)
@@ -33,10 +35,10 @@ def publish(abi_dirs, licenses, destination=None):
         EXT/'Android_Gradle/app/src/main/cpp/Encryption/CMakeLists.txt',
         Path(__file__).with_name('README.md'),
         EXT/'_Script/Encryption/prepare_openssl.py',EXT/'_Script/Encryption/README.md']
-    for path in sources:
+    for path in sources if include_sources else ():
         payload['source/Extensions/'+path.relative_to(EXT).as_posix()]=path.read_bytes()
     for abi,directory in abi_dirs.items():
-        for name in ('libofe_encryption.so','libc++_shared.so'):
+        for name in LIBRARIES:
             path=directory/name;validate_elf(path,abi);payload[f'app/src/main/jniLibs/{abi}/{name}']=path.read_bytes()
     payload['OFEEncryption-manifest.json']=json.dumps({'runtime':'OFEEncryption','abiVersion':1,'abis':list(abi_dirs),'sha256':{name:hashlib.sha256(data).hexdigest() for name,data in payload.items()}},indent=2).encode()
     temporary=destination.with_suffix('.partial')
@@ -48,31 +50,54 @@ def publish(abi_dirs, licenses, destination=None):
     print('Common encryption runtime:',destination)
     return destination
 
-def install_once(archive,project):
-    if not (project/'app').is_dir():raise RuntimeError('Not an exported Android project: '+str(project))
-    operations=[]
+LIBRARIES = ('libofe_encryption.so', 'libc++_shared.so')
+NOTICES = ('licenses/OpenSSL.txt', 'licenses/NDK-NOTICE.txt')
+
+
+def runtime_files(archive, expected_abis=None):
+    """Only pass verified libraries and redistribution notices to consumers."""
     with zipfile.ZipFile(archive) as zipped:
-        manifest=json.loads(zipped.read('OFEEncryption-manifest.json'))
-        if manifest.get('runtime')!='OFEEncryption' or manifest.get('abiVersion')!=1:
+        metadata = 'OFEEncryption-manifest.json'
+        manifest = json.loads(zipped.read(metadata))
+        if manifest.get('runtime') != 'OFEEncryption' or manifest.get('abiVersion') != 1:
             raise RuntimeError('Unsupported shared encryption runtime package')
         abis = manifest.get('abis', [])
         if not abis or not set(abis).issubset(ABIS) or len(abis) != len(set(abis)):
             raise RuntimeError('Invalid shared runtime ABI list')
+        if expected_abis is not None and set(abis) != set(expected_abis):
+            raise RuntimeError('Mismatched shared runtime ABI set')
 
-        expected = {f'app/src/main/jniLibs/{abi}/{library}'
-                    for abi in abis for library in ('libofe_encryption.so', 'libc++_shared.so')}
-        native = [name for name in zipped.namelist() if name.startswith('app/src/main/jniLibs/')]
-        if len(native) != len(expected) or set(native) != expected:
+        expected = {f'app/src/main/jniLibs/{abi}/{lib}' for abi in abis for lib in LIBRARIES}
+        hashes = manifest['sha256']
+        if {name for name in hashes if name.startswith('app/') or name.endswith('.so')} != expected:
             raise RuntimeError('Incomplete or unexpected shared runtime libraries')
+        if sorted(zipped.namelist()) != sorted([metadata, *hashes]):
+            raise RuntimeError('Missing, duplicate or unlisted runtime files')
+        if not set(NOTICES).issubset(hashes):
+            raise RuntimeError('Missing shared runtime notices')
+        files = {}
+        for name in sorted(hashes):
+            if name not in expected and name not in NOTICES and name != 'licenses/NDK-TOOLCHAIN-NOTICE.txt':
+                continue
+            data = zipped.read(name)
+            if not data or hashlib.sha256(data).hexdigest() != hashes[name]:
+                raise RuntimeError('Common runtime hash mismatch: ' + name)
+            if name in expected:
+                validate_elf_bytes(data, name.split('/')[-2], name)
+            files[name] = data
+        return files
 
-        for name in native:
-            data=zipped.read(name)
-            if hashlib.sha256(data).hexdigest()!=manifest['sha256'].get(name):
-                raise RuntimeError('Common runtime hash mismatch: '+name)
-            destination=project/name
-            if destination.exists() and destination.read_bytes()!=data:
-                raise RuntimeError('Conflicting shared runtime/STL in exported app: '+str(destination))
-            operations.append((destination,data))
+
+def install_once(archive, project):
+    if not (project/'app').is_dir():
+        raise RuntimeError('Not an exported Android project: ' + str(project))
+    operations = []
+    for name, data in runtime_files(archive).items():
+        if name.endswith('.so'):
+            destination = project/name
+            if destination.exists() and destination.read_bytes() != data:
+                raise RuntimeError('Conflicting shared runtime/STL in exported app: ' + str(destination))
+            operations.append((destination, data))
     # Check every conflict/hash before changing the exported project.
     for destination,data in operations:
         destination.parent.mkdir(parents=True,exist_ok=True)

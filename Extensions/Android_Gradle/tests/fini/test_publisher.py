@@ -1,39 +1,95 @@
-"""Synthetic ELF fixtures test validation/ownership, never serve as release binaries."""
-import importlib.util,struct,tempfile,unittest,zipfile,io
+"""Exercise the Android ZIP that Fusion selects for Fini."""
+import io
 import json
+import struct
 import sys
-import xml.etree.ElementTree as ET
+import tempfile
+import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
-repo=Path(__file__).resolve().parents[4]
-spec=importlib.util.spec_from_file_location('fini_publish',repo/'Extensions/_Script/Fini.py');publisher=importlib.util.module_from_spec(spec);spec.loader.exec_module(publisher)
+
+repo = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(repo/'Extensions/_Script'))
+import Fini as publisher
+import FiniRelease
+
+
 def elf(machine=183,align=16384):
     data=bytearray(120);data[:6]=b'\x7fELF\x02\x01';struct.pack_into('<H',data,18,machine);struct.pack_into('<Q',data,32,64);struct.pack_into('<HH',data,54,56,1);struct.pack_into('<I',data,64,1);struct.pack_into('<Q',data,112,align);return data
+
+
 class PublisherTest(unittest.TestCase):
-    def test_package_ownership_and_additive_rules(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp)
-            for name in ('libfini.so','libc++_shared.so'):(root/name).write_bytes(elf())
-            output=root/'Fini.zip';publisher.package(output,{'arm64-v8a':root},False)
-            with zipfile.ZipFile(output) as z:
-                names=z.namelist();self.assertIn('app/src/main/java/Extensions/CRunFini.java',names)
-                self.assertIn('app/src/main/jniLibs/arm64-v8a/libfini.so',names)
-                self.assertFalse(any(n.endswith('build.gradle') or '/Runtime/' in n or '/Objects/' in n for n in names))
-                with zipfile.ZipFile(io.BytesIO(z.read('app/libs/Fini-JNI-rules.jar'))) as rules:self.assertIn('META-INF/proguard/Fini.pro',rules.namelist())
-    def test_shared_sources(self):
-        sources=set(publisher.source_files())
-        self.assertFalse([str(p) for p in sources if not p.is_file()])
-        for name in ('IniCore.h','IniStorage.h','Main.cpp','Runtime.cpp'):
-            self.assertIn(repo/'Extensions/Fini'/name,sources)
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.stages = {'arm64-v8a': self.root}
+        self.notices = {'licenses/OpenSSL.txt': b'OpenSSL', 'licenses/NDK-NOTICE.txt': b'NDK'}
+        self.output = self.root/'Fini.zip'
+        for lib in ('libfini.so', 'libofe_encryption.so', 'libc++_shared.so'):
+            (self.root/lib).write_bytes(elf())
+        self.runtime = publisher.encryption_runtime.publish(
+            self.stages, self.notices, self.root/'runtime.zip', include_sources=False)
 
-        for header in ('_DeLib/EventFiles.h', '_DeLib/FileAccess.h', 'iOS/Files/FusionFiles.h'):
-            self.assertIn(repo / 'Extensions' / header, sources)
+    def test_self_contained_development_package(self):
+        with patch.object(publisher, 'EXT', self.root), patch.object(
+                publisher, 'header_licenses', return_value={'licenses/SimpleIni.txt': b'license'}):
+            publisher.publish_android(self.stages, self.stages, self.notices, self.root, None)
+        folder = self.root/'Data/Runtime/Android'
+        self.assertEqual(list(folder.iterdir()), [folder/'Fini.zip'])
+        with zipfile.ZipFile(folder/'Fini.zip') as z:
+            names = z.namelist()
+            self.assertIn('app/src/main/java/Extensions/CRunFini.java', names)
+            self.assertFalse(any(n.endswith(('build.gradle', '.zip')) or '/Runtime/' in n
+                                 or '/Objects/' in n or n.startswith('source/') for n in names))
+            for name in ('libfini.so', 'libofe_encryption.so', 'libc++_shared.so'):
+                self.assertEqual(z.read('app/src/main/jniLibs/arm64-v8a/'+name), elf())
+            for name, data in self.notices.items():
+                self.assertEqual(z.read(name), data)
+            self.assertEqual(json.loads(z.read('Fini-manifest.json'))['bundled'], ['OFEEncryption/1'])
+            with zipfile.ZipFile(io.BytesIO(z.read('app/libs/Fini-JNI-rules.jar'))) as rules:
+                self.assertIn('META-INF/proguard/Fini.pro', rules.namelist())
+        with self.assertRaisesRegex(ValueError, 'Incomplete ABI'):
+            FiniRelease.check_android(folder/'Fini.zip')
 
-    def test_owned_ios_source_inventory_excludes_local_sdk_project(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);private=root/'iOS/Fini/SDK/Private.xcodeproj/project.pbxproj';private.parent.mkdir(parents=True);private.write_text('private export fixture')
-            with patch.object(publisher,'EXT',root):
-                self.assertNotIn(private,publisher.source_files())
+    def test_bad_shared_inputs_preserve_previous_output(self):
+        self.output.write_bytes(b'previous')
+        with zipfile.ZipFile(self.runtime) as z:
+            original = {name: z.read(name) for name in z.namelist()}
+        for case in ('abi', 'version', 'hash', 'missing_stl', 'unexpected', 'notice'):
+            with self.subTest(case=case):
+                files = original.copy()
+                metadata = 'OFEEncryption-manifest.json'
+                manifest = json.loads(files[metadata])
+                stl = 'app/src/main/jniLibs/arm64-v8a/libc++_shared.so'
+                if case == 'abi':
+                    manifest['abis'] = ['x86']
+                elif case == 'version':
+                    manifest['abiVersion'] = 2
+                elif case == 'hash':
+                    files[stl] += b'corrupt'
+                elif case == 'missing_stl':
+                    del files[stl]
+                elif case == 'unexpected':
+                    files['app/build.gradle'] = b'bad'
+                elif case == 'notice':
+                    del files['licenses/OpenSSL.txt']
+                    del manifest['sha256']['licenses/OpenSSL.txt']
+                files[metadata] = json.dumps(manifest).encode()
+                with zipfile.ZipFile(self.runtime, 'w') as z:
+                    for name, data in files.items():
+                        z.writestr(name, data)
+                with self.assertRaises(RuntimeError):
+                    publisher.package(self.output, self.stages, False, runtime=self.runtime)
+                self.assertEqual(self.output.read_bytes(), b'previous')
+
+    def test_manual_staging_is_idempotent(self):
+        (self.root/'app').mkdir()
+        for _ in range(2):
+            publisher.encryption_runtime.install_once(self.runtime, self.root)
+        self.assertCountEqual([p.name for p in (self.root/'app').rglob('*.so')],
+                              ['libofe_encryption.so', 'libc++_shared.so'])
 
     def test_invalid_architecture_alignment_and_atomic_failure(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -42,20 +98,6 @@ class PublisherTest(unittest.TestCase):
                 binary.write_bytes(data)
                 with self.assertRaises(RuntimeError):publisher.package(output,{'arm64-v8a':root},False)
                 self.assertEqual(output.read_bytes(),b'old output')
-    def test_run_only_stages_windows_before_mobile_publishing(self):
-        project = ET.parse(repo / 'Extensions/Fini/Fini.vcxproj')
-        target = project.find(".//{*}Target[@Name='StageFini']")
-        self.assertEqual(target.get('AfterTargets'), 'Build')
-        self.assertIn('DesignTimeBuild', target.get('Condition'))
-        self.assertNotIn('Debug Unicode', target.get('Condition'))
-
-        steps = [node.tag.split('}')[-1] for node in target]
-        self.assertEqual(steps, ['PropertyGroup', 'Copy', 'Copy', 'Exec'])
-        self.assertIn('ToInstall', target.find('{*}Copy').get('DestinationFolder'))
-        publish = target.find('{*}Exec')
-        self.assertEqual(publish.get('Condition'), "'$(Configuration)'=='Run_Only Unicode'")
-        self.assertIn('Fini.bat', publish.get('Command'))
-        self.assertIn('FusionRoot=', publish.get('EnvironmentVariables'))
 
     def test_prepare_only_does_not_publish(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -97,26 +139,10 @@ class PublisherTest(unittest.TestCase):
                 (root / name).write_bytes(elf())
 
             stages = {'arm64-v8a': root}
-            with patch.object(publisher, 'EXT', root), patch.object(publisher, 'source_files', return_value=[]):
+            with patch.object(publisher, 'EXT', root), patch.object(publisher, 'header_licenses', return_value={}):
                 with self.assertRaisesRegex(RuntimeError, 'Conflicting'):
-                    publisher.publish_android(stages, stages, {}, None, project)
+                    publisher.publish_android(stages, stages, self.notices, None, project)
 
             for path in (plugin, shared, release):
                 self.assertEqual(path.read_bytes(), b'previous')
             self.assertFalse(installed.with_name('libofe_encryption.so').exists())
-
-    def test_release_excludes_unverified_apple_packages(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            runtime = root / 'Fini/ToInstall/Files/Data/Runtime'
-            (runtime / 'iPhone').mkdir(parents=True)
-            stale = runtime / 'iPhone/Fini.ext'
-            stale.write_bytes(b'old')
-            with patch.object(publisher, 'EXT', root):
-                publisher.publish_release({runtime / 'Android/Fini.zip': b'new'})
-            with zipfile.ZipFile(root / 'Fini_Release.zip') as archive:
-                self.assertEqual(archive.namelist(), ['Data/Runtime/Android/Fini.zip'])
-                self.assertEqual(archive.read('Data/Runtime/Android/Fini.zip'), b'new')
-            self.assertEqual(stale.read_bytes(), b'old')
-
-if __name__=='__main__':unittest.main()

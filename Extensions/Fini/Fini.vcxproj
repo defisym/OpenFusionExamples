@@ -303,19 +303,24 @@
   <PropertyGroup Condition="'$(Configuration)'=='Run_Only Unicode'">
     <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
   </PropertyGroup>
+  <Target Name="BuildFiniEditor" DependsOnTargets="Build" Returns="$(TargetPath)" />
   <Target Name="StageFini" AfterTargets="Build"
-          Condition="'$(DesignTimeBuild)'!='true' And ('$(Configuration)'=='Release Unicode' Or '$(Configuration)'=='Run_Only Unicode')">
+          Condition="'$(DesignTimeBuild)'!='true' And '$(FiniNested)'!='true' And ('$(Configuration)'=='Release Unicode' Or '$(Configuration)'=='Run_Only Unicode')">
     <PropertyGroup>
       <_FiniDestination Condition="'$(Configuration)'=='Release Unicode'">Extensions\Unicode</_FiniDestination>
       <_FiniDestination Condition="'$(Configuration)'=='Run_Only Unicode'">Data\Runtime\Unicode</_FiniDestination>
       <_FiniRoot>$(FusionRoot)</_FiniRoot>
       <_FiniRoot Condition="'$(_FiniRoot)'==''">C:\Steam\steamapps\common\Clickteam Fusion 2.5</_FiniRoot>
     </PropertyGroup>
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ProjectDir)ToInstall\Files\$(_FiniDestination)" />
+    <MSBuild Condition="'$(Configuration)'=='Run_Only Unicode'" Projects="$(MSBuildProjectFullPath)"
+             Targets="BuildFiniEditor" Properties="Configuration=Release Unicode;Platform=$(Platform);FiniNested=true">
+      <Output TaskParameter="TargetOutputs" ItemName="_FiniEditor" />
+    </MSBuild>
+    <Copy Condition="'$(Configuration)'=='Release Unicode'" SourceFiles="$(TargetPath)" DestinationFolder="$(ProjectDir)ToInstall\Files\$(_FiniDestination)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(_FiniRoot)\$(_FiniDestination)"
-          Condition="Exists('$(_FiniRoot)\$(_FiniDestination)')" />
+          Condition="'$(Configuration)'=='Release Unicode' And Exists('$(_FiniRoot)\$(_FiniDestination)')" />
     <Exec Condition="'$(Configuration)'=='Run_Only Unicode'"
-          Command="&quot;$(ProjectDir)..\_Script\Fini.bat&quot;"
+          Command="&quot;$(ProjectDir)..\_Script\Fini.bat&quot; --run-only --editor &quot;@(_FiniEditor)&quot; --runtime &quot;$(TargetPath)&quot;"
           EnvironmentVariables="FusionRoot=$(_FiniRoot)" />
   </Target>
 </Project>

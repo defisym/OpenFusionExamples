@@ -1,0 +1,56 @@
+name: Fini Android
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fini-android.yml'
+      - 'Extensions/Fini/Ini*.h'
+      - 'Extensions/_DeLib/**'
+      - 'Extensions/_3rdLib/Base64.h'
+      - 'Extensions/_3rdLib/simpleini'
+      - 'Extensions/_Script/Fini.py'
+      - 'Extensions/_Script/FiniRelease.py'
+      - 'Extensions/_Script/PackageExtension.py'
+      - 'Extensions/_Script/NativeArtifacts.*'
+      - '.github/workflows/native-artifacts.yml'
+      - '.github/workflows/fini-package.yml'
+      - 'Extensions/_Script/Encryption/**'
+      - 'Extensions/_3rdLib/nlohmann'
+      - 'Extensions/Android_Gradle/**/Fini/**'
+      - 'Extensions/Android_Gradle/**/Encryption/**'
+      - 'Extensions/Android_Gradle/**/CRunFini.java'
+      - 'Extensions/Android_Gradle/app/src/main/java/_DeLib/**'
+      - 'Extensions/Android_Gradle/tests/fini/**'
+      - 'Extensions/_Script/AndroidNative.py'
+      - 'Extensions/_Script/FiniNativeTools.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publisher:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check Android toolchain and standalone packaging
+        run: |
+          unset ANDROID_NDK_HOME
+          python3 -m unittest discover -s Extensions/Android_Gradle/tests/fini -v
+  jni:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise the JNI adapter and all 35 ACEs
+        run: |
+          git submodule update --init --depth 1 Extensions/_3rdLib/simpleini Extensions/_3rdLib/nlohmann
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$RUNNER_TEMP/json.jar"
+          python3 Extensions/Android_Gradle/tests/fini/run.py --json "$RUNNER_TEMP/json.jar"
+  android:
+    uses: ./.github/workflows/fini-package.yml
+    with:
+      component: fini-android
