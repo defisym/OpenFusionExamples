@@ -28,7 +28,11 @@ def configure(bundle,common=None,target=None,minimum='17.0',dry_run=False):
     apps=[(key,obj) for key,obj in objects.items() if obj.get('isa')=='PBXNativeTarget' and obj.get('productType')=='com.apple.product-type.application' and (not target or obj.get('name')==target)]
     if len(apps)!=1:raise ValueError('Expected one App target; use --target')
     app_id,app=apps[0]
-    for sdk in ('iphoneos','iphonesimulator'):
+    exported = root/'Classes/Extensions/CRunFini.mm'
+    if exported.is_file():
+        if not (root/'OFEFini/Fini/IniStorage.h').is_file():
+            raise ValueError('Incomplete exported Fini core')
+    for sdk in (() if exported.is_file() else ('iphoneos','iphonesimulator')):
         native=root/f'libFini_{sdk}.a'
         if not native.is_file() or (native.read_bytes()[:8]!=b'!<arch>\n' and native.read_bytes()[:4] not in (b'\xca\xfe\xba\xbe',b'\xbe\xba\xfe\xca',b'\xca\xfe\xba\xbf',b'\xbf\xba\xfe\xca')):raise ValueError('Missing/invalid exported archive: '+str(native))
     destination=root/'Frameworks/OFEEncryption.xcframework';source=Path(common).resolve() if common else destination
@@ -62,6 +66,25 @@ def configure(bundle,common=None,target=None,minimum='17.0',dry_run=False):
         if key in objects and objects[key]!=obj:raise ValueError('Project identifier collision: '+key)
         if key not in objects:additions[key]=obj
         return key
+    if exported.is_file():
+        phases = [key for key, obj in objects.items() if obj.get('isa') == 'PBXSourcesBuildPhase']
+        found = False
+        for phase in phases:
+            for key in objects[phase].get('files', []):
+                entry = objects[key]
+                path_name = objects.get(entry.get('fileRef'), {}).get('path', '')
+                if Path(path_name).name == exported.name:
+                    found = True
+                    settings = dict(entry.get('settings', {}))
+                    settings['COMPILER_FLAGS'] = '-std=c++20 -fno-objc-arc -fexceptions -fobjc-exceptions'
+                    changes[key] = dict(entry, settings=settings)
+        if not found:
+            phase = next(key for key in app['buildPhases'] if key in phases)
+            unit = add('adapter-ref', dict(isa='PBXFileReference', lastKnownFileType='sourcecode.cpp.objcpp',
+                       path=exported.relative_to(root).as_posix(), sourceTree='SOURCE_ROOT'))
+            build = add('adapter-build', dict(isa='PBXBuildFile', fileRef=unit,
+                        settings={'COMPILER_FLAGS':'-std=c++20 -fno-objc-arc -fexceptions -fobjc-exceptions'}))
+            changes[phase] = dict(objects[phase], files=[*objects[phase].get('files', []), build])
     refs=[key for key,obj in objects.items() if obj.get('isa')=='PBXFileReference' and obj.get('path')=='Frameworks/OFEEncryption.xcframework']
     ref=refs[0] if refs else add('shared-ref',dict(isa='PBXFileReference',lastKnownFileType='wrapper.xcframework',path='Frameworks/OFEEncryption.xcframework',sourceTree='SOURCE_ROOT'))
     framework_phase=next((phase for phase in app['buildPhases'] if objects[phase]['isa']=='PBXFrameworksBuildPhase'),None)
@@ -100,6 +123,12 @@ def configure(bundle,common=None,target=None,minimum='17.0',dry_run=False):
     floor=max([minimum]+[objects[key]['buildSettings'].get('IPHONEOS_DEPLOYMENT_TARGET',minimum) for key in set(configs+project_configs)],key=version)
     for key in configs:
         obj=dict(objects[key]);settings=dict(obj['buildSettings'])
+        if exported.is_file():
+            paths = words(settings.get('HEADER_SEARCH_PATHS'))
+            for folder in ('$(inherited)', '$(SRCROOT)/OFEFini/_DeLib', '$(SRCROOT)/Classes/**'):
+                if folder not in paths:
+                    paths.append(folder)
+            settings['HEADER_SEARCH_PATHS'] = paths
         if key in app_configs:
             for sdk in ('iphoneos', 'iphonesimulator'):
                 name = f'OTHER_LDFLAGS[sdk={sdk}*]'
@@ -108,7 +137,11 @@ def configure(bundle,common=None,target=None,minimum='17.0',dry_run=False):
                 if base and not any(flags[i:i+len(base)] == base for i in range(len(flags)-len(base)+1)):
                     flags = base + flags
 
-                for flag in ('$(inherited)', f'-lFini_{sdk}', '-ObjC', '-lc++', '-lz'):
+                if exported.is_file():
+                    flags = [flag for flag in flags if flag != f'-lFini_{sdk}']
+                elif f'-lFini_{sdk}' not in flags:
+                    flags.append(f'-lFini_{sdk}')
+                for flag in ('$(inherited)', '-ObjC', '-lc++', '-lz'):
                     if flag not in flags:
                         flags.append(flag)
                 settings[name] = flags

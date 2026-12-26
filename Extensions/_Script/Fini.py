@@ -14,7 +14,7 @@ import apple_artifacts
 import FiniIOS
 ABIS=encryption_runtime.ABIS
 validate_elf=encryption_runtime.validate_elf
-OWNED_JAVA=['_DeLib/FileAccess.java','_DeLib/AndroidFiles.java','_DeLib/FusionInput.java','Extensions/CRunFini.java','_DeLib/FiniNative.java']
+OWNED_JAVA=['_DeLib/FusionStorage.java','_DeLib/FileAccess.java','_DeLib/AndroidFiles.java','_DeLib/FusionInput.java','Extensions/CRunFini.java','_DeLib/FiniNative.java']
 RULES='-keep class Extensions.CRunFini { *; }\n-keep class _DeLib.FiniNative { *; }\n'
 
 
@@ -147,6 +147,7 @@ def main():
     p.add_argument('--openssl-license',type=Path,help='OpenSSL distribution license if not stored under its prefix')
     p.add_argument('--cmake');p.add_argument('--ninja');p.add_argument('--abis',nargs='+',choices=ABIS,default=list(ABIS));p.add_argument('--fusion',type=Path)
     p.add_argument('--source-bundle',type=Path,help='Write a review source bundle; not an installable runtime')
+    p.add_argument('--run-only',action='store_true',help='Resolve all hosted components and publish the full release')
     p.add_argument('--ios-only',action='store_true',help='Package pulled Mac artifacts and archive/install without Android tools or Xcode')
     p.add_argument('--prepare-only',action='store_true',help='Discover/prepare SDK, NDK, CMake and Ninja without compiling or packaging')
     p.add_argument('--no-install-tools',action='store_true',help='Only use installed Android tools')
@@ -156,6 +157,12 @@ def main():
     fusion=a.fusion or Path(os.environ.get('FusionRoot',r'C:\Steam\steamapps\common\Clickteam Fusion 2.5'))
     if a.fusion and not fusion.is_dir() and not a.prepare_only:
         raise ValueError('Missing Fusion installation: ' + str(fusion))
+    if a.run_only:
+        if list(a.abis) != list(ABIS) or a.ios_only or a.prepare_only:
+            raise ValueError('RunOnly requires both platforms and all release ABIs')
+        from FiniRelease import release
+        release(fusion)
+        return
     if not fusion.is_dir():fusion=None
     if a.ios_only:
         sync_apple(fusion)

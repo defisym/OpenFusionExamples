@@ -57,3 +57,48 @@ def write(validated,output):
     decoded=module.read_extension(output.read_bytes())
     if any(decoded.get(name)!=data for name,data in payload.items()):raise ValueError('Fini .ext verification failed')
     return output
+
+
+def export_payload(common):
+    """Compile the unchanged header-only core and adapter with the exporter's SDK."""
+    framework = common/'OFEEncryption.xcframework'
+    info = plistlib.loads((framework/'Info.plist').read_bytes())
+    variants = {}
+    for entry in info['AvailableLibraries']:
+        variant = entry.get('SupportedPlatformVariant', 'device')
+        identifier = entry['LibraryIdentifier']
+        if (entry['SupportedPlatform'] != 'ios' or variant in variants
+                or not identifier or Path(identifier).name != identifier or identifier in ('.', '..')
+                or entry['LibraryPath'] != 'OFEEncryption.framework'):
+            raise ValueError('Invalid shared Apple framework')
+        variants[variant] = sorted(entry['SupportedArchitectures'])
+        folder = framework/identifier/entry['LibraryPath']
+        for name in ['OFEEncryption', 'Info.plist', 'Headers/CAPI.h', 'Modules/module.modulemap']:
+            if not (folder/name).is_file() or not (folder/name).stat().st_size:
+                raise ValueError('Missing shared runtime file: '+str(folder/name))
+        if (folder/'Headers/CAPI.h').read_bytes().replace(b'\r\n',b'\n') != (ROOT/'_DeLib/Encryption/CAPI.h').read_bytes().replace(b'\r\n',b'\n'):
+            raise ValueError('Stale encryption ABI header')
+    if variants != {'device':['arm64'], 'simulator':['arm64','x86_64']}:
+        raise ValueError('Incomplete Apple architecture set')
+    runtime = ROOT/'iOS/Fini/Runtime'
+    payload = {
+        'Classes/Extensions/CRunFini.h': (runtime/'CRunFini.h').read_bytes(),
+        'Classes/Extensions/CRunFini.m': b'#import "CRunFini.h"\n',
+        'Classes/Extensions/CRunFini.mm': b'#include "../../OFEFini/iOS/Fini/Runtime/CRunFini.mm"\n',
+        'configure_fini_export.py': (ROOT/'iOS/Fini/configure_export.py').read_bytes(),
+        'xcode_project.py': (ROOT/'iOS/Tools/xcode_project.py').read_bytes(),
+    }
+    headers = [
+        'iOS/Fini/Runtime/CRunFini.mm', 'iOS/Files/FusionFiles.h',
+        'Fini/IniCore.h', 'Fini/IniStorage.h', '_3rdLib/simpleini/SimpleIni.h', '_3rdLib/Base64.h',
+        '_DeLib/Encryption/CAPI.h', '_DeLib/EventFiles.h', '_DeLib/FileAccess.h',
+        '_DeLib/UnicodeConversion.h', '_DeLib/StrNum.h', '_DeLib/StringUtilities.h',
+        '_DeLib/StringTraits.h', '_DeLib/ArithmeticTraits.h',
+    ]
+    for name in headers:
+        payload['OFEFini/'+name] = (ROOT/name).read_bytes()
+    for path in framework.rglob('*'):
+        if path.is_file():
+            payload['Frameworks/'+path.relative_to(common).as_posix()] = path.read_bytes()
+    payload['Frameworks/Licenses/OpenSSL-LICENSE.txt'] = (common/'OpenSSL-LICENSE.txt').read_bytes()
+    return payload

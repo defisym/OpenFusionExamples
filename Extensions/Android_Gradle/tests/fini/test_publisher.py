@@ -50,7 +50,9 @@ class PublisherTest(unittest.TestCase):
         self.assertNotIn('Debug Unicode', target.get('Condition'))
 
         steps = [node.tag.split('}')[-1] for node in target]
-        self.assertEqual(steps, ['PropertyGroup', 'Copy', 'Copy', 'Exec'])
+        self.assertEqual(steps, ['PropertyGroup', 'MSBuild', 'Copy', 'Copy', 'Exec'])
+        self.assertIn('Configuration=Release Unicode', target.find('{*}MSBuild').get('Properties'))
+        self.assertIn('--run-only', target.find('{*}Exec').get('Command'))
         self.assertIn('ToInstall', target.find('{*}Copy').get('DestinationFolder'))
         publish = target.find('{*}Exec')
         self.assertEqual(publish.get('Condition'), "'$(Configuration)'=='Run_Only Unicode'")
