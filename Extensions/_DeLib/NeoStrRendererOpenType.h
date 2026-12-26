@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NeoStrAdapter.h"
+#include "NeoStrFontFiles.h"
 #include "NeoStrRenderer.h"
 #include "NeoStrHarfBuzzBatch.h"
 
@@ -13,6 +14,8 @@ class NeoStrRendererOpenType final : public NeoStrRenderer {
         Font font;
         int weight;
         bool italic, variable;
+        std::u32string fullName;
+        std::vector<std::u32string> aliases;
         int activeWeight = 0;
         bool activeItalic = false;
         hb_position_t ascent = 0, descent = 0, spacing = 0;
@@ -51,6 +54,25 @@ class NeoStrRendererOpenType final : public NeoStrRenderer {
     bool active = false;
     bool animating = false;
 
+    static std::vector<std::u32string> Names(hb_face_t* face, hb_ot_name_id_t id) {
+        unsigned count = 0;
+        const auto* entries = hb_ot_name_list_names(face, &count);
+        std::vector<std::u32string> result;
+        for (unsigned i = 0; i < count; ++i) {
+            if (entries[i].name_id != id) continue;
+            const auto language = entries[i].language;
+            unsigned length = hb_ot_name_get_utf32(face, id, language, nullptr, nullptr);
+            if (!length) continue;
+            ++length; // HarfBuzz writes a terminator.
+            std::vector<std::uint32_t> text(length);
+            hb_ot_name_get_utf32(face, id, language, &length, text.data());
+            std::u32string name(text.begin(), text.begin() + length);
+            if (std::find(result.begin(), result.end(), name) == result.end())
+                result.push_back(std::move(name));
+        }
+        return result;
+    }
+
     // Resolve by family first, then prefer the closest real style. Fallback
     // families keep registration order. Never rewrite the core's code points.
     Selection Select(char32_t ch, const NeoStrFontStyle& style) {
@@ -62,7 +84,9 @@ class NeoStrRendererOpenType final : public NeoStrRenderer {
         int distance = 0;
         auto find = [&](char32_t point) {
             for (auto& candidate : fonts) {
-                const bool named = candidate.family == style.face;
+                const bool named = candidate.family == style.face
+                    || (!style.face.empty() && candidate.fullName == style.face)
+                    || std::find(candidate.aliases.begin(), candidate.aliases.end(), style.face) != candidate.aliases.end();
                 if (best && !named && best->family != candidate.family) continue;
                 const int score = (named ? 0 : 2000) + (candidate.italic == style.italic ? 0 : 1000)
                     + (candidate.variable ? 0 : std::abs(weight - candidate.weight));
@@ -115,6 +139,47 @@ public:
         if (!bytes || index >= hb_face_count(bytes)) return false;
         std::unique_ptr<hb_face_t, decltype(&hb_face_destroy)> face(hb_face_create(bytes, index), hb_face_destroy);
         return AddFace(std::move(family), face.get(), weight, italic);
+    }
+
+    // Use the same path for a single file, a directory and decrypted blobs.
+    // Face count is independent of the number of files in a collection.
+    size_t AddFonts(hb_blob_t* bytes) {
+        if (active || !bytes) return 0;
+        const auto before = fonts.size();
+        const auto count = hb_face_count(bytes);
+        for (unsigned i = 0; i < count; ++i) {
+            std::unique_ptr<hb_face_t, decltype(&hb_face_destroy)> face(hb_face_create(bytes, i), hb_face_destroy);
+            auto families = Names(face.get(), HB_OT_NAME_ID_FONT_FAMILY);
+            if (families.empty()) families = Names(face.get(), HB_OT_NAME_ID_TYPOGRAPHIC_FAMILY);
+            if (families.empty()) continue;
+            auto names = Names(face.get(), HB_OT_NAME_ID_FULL_NAME);
+            if (names.empty()) {
+                const auto styles = Names(face.get(), HB_OT_NAME_ID_FONT_SUBFAMILY);
+                names.push_back(families.front() + U" " + (styles.empty() ? U"" : styles.front()));
+            }
+            if (std::any_of(fonts.begin(), fonts.end(), [&](const Face& f) { return f.fullName == names.front(); }))
+                continue;
+            if (!AddFace(std::move(families.front()), face.get())) continue;
+            auto& added = fonts.back();
+            added.fullName = std::move(names.front());
+            families.erase(families.begin());
+            added.aliases = std::move(families);
+            const auto weight = hb_style_get_value(added.font.get(), HB_STYLE_TAG_WEIGHT);
+            added.weight = weight > 0 ? int(std::clamp(weight, 1.f, 1000.f)) : 400;
+            added.italic = hb_style_get_value(added.font.get(), HB_STYLE_TAG_ITALIC) > 0;
+        }
+        return fonts.size() - before;
+    }
+
+    size_t AddFonts(const std::filesystem::path& input) {
+        size_t added = 0;
+        for (const auto& file : NeoStrFontFiles(input)) {
+            const auto path = file.u8string();
+            std::unique_ptr<hb_blob_t, decltype(&hb_blob_destroy)> blob(
+                hb_blob_create_from_file_or_fail(reinterpret_cast<const char*>(path.c_str())), hb_blob_destroy);
+            added += AddFonts(blob.get());
+        }
+        return added;
     }
 
     CharSize Measure(char32_t ch, const NeoStrFontStyle& style) override { return Select(ch, style).size; }

@@ -5,6 +5,8 @@
 
 #define Check(test) do { if (!(test)) { std::fprintf(stderr, "OpenType test failed at line %d\n", __LINE__); std::abort(); } } while (0)
 
+#include "NeoStrFontFolder.h"
+
 struct Target : NeoStrFrameSink<NeoStrHarfBuzzBatch>, NeoStrAdapter {
     std::string events;
     std::u32string points;
@@ -35,6 +37,30 @@ struct Target : NeoStrFrameSink<NeoStrHarfBuzzBatch>, NeoStrAdapter {
 int main(int argc, char** argv) {
     Check(argc == 3);
     Target target;
+    {
+        NeoStrFontFolder folder(argv[1]);
+        const auto& dir = folder.path;
+        Check(NeoStrFontFiles(dir).size() == 4 && NeoStrFontFiles(dir, true).size() == 5);
+        Check(NeoStrFontFiles(dir / "missing").empty() && NeoStrFontFiles({}).empty());
+        NeoStrRendererOpenType files(target);
+        Check(files.AddFonts(dir) == 1 && files.AddFonts(dir) == 0);
+        Check(files.Measure(U'A', {U"Arial", -32}).width > 0);
+        NeoStrRendererOpenType single(target);
+        Check(single.AddFonts(dir / "other.dat") == 1);
+        const auto fonts = std::filesystem::path(argv[1]).parent_path();
+        if (std::filesystem::exists(fonts / "arialbd.ttf")) {
+            Check(std::filesystem::copy_file(fonts / "arialbd.ttf", dir / "bold.ttf"));
+            Check(files.AddFonts(dir) == 1 && files.AddFonts(dir) == 0);
+        }
+        if (std::filesystem::exists(fonts / "msyh.ttc")) {
+            Check(files.AddFonts(fonts / "msyh.ttc") > 1);
+            Check(files.AddFonts(fonts / "msyh.ttc") == 0);
+            const auto zh = files.Measure(U'W', {U"微软雅黑", -40});
+            const auto en = files.Measure(U'W', {U"Microsoft YaHei", -40});
+            Check(zh.width == en.width && zh.height == en.height);
+            Check(zh.height != files.Measure(U'W', {U"Arial", -40}).height);
+        }
+    }
     NeoStrRendererOpenType renderer(target);
     Check(!renderer.Begin(40, 40));
     auto* latin = hb_blob_create_from_file_or_fail(argv[1]);
