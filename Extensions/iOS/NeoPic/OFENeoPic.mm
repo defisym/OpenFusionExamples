@@ -26,8 +26,8 @@ NSArray<NSURL*>* Locations(NSString* path) {
     if ([path hasPrefix:@"asset://"])
         return @[[bundle URLByAppendingPathComponent:[path substringFromIndex:8]]];
     NSMutableArray* urls = [NSMutableArray array];
-    for (NSNumber* dir in @[@(NSDocumentDirectory),@(NSCachesDirectory),@(NSApplicationSupportDirectory)]) {
-        NSURL* root = [[NSFileManager.defaultManager URLsForDirectory:dir.unsignedIntegerValue
+    for (NSSearchPathDirectory dir : {NSDocumentDirectory, NSCachesDirectory, NSApplicationSupportDirectory}) {
+        NSURL* root = [[NSFileManager.defaultManager URLsForDirectory:dir
                                                            inDomains:NSUserDomainMask] firstObject];
         if (root) [urls addObject:[root URLByAppendingPathComponent:path]];
     }
