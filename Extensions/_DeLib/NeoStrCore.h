@@ -1005,11 +1005,12 @@ public:
         return true;
     }
 
+    long StartY() const { return startY; }
+
 protected:
     bool HasText() const { return bTextValid; }
     int BorderX() const { return borderOffsetX; }
     int BorderY() const { return borderOffsetY; }
-    long StartY() const { return startY; }
 
     // Nested remarks reuse the same renderer and never start or submit a frame.
     void RenderInto(const NeoStrRect* pRc, RenderOptions& opt) {

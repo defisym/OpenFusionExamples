@@ -143,14 +143,19 @@ public:
 
     // Use the same path for a single file, a directory and decrypted blobs.
     // Face count is independent of the number of files in a collection.
+    static std::vector<std::u32string> FamilyNames(hb_face_t* face) {
+        auto families = Names(face, HB_OT_NAME_ID_FONT_FAMILY);
+        if (families.empty()) families = Names(face, HB_OT_NAME_ID_TYPOGRAPHIC_FAMILY);
+        return families;
+    }
+
     size_t AddFonts(hb_blob_t* bytes) {
         if (active || !bytes) return 0;
         const auto before = fonts.size();
         const auto count = hb_face_count(bytes);
         for (unsigned i = 0; i < count; ++i) {
             std::unique_ptr<hb_face_t, decltype(&hb_face_destroy)> face(hb_face_create(bytes, i), hb_face_destroy);
-            auto families = Names(face.get(), HB_OT_NAME_ID_FONT_FAMILY);
-            if (families.empty()) families = Names(face.get(), HB_OT_NAME_ID_TYPOGRAPHIC_FAMILY);
+            auto families = FamilyNames(face.get());
             if (families.empty()) continue;
             auto names = Names(face.get(), HB_OT_NAME_ID_FULL_NAME);
             if (names.empty()) {
