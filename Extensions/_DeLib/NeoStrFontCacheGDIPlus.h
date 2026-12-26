@@ -15,6 +15,12 @@ struct NeoStrFontInfoGDIPlus :public NeoStrFontInfo {
 };
 
 struct NeoStrFontCacheGDIPlus :public NeoStrFontCache {
+    // Keep the original Windows metrics by default. Each cache has one
+    // measurement policy so a font key cannot mix results from both engines.
+    enum class Measurement { GDI, GDIPlus };
+    const Measurement measurement;
+    NeoStrFontCacheGDIPlus(Measurement mode = Measurement::GDI) : measurement(mode) {}
+
     using LogFontHash = size_t;
     using FontCache = std::map<LogFontHash, Font*>;
 
@@ -41,6 +47,7 @@ struct NeoStrFontCacheGDIPlus :public NeoStrFontCache {
          const LOGFONT& logFont);
     const CharSizeCacheItem& GetCharSizeCacheItem(const LOGFONT& logFont);
 
+    static CharSize MeasureGDIPlus(wchar_t ch, Font& font, CharSizeCacheItem& item);
     static int GetFontStyle(const LOGFONT& logFont);
     static CharSize GetCharSizeRaw(const wchar_t wChar, const HDC hdc);
     static size_t LogFontHasher(const LOGFONT& logFont);
@@ -52,6 +59,9 @@ struct CharSizeCacheItem {
     HFONT hFont = nullptr;
     TEXTMETRIC tm = { 0 };
 
+    // GDI+ needs a graphics context, but no screen DC or GDI font.
+    std::unique_ptr<Bitmap> measureBitmap;
+    std::unique_ptr<Graphics> measureGraphics;
     NeoStrFontCache::CharSizeCache cache;
 
     CharSizeCacheItem() {};
@@ -68,7 +78,9 @@ struct CharSizeCacheItem {
         GetTextMetrics(hdc, &tm);
     }
 
+    explicit CharSizeCacheItem(Font& font);
     ~CharSizeCacheItem() {
+        if (!hdc) return;
         SelectObject(hdc, hOldObj);
         ReleaseDC(nullptr, hdc);
         DeleteObject(hFont);

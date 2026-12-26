@@ -60,9 +60,43 @@ static void RenderCase(GlobalData& data, const wchar_t* raw, const wchar_t* expe
         bounds.totalHeight, pixels, hash);
 }
 
+static void CompareMeasurements(NeoStrFontCacheGDIPlus& gdi) {
+    NeoStrFontCacheGDIPlus plus(NeoStrFontCacheGDIPlus::Measurement::GDIPlus);
+    plus.Alloc();
+    long maxWidth = 0, maxHeight = 0, count = 0, widthSum = 0, heightSum = 0;
+    for (auto name : {L"Arial", L"Times New Roman", L"Consolas", L"Microsoft YaHei"}) {
+        for (int height : {14, 24, 36}) {
+            for (int weight : {FW_NORMAL, FW_BOLD}) {
+                auto font = TestFont();
+                wcscpy_s(font.lfFaceName, name);
+                font.lfHeight = -height;
+                font.lfWeight = weight;
+                for (const auto ch : std::wstring_view(L" AaWim0!.9")) {
+                    const auto a = gdi.GetCharSizeWithCache(ch, font);
+                    const auto b = plus.GetCharSizeWithCache(ch, font);
+                    Check(b.width > 0 && b.height > 0);
+                    const long dw = std::abs(a.width - b.width);
+                    const long dh = std::abs(a.height - b.height);
+                    widthSum += dw;
+                    heightSum += dh;
+                    maxWidth = (std::max)(maxWidth, dw);
+                    maxHeight = (std::max)(maxHeight, dh);
+                    ++count;
+                }
+                Check(plus.GetCharSizeWithCache(L'\n', font).width == 0);
+                Check(!plus.GetCharSizeCacheItem(font).hdc);
+            }
+        }
+    }
+    fprintf(stderr, "%ld samples, mean absolute width/height delta %.3f/%.3f px, max %ld/%ld px\n",
+        count, double(widthSum) / count, double(heightSum) / count, maxWidth, maxHeight);
+    plus.Release();
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
     GlobalData data;
+    CompareMeasurements(data.fontCache);
     RenderCase(data, L"A[B]B[I]C[/I]D[/B]E", L"ABCDE");
     RenderCase(data, L"[F=Times New Roman][Size=18]W[S=+3]i[/S][!]M", L"WiM");
     RenderCase(data, L"[Color=#80402010]A[C=255,0,0]B[/C]C[!]D", L"ABCD");

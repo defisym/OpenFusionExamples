@@ -28,6 +28,9 @@ void NeoStrFontCacheGDIPlus::Alloc() {
 void NeoStrFontCacheGDIPlus::Release() {
     NeoStrFontCache::Release();
 
+    if (pFontCache) {
+        for (const auto& [key, font] : *pFontCache) delete font;
+    }
     delete pFontCache;
     pFontCache = nullptr;
 
@@ -156,7 +159,9 @@ CharSize NeoStrFontCacheGDIPlus::GetCharSizeWithCache(const wchar_t wChar, const
             return charIt->second;
         }
         else {
-            const auto sz = GetCharSizeRaw(wChar, cacheSecond.hdc);
+            const auto sz = measurement == Measurement::GDI
+                ? GetCharSizeRaw(wChar, cacheSecond.hdc)
+                : MeasureGDIPlus(wChar, *GetFontPointerWithCache(logFont), cacheSecond);
             charCache[wChar] = sz;
 
             return sz;
@@ -168,7 +173,11 @@ CharSize NeoStrFontCacheGDIPlus::GetCharSizeWithCache(const wchar_t wChar, const
 
         objectCounter.UpdateObjectCount();
 #endif
-        pCharSzCacheWithFont->emplace(logFontHash, logFont);
+        if (measurement == Measurement::GDI) {
+            pCharSzCacheWithFont->try_emplace(logFontHash, logFont);
+        } else {
+            pCharSzCacheWithFont->try_emplace(logFontHash, *GetFontPointerWithCache(logFont));
+        }
 
 #ifdef COUNT_GDI_OBJECT
         const auto count = objectCounter.objectCount;
@@ -193,6 +202,43 @@ const CharSizeCacheItem& NeoStrFontCacheGDIPlus::GetCharSizeCacheItem(const LOGF
     const auto charSz = GetCharSizeWithCache(DEFAULT_CHARACTER, logFont);
 
     return GetCharSizeCacheItem(logFont);
+}
+
+// Adapted from GDI+Measure (cad70a57). The typographic metrics use the
+// actual family and style, including private fonts and synthetic styles.
+CharSizeCacheItem::CharSizeCacheItem(Font& font)
+    : measureBitmap(std::make_unique<Bitmap>(1, 1, PixelFormat32bppARGB)),
+      measureGraphics(std::make_unique<Graphics>(measureBitmap.get())) {
+    FontFamily family;
+    if (font.GetFamily(&family) != Gdiplus::Ok) return;
+    const auto style = font.GetStyle() & (Gdiplus::FontStyleBold | Gdiplus::FontStyleItalic);
+    const auto em = family.GetEmHeight(style);
+    if (!em) return;
+    const double scale = static_cast<double>(font.GetSize()) / em;
+    tm.tmAscent = std::lround(scale * family.GetCellAscent(style));
+    tm.tmDescent = std::lround(scale * family.GetCellDescent(style));
+    tm.tmHeight = tm.tmAscent + tm.tmDescent;
+    const auto spacing = std::lround(scale * family.GetLineSpacing(style));
+    tm.tmExternalLeading = (std::max)(0L, spacing - tm.tmHeight);
+}
+
+CharSize NeoStrFontCacheGDIPlus::MeasureGDIPlus(wchar_t ch, Font& font, CharSizeCacheItem& item) {
+    CharSize size{0, item.tm.tmHeight};
+    if (!ch || ch == L'\r' || ch == L'\n') return size;
+
+    StringFormat format(StringFormat::GenericTypographic());
+    format.SetFormatFlags(format.GetFormatFlags() | Gdiplus::StringFormatFlagsMeasureTrailingSpaces);
+    Gdiplus::CharacterRange range(0, 1);
+    format.SetMeasurableCharacterRanges(1, &range);
+    Gdiplus::Region region;
+    const RectF layout(0, 0, 65535, 65535);
+    RectF bounds;
+    auto& graphics = *item.measureGraphics;
+    if (graphics.MeasureCharacterRanges(&ch, 1, &font, layout, &format, 1, &region) == Gdiplus::Ok
+        && region.GetBounds(&bounds, &graphics) == Gdiplus::Ok) {
+        size.width = std::lround(bounds.Width);
+    }
+    return size;
 }
 
 int NeoStrFontCacheGDIPlus::GetFontStyle(const LOGFONT& logFont) {
