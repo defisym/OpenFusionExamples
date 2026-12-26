@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NeoStrAdapter.h"
+#include "UnicodeConversion.h"
 #include <map>
 #include <tuple>
 #include <functional>
@@ -13,6 +14,7 @@
 // consumes pixel rows, never a graphics object from the font library.
 class NeoStrAdapterFusion final : public NeoStrAdapter {
 public:
+    using ControlParams = std::vector<std::wstring_view>;
     using IConLib = std::map<DWORD, LPSURFACE>;
     using IConParamParser = std::function<DWORD(ControlParams&, IConLib&)>;
 
@@ -161,9 +163,14 @@ public:
         if (ownedIcons) icons->UpdateICon(object, parser);
     }
 
-    std::uint32_t ResolveIcon(ControlParams& params) override {
+    std::uint32_t ResolveIcon(NeoStrAdapter::ControlParams& params) override {
         if (!icons->pIConObject || !icons->iconParamParser) return FORMAT_INVALID_ICON;
-        return icons->iconParamParser(params, *icons->pIConLib);
+        std::vector<std::wstring> storage;
+        storage.reserve(params.size());
+        ControlParams native;
+        native.reserve(params.size());
+        for (auto param : params) native.emplace_back(storage.emplace_back(utf32_to_wide(param)));
+        return icons->iconParamParser(native, *icons->pIConLib);
     }
 
     inline void SetHWA(const int driver, const bool preMulAlpha) {

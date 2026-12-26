@@ -973,24 +973,12 @@ public:
         using TagCallback = std::function<void(const std::u32string&, const std::vector<std::u32string>&)>;
 
     public:
-        // only index lager than this will be triggered
-        size_t tagCallbackIndex = static_cast<size_t>(-1);
+        // Raw code point threshold. Zero enables all callbacks.
+        size_t tagCallbackPoint = static_cast<size_t>(-1);
         TagCallback tagCallback = nullptr;
 
         inline void UpdateTagCallback(const TagCallback& tagCallback) {
             this->tagCallback = tagCallback;
-        }
-
-        // update to current raw text length
-        inline bool UpdateTagCallbackIndex(const NeoStrCore* pNeoStr) {
-            if (pNeoStr == nullptr) { return false; }
-
-            const auto length = pNeoStr->GetRawText().size();
-            const size_t rawTextLen = length ? length - 1 : 0;
-            const bool bChanged = this->tagCallbackIndex != rawTextLen;
-            this->tagCallbackIndex = rawTextLen;
-
-            return bChanged;
         }
     };
 
@@ -1029,7 +1017,7 @@ protected:
         GetTriggerRect();
         if (opt.tagCallback) {
             for (const auto& tag : tagFormat) {
-                if (!opt.tagCallbackIndex || tag.rawStart > opt.tagCallbackIndex)
+                if (!opt.tagCallbackPoint || tag.rawStart > opt.tagCallbackPoint)
                     opt.tagCallback(tag.callbackName, tag.callbackParams);
             }
         }

@@ -8,6 +8,8 @@
 #undef fpFont
 
 #include "NeoStrCore.h"
+#include "UnicodeConversion.h"
+#include <optional>
 #include "NeoStrRendererGDIPlus.h"
 #include "NeoStrAdapterFusion.h"
 
@@ -22,11 +24,15 @@ struct NeoStrWindows {
 
 class NeoStr : private NeoStrWindows, public NeoStrCore {
     bool frameReady = false;
+    std::wstring nativeRaw, nativeText;
+    std::optional<std::wstring> legacyPrefix;
+    UnicodeIndexMap rawUnits, textUnits;
 
     static NeoStrRect Bounds(const RECT& rect) {
         return {rect.left, rect.top, rect.right, rect.bottom};
     }
 public:
+    using ControlParams = NeoStrAdapterFusion::ControlParams;
     using IConData = NeoStrAdapterFusion::IConData;
     using IConLib = NeoStrAdapterFusion::IConLib;
     using IConParamParser = NeoStrAdapterFusion::IConParamParser;
@@ -42,6 +48,54 @@ public:
         : NeoStrWindows(font, context, cache, icons),
           NeoStrCore(glyphs, fusion, *glyphs.Cache()->pWordBreakCache,
               glyphs.InitialStyle(), GetDWORD(GetColor(color, false)), flags, definitions) {}
+
+    bool DefineFormat(std::wstring_view expression) {
+        return NeoStrCore::DefineFormat(to_utf32_string(expression));
+    }
+
+    // Fusion uses UTF-16 offsets in both the original and the filtered text.
+    void GetFormat(const wchar_t* input, size_t flags = FORMAT_IGNORE_DEFAULTFLAG,
+        bool forced = false, size_t operation = 0, size_t limit = 0) {
+        const std::wstring_view text = input ? input : L"";
+        const bool changed = rawUnits.offsets.empty() || text != nativeRaw;
+        std::u32string decoded;
+        if (changed) {
+            nativeRaw.assign(text);
+            decoded = to_utf32_string(nativeRaw, &rawUnits);
+        }
+        legacyPrefix.reset();
+        const auto points = changed ? std::u32string_view(decoded) : NeoStrCore::GetRawText();
+        if (NeoStrCore::GetFormat(points, flags, forced || changed)) {
+            nativeText = utf32_to_wide(NeoStrCore::GetText(), &textUnits);
+        }
+        // Preserve the original prefix operation for callers using its exception API.
+        if ((operation & FORMAT_OPERATION_GetRawStringByFilteredStringLength) && limit <= nativeText.size()) {
+            legacyPrefix.emplace(RawPrefix(limit));
+            throw NeoStrFormatException("Get Raw String By Filtered String Length",
+                FORMAT_OPERATION_GetRawStringByFilteredStringLength);
+        }
+    }
+
+    std::wstring_view RawPrefix(size_t filteredUnits) const {
+        const auto points = textUnits.prefixLength(filteredUnits);
+        const auto end = rawUnits.sourceOffset(RawPrefixEnd(points));
+        return std::wstring_view(nativeRaw).substr(0, end);
+    }
+
+    const wchar_t* GetRawText() const { return legacyPrefix ? legacyPrefix->c_str() : nativeRaw.c_str(); }
+    const wchar_t* GetText() const { return nativeText.c_str(); }
+
+    size_t SourceOffset(size_t filteredPoint) const {
+        return rawUnits.sourceOffset(RawIndex(filteredPoint));
+    }
+
+    CharPos GetCharPos(size_t unit) const {
+        return NeoStrCore::GetCharPos(textUnits.codePointAt(unit));
+    }
+
+    size_t OverlapTrigger(int x, int y, const wchar_t* name = nullptr) {
+        return NeoStrCore::OverlapTrigger(x, y, name ? to_utf32_string(name).c_str() : nullptr);
+    }
 
     static Color GetColor(std::wstring_view hex) {
         return Color(_h2d(hex.data(), hex.size()));
@@ -88,6 +142,28 @@ public:
     struct RenderOptions : NeoStrCore::RenderOptions {
         using GraphicCallback = std::function<Graphics*()>;
         GraphicCallback graphicCallback;
+        size_t tagCallbackIndex = static_cast<size_t>(-1);
+
+        bool UpdateTagCallbackIndex(const NeoStr* text) {
+            if (!text) return false;
+            const auto length = text->nativeRaw.size();
+            const auto index = length ? length - 1 : 0;
+            return std::exchange(tagCallbackIndex, index) != index;
+        }
+
+        using NativeTagCallback = std::function<void(const std::wstring&, const std::vector<std::wstring>&)>;
+        void UpdateTagCallback(const NativeTagCallback& callback) {
+            if (!callback) {
+                NeoStrCore::RenderOptions::UpdateTagCallback(nullptr);
+                return;
+            }
+            NeoStrCore::RenderOptions::UpdateTagCallback([callback](const auto& name, const auto& args) {
+                std::vector<std::wstring> native;
+                native.reserve(args.size());
+                for (const auto& arg : args) native.push_back(utf32_to_wide(arg));
+                callback(utf32_to_wide(name), native);
+            });
+        }
 
         void UpdateRenderCallback(const PositionCallback& position, const GraphicCallback& graphic) {
             positionCallback = position;
@@ -103,6 +179,7 @@ public:
     void RenderPerChar(LPRECT rect, RenderOptions& options) {
         const auto bounds = Bounds(*rect);
         if (!HasText()) return;
+        options.tagCallbackPoint = rawUnits.codePointAt(options.tagCallbackIndex);
         auto* target = options.graphicCallback ? options.graphicCallback() : nullptr;
         if (!target) {
             frameReady = NeoStrCore::RenderPerChar(&bounds, options);

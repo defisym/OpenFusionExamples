@@ -44,7 +44,7 @@ static void RenderCase(GlobalData& data, const wchar_t* raw, const wchar_t* expe
     if (wcsstr(raw, L"[Trigger=test")) {
         const auto pos = text.GetCharPos(0);
         Check(text.OverlapTrigger(pos.x + 1, pos.y + 1, L"test") == 0);
-        Check(text.GetCurrentTrigger(0).content == L"a,b");
+        Check(text.GetCurrentTrigger(0).content == U"a,b");
     }
     unsigned hash = 2166136261u;
     int pixels = 0;
@@ -240,6 +240,84 @@ static void CheckFormatAction(HMODULE module, GlobalData& data) {
     NeoStr other(TestFont(), 0, 0, &data.ctx, &data.fontCache);
     other.GetFormat(input, 0);
     Check(std::wstring_view(other.GetText()) == input);
+
+    input = L"\U0001f680=[B]";
+    define(&object, 0, 0);
+    input = L"[\U0001f680]A\U0001f600[/\U0001f680]Z";
+    expressions[EXP_EXPRESSION_GFS](&object, 0);
+    Check(result == L"A\U0001f600Z");
+    for (const long count : {2, 3}) {
+        prefixLength = count;
+        expressions[EXP_EXPRESSION_GRSBFSL](&object, 0);
+        Check(result == L"[\U0001f680]A\U0001f600");
+    }
+    prefixLength = 4;
+    expressions[EXP_EXPRESSION_GRSBFSL](&object, 0);
+    Check(result == input);
+    input = L"\\[\U0001f600Z";
+    prefixLength = 1;
+    expressions[EXP_EXPRESSION_GRSBFSL](&object, 0);
+    Check(result == L"\\[");
+}
+
+static void CheckUnicode(GlobalData& data) {
+    NeoStr text(TestFont(), 0, 0, &data.ctx, &data.fontCache);
+    const std::wstring raw = L"A[B]\U0001f600[/B]\U00020000[Tag=\U0001f680,\U00020000]Z";
+    text.GetFormat(raw.c_str());
+    Check(std::wstring_view(text.GetText()) == L"A\U0001f600\U00020000Z");
+    Check(text.SourceOffset(0) == 0 && text.SourceOffset(1) == 4 && text.SourceOffset(2) == 10);
+    Check(text.SourceOffset(3) == raw.find(L'Z') && text.SourceOffset(4) == raw.size());
+    Check(text.SourceOffset(5) == std::wstring::npos);
+    Check(text.RawPrefix(0).empty() && text.RawPrefix(2) == L"A[B]\U0001f600");
+    Check(text.RawPrefix(3) == text.RawPrefix(2) && text.RawPrefix(999) == raw);
+    RECT rc{0, 0, 320, 160};
+    text.CalculateRange(&rc);
+    Bitmap bitmap(320, 160, PixelFormat32bppARGB);
+    Graphics canvas(&bitmap);
+    NeoStr::RenderOptions options;
+    options.UpdateRenderCallback(nullptr, [&] { return &canvas; });
+    int tags = 0;
+    options.UpdateTagCallback([&](const auto& name, const auto& args) {
+        Check(name == L"\U0001f680" && args.size() == 1 && args[0] == L"\U00020000");
+        ++tags;
+    });
+    options.tagCallbackIndex = raw.find(L"[Tag") - 1;
+    text.RenderPerChar(&rc, options);
+    Check(tags == 1 && options.textLen == 4);
+    Check(text.GetCharPos(1).x == text.GetCharPos(2).x && text.GetCharPos(1).x >= 0);
+    Check(text.GetCharPos(3).x == text.GetCharPos(4).x && text.GetCharPos(3).x >= 0);
+    Check(text.GetCharPos(5).x >= 0 && text.GetCharPos(6).x == -1);
+    options.UpdateTagCallbackIndex(&text);
+    text.RenderPerChar(&rc, options);
+    Check(tags == 1);
+
+    text.GetFormat(L"[Trigger=\U0001f680,\U00020000]\U0001f600[/Trigger]!");
+    text.CalculateRange(&rc);
+    text.RenderPerChar(&rc, options);
+    const auto pos = text.GetCharPos(0);
+    Check(text.OverlapTrigger(pos.x + 1, pos.y + 1, L"\U0001f680") == 0);
+    Check(utf32_to_wide(text.GetCurrentTrigger(0).content) == L"\U00020000");
+
+    bool called = false;
+    text.LinkObject(reinterpret_cast<LPRO>(&text), [&](auto& params, auto&) -> DWORD {
+        Check(params.size() == 2 && params[0] == L"\U0001f680" && params[1] == L"\U00020000");
+        called = true;
+        return FORMAT_INVALID_ICON;
+    });
+    text.GetFormat(L"[ICon=\U00020000,\U0001f680]Z");
+    Check(called && text.SourceOffset(1) == std::wstring_view(text.GetRawText()).find(L'Z'));
+
+    // Two code points with the same low 16 bits must use different cache entries.
+    NeoStrFontCacheGDIPlus plus(NeoStrFontCacheGDIPlus::Measurement::GDIPlus);
+    plus.Alloc();
+    for (auto* cache : {&data.fontCache, &plus}) {
+        const auto font = TestFont();
+        cache->GetCharSizeWithCache(U'\U0001f600', font);
+        cache->GetCharSizeWithCache(U'\uf600', font);
+        const auto& entries = cache->GetCharSizeCacheItem(font).cache;
+        Check(entries.contains(U'\U0001f600') && entries.contains(U'\uf600'));
+    }
+    plus.Release();
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -254,6 +332,7 @@ int wmain(int argc, wchar_t** argv) {
     Check(module);
     CheckFormatAction(module, data);
     FreeLibrary(module);
+    CheckUnicode(data);
     CompareMeasurements(data.fontCache);
     RenderCase(data, L"A[B]B[I]C[/I]D[/B]E", L"ABCDE");
     RenderCase(data, L"[F=Times New Roman][Size=18]W[S=+3]i[/S][!]M", L"WiM");
@@ -278,6 +357,9 @@ int wmain(int argc, wchar_t** argv) {
     } catch (const NeoStrFormatException& e) {
         Check(e.GetFlag() == FORMAT_OPERATION_GetRawStringByFilteredStringLength);
         Check(std::wstring_view(text.GetRawText()) == L"[B]AB");
+        Check(text.SourceOffset(2) == 5);
+        text.GetFormat(L"[B]ABC[/B]");
+        Check(std::wstring_view(text.GetRawText()) == L"[B]ABC[/B]");
     }
     return 0;
 }

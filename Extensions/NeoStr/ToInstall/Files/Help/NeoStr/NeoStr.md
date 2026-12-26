@@ -11,6 +11,17 @@ String that based on GDI Plus, with scaling, rotating & format control support
 
 ## Format Control
 
+### Character positions
+
+NeoStr counts Unicode code points for layout, visible ratio and remark lengths.
+A supplementary character such as 😀 counts once. Combining marks and joined
+emoji sequences can still contain multiple code points.
+
+In Fusion for Windows, character positions and filtered string lengths use
+UTF-16 units. For `A😀B`, positions 1 and 2 both select the emoji and position
+3 selects `B`. A prefix of length 2 returns `A😀` so the pair stays intact.
+Tag callback indices refer to the original UTF-16 string including commands.
+
 ### Escape
 
 `\[` -> `[`

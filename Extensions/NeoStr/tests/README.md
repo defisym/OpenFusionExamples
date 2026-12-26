@@ -18,13 +18,41 @@ alternative from `GDI+Measure`, create a `NeoStrFontCacheGDIPlus` with
 `NeoStrFontCacheGDIPlus::Measurement::GDIPlus` before `Alloc`. Use a separate
 cache for each policy. The measurement policy leaves saved properties unchanged.
 
+## Text and index boundaries
+
+The parser, font styles, word wrapping, remarks, tag and icon parameters and
+renderer interfaces use `char32_t` and `std::u32string_view`. All core indices
+count Unicode code points. Keep the source map next to the platform string.
+
+```cpp
+UnicodeIndexMap rawUnits;
+auto points = to_utf32_string(nativeInput, &rawUnits);
+core.GetFormat(points);
+auto sourceOffset = rawUnits.sourceOffset(core.RawIndex(filteredPoint));
+```
+
+`UnicodeConversion.h` accepts UTF-8, UTF-16 and native wide string views.
+`to_utf8_string`, `to_utf16_string` and `utf32_to_wide` encode the result and
+can also populate a map. The last offset is the input or output length in its
+own units. `codePointAt` maps any unit inside one character to its code point.
+`prefixLength` rounds a partial character up. Out-of-range lookups return
+`size_t(-1)`. Invalid UTF-8 throws. When decoding native UTF-16, each unpaired
+surrogate becomes U+FFFD and retains its source offset.
+
+`RawIndex` tracks the start of a filtered character in the original markup.
+`RawPrefixEnd` tracks the end of a filtered prefix, including escapes and
+whole icon commands and excluding trailing tags. Windows `NeoStr::SourceOffset`
+composes the first mapping with the original UTF-16 offsets. GDI and GDI+
+consume both halves of a surrogate pair in one measurement or drawing call.
+A multi-code-point grapheme may still require several calls.
+
 ## Format commands
 
 `NeoStrFormatParser::FindStyle` maps each built-in name and alias to one
 handler. For example, `Weight` and `W` use `FontNumber` with the font weight
 member. A reversible style added here also works inside named formats.
 
-Call `core.DefineFormat(L"Title=[B][Size=24]")` before `GetFormat`, then use
+Call `core.DefineFormat(U"Title=[B][Size=24]")` before `GetFormat`, then use
 `[Title]Heading[/Title]` in the original string. The parser stores the handler
 and its argument, evaluates relative values on entry and restores the stack
 depths on exit. A borrowed `NeoStrFormatDefinitions` must outlive the core.
@@ -52,8 +80,9 @@ to the intermediate directory.
   icon ordering and rejected frames.
 - `NeoStrRegression.cpp` loads `NeoStr.mfx`, checks menu IDs and calls the
   format action and two expressions through the exported jump tables with
-  simulated parameter callbacks. It also exercises the GDI+ renderer, actual Fusion memory
-  surfaces, positive and negative row strides, icon caching and the raw-prefix
+  simulated parameter callbacks. It checks supplementary characters in callbacks,
+  positions and raw prefixes. It also exercises the GDI+ renderer, actual Fusion
+  memory surfaces, both row stride signs, icon caching and the raw-prefix
   operation. It reports measurement differences to stderr and writes layout
   and pixel signatures to `results.txt`. Compare results on the same host with
   the same fonts and DPI. A universal pixel hash would be machine-dependent.

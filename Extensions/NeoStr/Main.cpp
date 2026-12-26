@@ -862,7 +862,7 @@ short WINAPI DLLExport Action_SetRenderOption_TagCallbackIndexManaged(LPRDATA rd
 
 short WINAPI DLLExport Action_DefineFormat(LPRDATA rdPtr, long param1, long param2) {
 	const auto definition = reinterpret_cast<LPCWSTR>(CNC_GetStringParameter(rdPtr));
-	if (definition && rdPtr->pFormats->DefineFormat(definition)) {
+	if (definition && rdPtr->pFormats->DefineFormat(to_utf32_string(definition))) {
 		ReDisplay(rdPtr);
 	}
 	return 0;
@@ -1315,23 +1315,8 @@ long WINAPI DLLExport Expression_GetRawStringByFilteredStringLength(LPRDATA rdPt
         &rdPtr->pData->fontCache,
         &rdPtr->pData->iconData, rdPtr->pFormats);
 
-	try {		
-		filter.GetFormat(pStr
-			, flags == static_cast<size_t>(-1) ? rdPtr->filterFlags : flags
-			, true
-			, FORMAT_OPERATION_GetRawStringByFilteredStringLength
-			, filteredLength);		
-	}
-	catch ([[maybe_unused]] NeoStrFormatException& e) {
-		// not the flag we want, may hide other errors
-		if (e.GetFlag() != FORMAT_OPERATION_GetRawStringByFilteredStringLength) {
-			throw;
-		}
-
-		*rdPtr->pExpRet = filter.GetRawText() != nullptr
-			? filter.GetRawText()
-			: Default_Str;
-	}
+	filter.GetFormat(pStr, flags == static_cast<size_t>(-1) ? rdPtr->filterFlags : flags);
+	*rdPtr->pExpRet = filter.RawPrefix(filteredLength);
 
 	//Setting the HOF_STRING flag lets MMF know that you are a string.
 	rdPtr->rHo.hoFlags |= HOF_STRING;
@@ -1415,9 +1400,9 @@ long WINAPI DLLExport Expression_GetCurrentOverlapTriggerName(LPRDATA rdPtr, lon
 	rdPtr->rHo.hoFlags |= HOF_STRING;
 
 	//This returns a pointer to the string for MMF.
-	return (long)(rdPtr->currentTriggerIndex != static_cast<size_t>(-1)
-	? rdPtr->pNeoStr->GetCurrentTrigger(rdPtr->currentTriggerIndex).triggerName.c_str()
-	: Empty_Str);
+	if (rdPtr->currentTriggerIndex == static_cast<size_t>(-1)) return (long)Empty_Str;
+	*rdPtr->pExpRet = utf32_to_wide(rdPtr->pNeoStr->GetCurrentTrigger(rdPtr->currentTriggerIndex).triggerName);
+	return (long)rdPtr->pExpRet->c_str();
 }
 
 long WINAPI DLLExport Expression_GetCurrentOverlapTriggerContent(LPRDATA rdPtr, long param1) {
@@ -1425,9 +1410,9 @@ long WINAPI DLLExport Expression_GetCurrentOverlapTriggerContent(LPRDATA rdPtr, 
 	rdPtr->rHo.hoFlags |= HOF_STRING;
 
 	//This returns a pointer to the string for MMF.
-	return (long)(rdPtr->currentTriggerIndex != static_cast<size_t>(-1)
-	? rdPtr->pNeoStr->GetCurrentTrigger(rdPtr->currentTriggerIndex).content.c_str()
-	: Empty_Str);
+	if (rdPtr->currentTriggerIndex == static_cast<size_t>(-1)) return (long)Empty_Str;
+	*rdPtr->pExpRet = utf32_to_wide(rdPtr->pNeoStr->GetCurrentTrigger(rdPtr->currentTriggerIndex).content);
+	return (long)rdPtr->pExpRet->c_str();
 }
 
 // ----------------------------------------------------------
