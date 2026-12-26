@@ -23,31 +23,46 @@ def source_files():
         '_3rdLib/Base64.h','_3rdLib/simpleini/SimpleIni.h','_3rdLib/nlohmann/single_include/nlohmann/json.hpp',
         '_DeLib/PathUtilities.h','_DeLib/GeneralMacros.h','_DeLib/StringTraits.h','_DeLib/StrNum.h','_DeLib/StringUtilities.h','_DeLib/ArithmeticTraits.h','_DeLib/UnicodeConversion.h','_DeLib/Encryption/Core.h','_DeLib/Encryption/KeyGen.h','_DeLib/Encryption/CAPI.h','_DeLib/Encryption/CAPI.cpp',
         'Android_Gradle/cmake/Fini/CMakeLists.txt','Android_Gradle/app/src/main/cpp/Fini/FiniJNI.cpp',
-        'iOS/Fini/Runtime/CRunFini.h','iOS/Fini/Runtime/CRunFini.mm','_Script/Fini.py','_Script/Fini.bat','_Script/FiniNativeTools.py','_Script/FiniIOS.py','iOS/Tools/make_ext.py','iOS/Tools/xcode_project.py']
-    return [EXT/p for p in changed]+[JAVA/p for p in OWNED_JAVA]+[p for p in (EXT/'Android_Gradle/tests/fini').glob('*') if p.is_file() and p.suffix in ('.py','.cpp','.java')]+[p for p in (EXT/'iOS/Fini').rglob('*') if p.is_file() and 'xcuserdata' not in p.parts and '__pycache__' not in p.parts and p.name not in ('Local.xcconfig','.gitignore') and not any(name in p.parts for name in ('Prebuilt','Runtime','Dependencies','SDK')) and p.suffix in ('.py','.md','.xcconfig','.pbxproj','.xcscheme','.xcworkspacedata')]
+        'iOS/Fini/Runtime/CRunFini.h','iOS/Fini/Runtime/CRunFini.mm','_Script/Fini.py','_Script/FiniRelease.py','_Script/AndroidNative.py','_Script/PackageExtension.py','_Script/NativeArtifacts.py','_Script/NativeArtifacts.json','_Script/Fini.bat','_Script/FiniNativeTools.py','_Script/FiniIOS.py','iOS/Tools/make_ext.py','iOS/Tools/xcode_project.py']
+    tests = [p for p in (EXT/"Fini/tests").glob("*") if p.suffix in (".cpp", ".h", ".py")]
+    return tests+[EXT/p for p in changed]+[JAVA/p for p in OWNED_JAVA]+[p for p in (EXT/'Android_Gradle/tests/fini').glob('*') if p.is_file() and p.suffix in ('.py','.cpp','.java')]+[p for p in (EXT/'iOS/Fini').rglob('*') if p.is_file() and 'xcuserdata' not in p.parts and '__pycache__' not in p.parts and p.name not in ('Local.xcconfig','.gitignore') and not any(name in p.parts for name in ('Prebuilt','Runtime','Dependencies','SDK')) and p.suffix in ('.py','.md','.xcconfig','.pbxproj','.xcscheme','.xcworkspacedata')]
 
-def package(destination,abi_dirs,include_sources=True,licenses=None):
-    payload={f'app/src/main/java/{p}':(JAVA/p).read_bytes() for p in OWNED_JAVA}
-    for abi,directory in abi_dirs.items():
-        for name in ('libfini.so',):
-            path=directory/name;validate_elf(path,abi);payload[f'app/src/main/jniLibs/{abi}/{name}']=path.read_bytes()
+def header_licenses():
+    header = (EXT/'_3rdLib/simpleini/SimpleIni.h').read_bytes()
+    start = header.index(b'Copyright (c)', header.index(b'@section licence'))
+    return {
+        'licenses/SimpleIni.txt': header[start:header.index(b'*/', start)],
+        'licenses/nlohmann-json.txt': (EXT/'_3rdLib/nlohmann/LICENSE.MIT').read_bytes(),
+    }
+
+
+def package(destination, abi_dirs, include_sources=True, *, runtime=None):
+    payload = {f'app/src/main/java/{p}': (JAVA/p).read_bytes() for p in OWNED_JAVA}
+    for abi, directory in abi_dirs.items():
+        path = directory/'libfini.so'
+        validate_elf(path, abi)
+        payload[f'app/src/main/jniLibs/{abi}/libfini.so'] = path.read_bytes()
+    if abi_dirs:
+        if runtime is None:
+            raise ValueError('Fini.zip requires a matching encryption runtime')
+        payload.update(encryption_runtime.runtime_files(runtime, abi_dirs))
+        payload.update(header_licenses())
     rules=io.BytesIO()
     with zipfile.ZipFile(rules,'w',zipfile.ZIP_DEFLATED) as z:z.writestr('META-INF/proguard/Fini.pro',RULES)
     payload['app/libs/Fini-JNI-rules.jar']=rules.getvalue()
     if include_sources:
         for path in source_files():
-            # Runtime packages carry only the shared encryption API, not its implementation.
+            # Keep only the C API in the optional client sources.
             if abi_dirs and (EXT/'_DeLib/Encryption') in path.parents and path.name!='CAPI.h':continue
-            payload['source/'+str(path.relative_to(REPO))]=path.read_bytes()
+            payload['source/'+path.relative_to(REPO).as_posix()]=path.read_bytes()
         # Owned code and third-party license material only, never the exporter SDK.
         for relative in ('LICENSE','LICENSE.md','LICENSE.txt'):
             if (REPO/relative).is_file():payload['source/'+relative]=(REPO/relative).read_bytes()
         for folder in ('_3rdLib/simpleini','_3rdLib/nlohmann'):
             for path in (EXT/folder).glob('*'):
                 if path.is_file() and ('license' in path.name.lower() or path.name=='README'):
-                    payload['source/Extensions/'+str(path.relative_to(EXT))]=path.read_bytes()
-    payload.update(licenses or {})
-    payload['Fini-manifest.json']=json.dumps({'extension':'Fini','requires':['OFEEncryption/1'],'artifactKind':'runtime' if abi_dirs else 'source-review','abis':list(abi_dirs),'nativeAPI':26,'format':'Win32 assets; UTF-8 INI; AES-128-CBC legacy KeyGen',
+                    payload['source/Extensions/'+path.relative_to(EXT).as_posix()]=path.read_bytes()
+    payload['Fini-manifest.json']=json.dumps({'extension':'Fini','bundled':['OFEEncryption/1'] if abi_dirs else [],'artifactKind':'runtime' if abi_dirs else 'source-review','abis':list(abi_dirs),'nativeAPI':26,'format':'Win32 assets; UTF-8 INI; AES-128-CBC legacy KeyGen',
         'sha256':{name:hashlib.sha256(data).hexdigest() for name,data in payload.items()}},indent=2).encode()
     destination.parent.mkdir(parents=True,exist_ok=True)
     fd,temporary=tempfile.mkstemp(prefix='Fini-',suffix='.zip',dir=destination.parent);os.close(fd)
@@ -103,21 +118,19 @@ def sync_apple(fusion=None):
 
 def publish_android(abi_dirs, common_stages, licenses, fusion, project):
     destination = EXT / 'Fini/ToInstall/Files/Data/Runtime/Android/Fini.zip'
-    common = EXT / 'Android_Gradle/cmake/Encryption/ToInstall/OFEEncryption.zip'
     with tempfile.TemporaryDirectory(prefix='fini-packages-') as temp:
         plugin = Path(temp) / destination.name
-        package(plugin, abi_dirs)
-        runtime = encryption_runtime.publish(common_stages, licenses, Path(temp) / common.name)
-
+        runtime = encryption_runtime.publish(common_stages, licenses, Path(temp)/'OFEEncryption.zip',
+                                             include_sources=False)
+        package(plugin, abi_dirs, include_sources=False, runtime=runtime)
         outputs = {destination: plugin.read_bytes()}
-        outputs[common] = runtime.read_bytes()
         if fusion:
             outputs[fusion / 'Data/Runtime/Android/Fini.zip'] = outputs[destination]
         if project:
             encryption_runtime.install_once(runtime, project)
 
         stage_development(outputs)
-    print('Published:', destination, common)
+    print('Published:', destination)
 
 
 def main():

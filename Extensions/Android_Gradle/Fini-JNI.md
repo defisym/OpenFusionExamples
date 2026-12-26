@@ -25,7 +25,7 @@ lives in `../iOS/Encryption`. Fini includes only CAPI.h and calls the existing
 Encryption_* C ABI. Android links libfini.so against libofe_encryption.so. iOS
 links the exported Objective-C++ adapter against a single dynamic OFEEncryption.framework.
 Only the common runtime links libcrypto. See the shared module's README for the
-one-time exported-app installation and framework embed/sign steps.
+packaging and framework embed/sign steps.
 
 For iOS, CRunFini.mm uses Objective-C++ and the same C++ core; JNI is Android only.
 The generated standalone `../iOS/Fini/Fini.xcodeproj` can be opened directly in Xcode.
@@ -97,18 +97,13 @@ See [iOS export instructions](../iOS/Fini/README.md).
 
 ## Android export
 
-The release stages Data/Runtime/Android/Fini.zip and OFEEncryption.zip separately.
-The first supplies the adapter and libfini.so. The second owns libofe_encryption.so,
-libc++_shared.so and notices. The Fini manifest records OFEEncryption ABI 1.
-Fusion may omit the separate shared package. From the installed Fusion root run
-this idempotent check on the exported Gradle project before building the app:
+Fusion selects `Data/Runtime/Android/Fini.zip` for this extension. It contains
+the Java adapter, additive shrinker rules and notices. Each supported ABI has
+`libfini.so`, `libofe_encryption.so` and `libc++_shared.so`. The manifest
+records the bundled encryption ABI and hashes. Use the exported Gradle project
+as generated. Each extension needs its own dependencies in its ZIP. Keep
+shared filenames and bytes identical when packaging multiple extensions.
 
-```bat
-python Help/Fini/install_android_runtime.py --archive Data/Runtime/Android/OFEEncryption.zip --project C:\path\to\export
-```
-
-This verifies the dependency hashes, installs missing libraries and rejects
-conflicting shared binaries. Keep Fusion's Gradle and ProGuard templates.
 Frame documents live in FusionStorage under the FINI ID. Application restart
 or Activity destruction releases retained native documents.
 
@@ -120,12 +115,20 @@ on Windows for prebuilt ABI prefixes, or use `--prepare-only` for tool discovery
 These development commands do not replace the release archive.
 
 ```sh
+cmake -S Extensions/Android_Gradle/app/src/main/cpp/Fini -B work/fini-core -DFINI_BUILD_TESTS=ON
+cmake --build work/fini-core --parallel 2
+ctest --test-dir work/fini-core --output-on-failure
+python3 -m unittest discover -s Extensions/Fini/tests
 python3 -m unittest discover -s Extensions/Android_Gradle/tests/fini
 python3 Extensions/Android_Gradle/tests/fini/run.py --json /path/to/json-20240303.jar
 python3 Extensions/Android_Gradle/tests/fini/audit_native.py
 ```
 
-The host tests use JDK, CMake, system OpenSSL and zlib and owned Fusion doubles.
+The shared C++ tests use CMake, system OpenSSL and zlib. The separate JNI
+suite adds the JDK, JSON-java and owned Fusion doubles. The core and RunOnly
+workflow checks Windows staging and source ownership. The Android and iOS
+workflows each resolve their own native artifact and publish their Fusion
+package independently.
 Run the binary audit after a local four-ABI build, or set FINI_MOBILE to the
 staged Files directory and ANDROID_NDK_HOME to the NDK for a release audit.
 Actual Fusion export, app build and device tests remain separate.

@@ -2,12 +2,9 @@
 
 ## Mobile export
 
-Android uses API 26 or later. After exporting, run the following from the Fusion
-installation folder to check and install the shared runtime once per Gradle project.
-
-```bat
-python Help/Fini/install_android_runtime.py --archive Data/Runtime/Android/OFEEncryption.zip --project C:\path\to\export
-```
+Android requires API 26 or later. Fusion extracts the Java adapter, native
+libraries and notices from `Fini.zip`. Build the exported Gradle project
+directly. No separate encryption package or installer is needed.
 
 For iOS 17 or later, close Xcode and run `python3 configure_fini_export.py .`
 from the exported project folder before building. Select the app signing team.

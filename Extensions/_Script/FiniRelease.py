@@ -1,6 +1,5 @@
 """Assemble and verify the complete Windows RunOnly distribution."""
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -17,55 +16,51 @@ import apple_artifacts
 FILES = Fini.EXT / 'Fini/ToInstall/Files'
 WINDOWS = ('Extensions/Unicode/Fini.mfx', 'Data/Runtime/Unicode/Fini.mfx')
 ANDROID = 'Data/Runtime/Android/Fini.zip'
-COMMON = 'Data/Runtime/Android/OFEEncryption.zip'
 APPLE = 'Data/Runtime/iPhone/Fini.ext'
 
 
-def check_android(data, owner):
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        name = owner + '-manifest.json'
+def check_android(client):
+    with zipfile.ZipFile(client) as archive:
+        name = 'Fini-manifest.json'
         manifest = json.loads(archive.read(name))
         if sorted(manifest['abis']) != sorted(Fini.ABIS):
-            raise ValueError('Incomplete ABI set for ' + owner)
+            raise ValueError('Incomplete ABI set for Fini')
+        if manifest['bundled'] != ['OFEEncryption/1'] or manifest['nativeAPI'] != 26:
+            raise ValueError('Incorrect Fini runtime dependency')
         hashes = manifest['sha256']
-        if sorted(archive.namelist()) != sorted([name, *hashes]):
-            raise ValueError('Unexpected entries in ' + owner)
-        for path, digest in hashes.items():
-            if hashlib.sha256(archive.read(path)).hexdigest() != digest:
-                raise ValueError('Invalid package hash: ' + path)
-        if owner == 'Fini':
-            libraries = ['libfini.so']
-            if manifest['requires'] != ['OFEEncryption/1'] or manifest['nativeAPI'] != 26:
-                raise ValueError('Incorrect Fini runtime dependency')
-            for java in Fini.OWNED_JAVA:
-                if archive.read('app/src/main/java/'+java) != (Fini.JAVA/java).read_bytes():
-                    raise ValueError('Stale Java adapter: ' + java)
-        else:
-            libraries = ['libofe_encryption.so', 'libc++_shared.so']
-            if manifest['abiVersion'] != 1 or manifest['runtime'] != owner or not archive.read('licenses/OpenSSL.txt'):
-                raise ValueError('Invalid shared runtime')
+        libraries = ('libfini.so', *Fini.encryption_runtime.LIBRARIES)
         expected = {f'app/src/main/jniLibs/{abi}/{lib}' for abi in Fini.ABIS for lib in libraries}
-        if {path for path in hashes if path.endswith('.so')} != expected:
-            raise ValueError('Wrong packaged libraries: ' + owner)
+        expected.update('app/src/main/java/' + java for java in Fini.OWNED_JAVA)
+        expected.add('app/libs/Fini-JNI-rules.jar')
+        expected.update(Fini.header_licenses())
+        expected.update(Fini.encryption_runtime.NOTICES)
+        optional = 'licenses/NDK-TOOLCHAIN-NOTICE.txt'
+        if set(hashes) - {optional} != expected or sorted(archive.namelist()) != sorted([name, *hashes]):
+            raise ValueError('Missing or unexpected Fini.zip entries')
+        for path, digest in hashes.items():
+            data = archive.read(path)
+            if not data or hashlib.sha256(data).hexdigest() != digest:
+                raise ValueError('Invalid package hash: ' + path)
+        for java in Fini.OWNED_JAVA:
+            if archive.read('app/src/main/java/'+java) != (Fini.JAVA/java).read_bytes():
+                raise ValueError('Stale Java adapter: ' + java)
 
 
-def mobile(android, apple, folder):
-    payload = FiniIOS.export_payload(apple)
-    runtime = folder / APPLE
-    PackageExtension.extension_codec().write_extension('Fini', payload, runtime)
+def package_android(android, folder):
     client = folder / ANDROID
-    header = (Fini.EXT/'_3rdLib/simpleini/SimpleIni.h').read_bytes()
-    start = header.index(b'Copyright (c)', header.index(b'@section licence'))
-    licenses = {
-        'licenses/SimpleIni.txt': header[start:header.index(b'*/', start)],
-        'licenses/nlohmann-json.txt': (Fini.EXT/'_3rdLib/nlohmann/LICENSE.MIT').read_bytes(),
-    }
-    Fini.package(client, {abi: android/abi for abi in Fini.ABIS}, include_sources=False, licenses=licenses)
-    shared = folder / COMMON
-    shutil.copyfile(android/shared.name, shared)
-    check_android(client.read_bytes(), 'Fini')
-    check_android(shared.read_bytes(), 'OFEEncryption')
-    payload["project.txt"] = PackageExtension.extension_codec().project_metadata("Fini", payload)
+    Fini.package(client, {abi: android/abi for abi in Fini.ABIS}, include_sources=False,
+                 runtime=android/'OFEEncryption.zip')
+    check_android(client)
+
+
+def package_ios(apple, folder):
+    payload = FiniIOS.export_payload(apple)
+    codec = PackageExtension.extension_codec()
+    runtime = folder / APPLE
+    codec.write_extension('Fini', payload, runtime)
+    payload['project.txt'] = codec.project_metadata('Fini', payload)
+    if codec.read_extension(runtime.read_bytes()) != payload:
+        raise ValueError('Fini.ext payload verification failed')
     return payload
 
 
@@ -90,30 +85,23 @@ def release(fusion, editor, runtime):
                     target = stage/path.relative_to(FILES)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(path, target)
-        installer = stage/'Help/Fini/install_android_runtime.py'
-        shutil.copyfile(Fini.EXT/'Android_Gradle/cmake/Encryption/android_runtime.py', installer)
-        payload = mobile(android, apple, stage)
-        installed = fusion/COMMON
-        if installed.exists() and installed.read_bytes() != (stage/COMMON).read_bytes():
-            with zipfile.ZipFile(installed) as old, zipfile.ZipFile(stage/COMMON) as new:
-                for name in new.namelist():
-                    if name.endswith('.so') and old.read(name) != new.read(name):
-                        raise ValueError('Conflicting installed OFEEncryption runtime: ' + name)
+        package_android(android, stage)
+        payload = package_ios(apple, stage)
         pending = Path(temp)/output.name
         PackageExtension.make_zip(stage, pending)
         with zipfile.ZipFile(pending) as archive:
-            for name in (*WINDOWS, ANDROID, COMMON, APPLE, 'Examples/Fini/Fini.mfa', 'Help/Fini/Fini.md'):
+            for name in (*WINDOWS, ANDROID, APPLE, 'Examples/Fini/Fini.mfa', 'Help/Fini/Fini.md'):
                 if not archive.read(name) or archive.read(name) != (stage/name).read_bytes():
                     raise ValueError('Missing or stale release file: ' + name)
             if archive.testzip():
                 raise ValueError('Corrupt Fini release ZIP')
             if PackageExtension.extension_codec().read_extension(archive.read(APPLE)) != payload:
                 raise ValueError('Fini.ext payload verification failed')
-        for name in (*WINDOWS, ANDROID, COMMON, APPLE):
+        for name in (*WINDOWS, ANDROID, APPLE):
             data = (stage/name).read_bytes()
             for root in (FILES, fusion):
                 apple_artifacts.atomic_write(root/name, data)
-        for name in ('Help/Fini/install_android_runtime.py', 'Help/Fini/Fini.md'):
-            apple_artifacts.atomic_write(fusion/name, (stage/name).read_bytes())
+        help_file = 'Help/Fini/Fini.md'
+        apple_artifacts.atomic_write(fusion/help_file, (stage/help_file).read_bytes())
         pending.replace(output)
     print('Verified Fini release:', output)
