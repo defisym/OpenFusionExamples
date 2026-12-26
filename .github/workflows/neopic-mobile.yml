@@ -1,14 +1,17 @@
 name: NeoPic mobile
 on:
   workflow_dispatch:
-  # Check changes to the exporter glue before a PR exists. Native builds use
-  # the source-keyed resolver independently so a glue change can reuse them.
   push:
     branches: ["codex/neopic-*"]
     paths:
       - "Extensions/iOS/NeoPic/**"
+      - "Extensions/iOS/Encryption/**"
       - "Extensions/iOS/Fini/configure_export.py"
+      - "Extensions/_DeLib/NeoPic*"
+      - "Extensions/_DeLib/NeoPic/**"
       - "Extensions/_Script/NeoPic.py"
+      - "Extensions/_Script/Encryption/**"
+      - "Extensions/_Script/NativeArtifacts.json"
       - ".github/workflows/neopic-mobile.yml"
   pull_request:
     paths:
@@ -24,18 +27,50 @@ permissions:
   contents: read
 jobs:
   apple:
-    if: github.event_name != 'push'
-    uses: ./.github/workflows/native-artifacts.yml
-    with:
-      component: neopic-ios
-      host: macos
-      revision: ${{ github.sha }}
-  apple-adapter:
-    runs-on: macos-15
+    # Cross-compile all three iOS targets independently of runner architecture.
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -B Extensions/iOS/NeoPic/tests/check_adapter.py
-      - run: python3 -B Extensions/iOS/NeoPic/tests/test_publisher.py
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the Apple SDK and exporter interface
+        run: |
+          xcodebuild -version
+          python3 -B Extensions/iOS/NeoPic/tests/check_adapter.py
+          python3 -B Extensions/iOS/NeoPic/tests/test_publisher.py
+      - name: Prepare the NeoPic archive
+        id: core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B Extensions/iOS/NeoPic/tests/native_ci.py neopic-ios
+      - uses: actions/upload-artifact@v4
+        if: steps.core.outputs.built == 'true' && github.event_name != 'pull_request'
+        with:
+          name: ${{ steps.core.outputs.name }}
+          path: ${{ runner.temp }}/neopic-ios
+          if-no-files-found: error
+          retention-days: 30
+      - name: Prepare the shared encryption framework
+        id: common
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B Extensions/iOS/NeoPic/tests/native_ci.py encryption-ios
+      - uses: actions/upload-artifact@v4
+        if: steps.common.outputs.built == 'true' && github.event_name != 'pull_request'
+        with:
+          name: ${{ steps.common.outputs.name }}
+          path: ${{ runner.temp }}/encryption-ios
+          if-no-files-found: error
+          retention-days: 30
+      - name: Link the packaged extension for device and simulators
+        run: python3 -B Extensions/iOS/NeoPic/tests/check_adapter.py --native "$RUNNER_TEMP"
   android:
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04

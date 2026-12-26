@@ -43,5 +43,7 @@ NeoPic.ext.
 Run tests/test_publisher.py on Windows or macOS to check the .ext round trip,
 ABI header validation and idempotent Xcode configuration using owned fixtures.
 On macOS, tests/check_adapter.py checks the glue against the Apple SDK and
-Fusion declarations. Run an actual Fusion export to verify SDK integration
-and rendering. See ../../Android_Gradle/NeoPic-JNI.md for mobile ACE coverage.
+Fusion declarations. Pass --native with a directory containing the two verified
+component folders to package NeoPic.ext and link its contents against the real
+OFEEncryption framework for all three targets. Only the Fusion symbols are
+substituted. Run an actual Fusion export to verify SDK integration and rendering. See ../../Android_Gradle/NeoPic-JNI.md for mobile ACE coverage.
