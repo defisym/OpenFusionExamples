@@ -1,0 +1,52 @@
+name: SDL Mixer mobile
+on:
+  workflow_dispatch:
+  push:
+    paths: &inputs
+      - '.github/workflows/sdl-mixer.yml'
+      - '.github/workflows/native-artifacts.yml'
+      - 'Extensions/SDL_Mixer/**'
+      - 'Extensions/iOS/SDL_Mixer/**'
+      - 'Extensions/iOS/Files/**'
+      - 'Extensions/iOS/Encryption/**'
+      - 'Extensions/iOS/Tools/**'
+      - 'Extensions/iOS/tests/runtime_fixture/**'
+      - 'Extensions/Android_Gradle/cmake/**'
+      - 'Extensions/Android_Gradle/app/src/main/java/**'
+      - 'Extensions/Android_Gradle/tests/**'
+      - 'Extensions/_DeLib/**'
+      - 'Extensions/_3rdLib/Base64.h'
+      - 'Extensions/_3rdLib/Encrypt-build/**'
+      - 'Extensions/_Script/**'
+  pull_request:
+    paths: *inputs
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;28.2.13676358 platforms;android-36'
+      - name: Test every Java ACE, file provider and application lifetime
+        run: |
+          cmake -S Extensions/SDL_Mixer/Android/cpp/crypto -B "$RUNNER_TEMP/crypto" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/crypto" --parallel 4
+          python Extensions/Android_Gradle/tests/sdl_mixer/compile_android.py --android-jar "$ANDROID_HOME/platforms/android-36/android.jar" --crypto-library-dir "$RUNNER_TEMP/crypto/lib"
+      - name: Build and inspect all four JNI variants and the Fusion ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python Extensions/Android_Gradle/tests/sdl_mixer/ci.py android
+
