@@ -35,7 +35,7 @@ typedef struct FixtureEvent {unsigned char evtFlags,evtFlags2;char rest[14];} *L
 -(CValue*)getTempString:(NSString*)value;
 @end
 @interface CExtension : NSObject {
-@public NSArray* parameters; NSUInteger nextParameter;
+@public CObjInfo* hoOiList; NSArray* parameters; NSUInteger nextParameter;
     void (*event)(void*,int); void* context;
 }
 -(CValue*)getExpParam;
@@ -83,12 +83,13 @@ typedef struct FixtureEvent {unsigned char evtFlags,evtFlags2;char rest[14];} *L
 @interface CImageBank:NSObject { @public NSMutableDictionary* images; }
 -(CImage*)getImageFromHandle:(unsigned short)handle;
 @end
-@interface CRunApp:NSObject { @public CImageBank* imageBank;COIList* OIList;NSMutableDictionary* resources;NSString* loadedPath; }
+@interface CRunApp:NSObject { @public CValue* tempGValue; CImageBank* imageBank;COIList* OIList;NSMutableDictionary* resources;NSString* loadedPath; }
 -(NSData*)loadResourceData:(NSString*)path;
 @end
+@class CRCom;
 @interface CObject:NSObject {
 @public short hoCreationId,hoNumber,hoOi,hoType,hoFlags,hoOEFlags,hoNextSelected,hoNumNext;
-    int hoX,hoY,hoImgXSpot,hoImgYSpot,hoIdentifier;CObjInfo* hoOiList;CRAni* roa;CRVal* rov;CRSpr* ros;
+    int hoX,hoY,hoImgXSpot,hoImgYSpot,hoIdentifier;CObjInfo* hoOiList;CRAni* roa;CRVal* rov;CRSpr* ros;CRCom* roc;
 }
 @end
 @interface CAnimDir:NSObject { @public short adNumberOfFrame;unsigned short* adFrames; }
@@ -98,7 +99,7 @@ typedef struct FixtureEvent {unsigned char evtFlags,evtFlags2;char rest[14];} *L
 @interface CRSpr:NSObject { @public int rsEffect,rsEffectParam,rsEffectShader;BOOL hidden; }
 -(void)obHide;
 @end
-@interface CRVal:NSObject { @public NSArray* values; }
+@interface CRVal:NSObject { @public int rvNumberOfStrings,rvNumberOfValues,rvValueFlags; NSArray* values; }
 -(CValue*)getValue:(int)index;
 @end
 @interface UIImage:NSObject

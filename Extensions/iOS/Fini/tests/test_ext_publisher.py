@@ -113,6 +113,17 @@ class ExportTests(unittest.TestCase):
                 self.assertEqual(value['LD_RUNPATH_SEARCH_PATHS'],
                                  ['@loader_path/Custom', '$(inherited)', '@executable_path/Frameworks'])
             self.assertEqual(sum(parsed.plain(key).get('isa')=='PBXCopyFilesBuildPhase' for key in parsed.objects),1)
+            exported=root/'Classes/Extensions/CRunFini.mm'
+            exported.parent.mkdir(parents=True)
+            exported.write_text('// owned adapter fixture')
+            core=root/'OFEFini/Fini/IniStorage.h'
+            core.parent.mkdir(parents=True)
+            core.touch()
+            self.assertGreater(configure.configure(bundle,common),0)
+            first=project.read_bytes()
+            self.assertIn(b'-std=c++20',first)
+            self.assertNotIn(b'-lFini_',first)
+            self.assertEqual(configure.configure(bundle,common),0)
             header=common/'public.h';header.write_bytes(b'interface\n')
             destination=root/'Frameworks/OFEEncryption.xcframework/public.h';destination.write_bytes(b'interface\r\n')
             self.assertEqual(configure.configure(bundle,common),0)

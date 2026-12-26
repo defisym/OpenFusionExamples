@@ -21,20 +21,44 @@ on:
       - 'Extensions/iOS/Tools/**'
       - 'Extensions/_Script/Fini*'
       - 'Extensions/_Script/Encryption/**'
-      - 'Extensions/_DeLib/Encryption/**'
+      - 'Extensions/iOS/tests/runtime_fixture/**'
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  lookup:
+    runs-on: ubuntu-24.04
+    outputs:
+      android: ${{ steps.lookup.outputs.android }}
+      apple: ${{ steps.lookup.outputs.apple }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PYTHONPATH=Extensions/_Script python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import NativeArtifacts as native
+          for name, component in [('android', 'fini-android'), ('apple', 'encryption-ios')]:
+              artifact = native.remote_artifact(native.artifact_name(component, native.fingerprint(component)))
+              print(name + '=' + (str(artifact['workflow_run']['id']) if artifact else ''))
+          PY
   apple:
+    needs: lookup
+    if: needs.lookup.outputs.apple == ''
     uses: ./.github/workflows/native-artifacts.yml
     with:
       component: encryption-ios
       host: macos
       revision: ${{ github.sha }}
   android:
+    needs: lookup
+    if: needs.lookup.outputs.android == ''
     uses: ./.github/workflows/native-artifacts.yml
     with:
       component: fini-android
@@ -60,25 +84,30 @@ jobs:
           python3 Extensions/Android_Gradle/tests/fini/run.py --json "$RUNNER_TEMP/json.jar"
 
   packages:
-    needs: [android, apple]
+    needs: [lookup, android, apple]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: git submodule update --init --depth 1 Extensions/_3rdLib/simpleini
-      - uses: actions/download-artifact@v4
-        with:
-          path: work/native
+      - run: git submodule update --init --depth 1 Extensions/_3rdLib/simpleini Extensions/_3rdLib/nlohmann
       - name: Verify production packages and native ABI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_RUN: ${{ needs.lookup.outputs.android || github.run_id }}
+          APPLE_RUN: ${{ needs.lookup.outputs.apple || github.run_id }}
         run: |
           PYTHONPATH=Extensions/_Script python3 - <<'PY'
+          import os
           from pathlib import Path
           import NativeArtifacts as native
           import FiniRelease as fini
           def verified(component):
               key = native.fingerprint(component)
               root = Path("work/native") / native.artifact_name(component, key)
+              run = os.environ['ANDROID_RUN' if component == 'fini-android' else 'APPLE_RUN']
+              native.run('gh', 'run', 'download', run, '--name', root.name, '--dir', str(root))
               native.verify(root, component, key)
               return root
           fini.mobile(verified("fini-android"), verified("encryption-ios"), Path("work/mobile"))
@@ -87,5 +116,20 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Fini-Mobile
-          path: work/mobile
+          path: work/mobile/
           if-no-files-found: error
+
+  ios-adapter:
+    needs: packages
+    if: ${{ !cancelled() && needs.packages.result == 'success' }}
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Fini-Mobile
+          path: work/mobile
+      - name: Compile decoded Objective-C++ adapter and inspect encryption imports
+        run: python3 Extensions/iOS/Fini/tests/compile_export.py work/mobile/Data/Runtime/iPhone/Fini.ext
