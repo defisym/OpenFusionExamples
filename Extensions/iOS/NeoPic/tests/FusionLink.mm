@@ -2,6 +2,21 @@
 // Do not include these in the .ext or link them into a Fusion application.
 #import "FusionFixture.h"
 
+// The non-fragile Objective-C ABI resolves ivar offsets at link time.
+@implementation CObjInfo
+@end
+@implementation CRCom
+@end
+@implementation CRSpr
+@end
+@implementation CRunApp
+- (NSData*)loadResourceData:(NSString*)path { return nil; }
+@end
+@implementation CRun
+- (CValue*)getTempDouble:(double)d { return nil; }
+- (CValue*)getTempValue:(int)n { return nil; }
+- (CValue*)getTempString:(NSString*)s { return nil; }
+@end
 @implementation CRunExtension
 - (void)getZoneInfos {}
 @end
