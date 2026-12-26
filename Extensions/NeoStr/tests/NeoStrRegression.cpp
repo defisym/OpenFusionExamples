@@ -226,6 +226,58 @@ static long WINAPI ReadNumber(headerObject*, WPARAM, LPARAM) {
     return std::exchange(prefixLength, 0);
 }
 
+static void CheckLogicalSizes(HMODULE module, GlobalData& data) {
+    using Gdi = NeoStrRendererGDIPlus;
+    for (int dpi : {96, 120, 144, 168, 192, 216, 240, 288}) {
+        for (int points = 1; points <= 96; ++points) {
+            auto native = TestFont();
+            native.lfHeight = -MulDiv(points, dpi, 72);
+            const auto logical = Gdi::FromFusion(native, dpi);
+            Check(logical.lfHeight == -MulDiv(points, 96, 72));
+            Check(Gdi::ToFusion(logical, dpi).lfHeight == native.lfHeight);
+        }
+        auto base = TestFont();
+        base.lfHeight = -MulDiv(11, dpi, 72);
+        NeoStr text(Gdi::FromFusion(base, dpi), 0, 0, &data.ctx, &data.fontCache);
+        Check(text.GetFontSize(11) == -15);
+        text.GetFormat(L"A[Size=11]A[/Size]A[Size=+2]A");
+        RECT rect{0, 0, 500, 100};
+        text.CalculateRange(&rect);
+        Bitmap bitmap(500, 100, PixelFormat32bppARGB);
+        Graphics canvas(&bitmap);
+        NeoStr::RenderOptions options;
+        options.UpdateRenderCallback(nullptr, [&] { return &canvas; });
+        text.RenderPerChar(&rect, options);
+        const auto origin = text.GetCharPos(0).x;
+        const auto advance = text.GetCharPos(1).x - origin;
+        Check(advance > 0 && text.GetCharPos(2).x == origin + 2 * advance);
+        Check(text.GetCharPos(3).x == origin + 3 * advance);
+    }
+
+    using GetRuntime = void (WINAPI*)(LPRDATA, LOGFONT*);
+    using SetRuntime = void (WINAPI*)(LPRDATA, LOGFONT*, RECT*);
+    using EditFont = BOOL (WINAPI*)(LPMV, LPEDATA, LOGFONT*, LPTSTR, UINT);
+    using SetEditor = BOOL (WINAPI*)(LPMV, LPEDATA, LOGFONT*, LPCTSTR);
+    const auto get = reinterpret_cast<GetRuntime>(GetProcAddress(module, "GetRunObjectFont"));
+    const auto set = reinterpret_cast<SetRuntime>(GetProcAddress(module, "SetRunObjectFont"));
+    const auto getEdit = reinterpret_cast<EditFont>(GetProcAddress(module, "GetTextFont"));
+    const auto setEdit = reinterpret_cast<SetEditor>(GetProcAddress(module, "SetTextFont"));
+    Check(get && set && getEdit && setEdit);
+    auto native = TestFont();
+    native.lfHeight = -MulDiv(11, Gdi::ScreenDpi(), 72);
+    EDITDATA edit{};
+    RUNDATA runtime{};
+    LOGFONT roundTrip{};
+    Check(setEdit(nullptr, &edit, &native, nullptr));
+    Check(edit.logFont.lfHeight == -15);
+    Check(getEdit(nullptr, &edit, &roundTrip, nullptr, 0));
+    Check(roundTrip.lfHeight == native.lfHeight);
+    set(&runtime, &native, nullptr);
+    Check(runtime.bFontChanged && runtime.logFont.lfHeight == -15);
+    get(&runtime, &roundTrip);
+    Check(roundTrip.lfHeight == native.lfHeight);
+}
+
 static void CheckFormatAction(HMODULE module, GlobalData& data) {
     using GetInfo = short (WINAPI*)(mv*, fpKpxRunInfos);
     using GetCode = short (WINAPI*)(mv*, short);
@@ -386,6 +438,7 @@ int wmain(int argc, wchar_t** argv) {
     Check(argc == 2);
     const auto module = LoadLibraryW(argv[1]);
     Check(module);
+    CheckLogicalSizes(module, data);
     CheckFormatAction(module, data);
     FreeLibrary(module);
     CheckUnicode(data);

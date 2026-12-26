@@ -16,9 +16,6 @@ NeoStrRendererGDIPlus::NeoStrRendererGDIPlus(NeoStrFrameSink<Bitmap>& sink, cons
         this->cache->SetContext(this->context);
         this->cache->Alloc();
     }
-    const auto dc = GetDC(nullptr);
-    dpi = GetDeviceCaps(dc, LOGPIXELSY);
-    ReleaseDC(nullptr, dc);
     brush = std::make_unique<SolidBrush>(Color(0, 0, 0, 0));
 }
 
@@ -51,8 +48,33 @@ LOGFONT NeoStrRendererGDIPlus::NativeFont(const NeoStrFontStyle& style) const {
     return font;
 }
 
-int NeoStrRendererGDIPlus::PointHeight(int points) const {
-    return -MulDiv(points, dpi, 72);
+int NeoStrRendererGDIPlus::ScreenDpi() {
+    const auto dc = GetDC(nullptr);
+    if (!dc) return LogicalDpi;
+    const auto dpi = GetDeviceCaps(dc, LOGPIXELSY);
+    ReleaseDC(nullptr, dc);
+    return dpi > 0 ? dpi : LogicalDpi;
+}
+
+namespace {
+    LOGFONT ConvertFontDpi(LOGFONT font, int from, int to) {
+        if (from <= 0 || to <= 0 || from == to) return font;
+        // Recover integral point sizes before rounding again. For example,
+        // 11 pt is 18 px at 120 DPI but 15 px at 96 DPI. Direct scaling would give 14.
+        const auto points = MulDiv(font.lfHeight, 72, from);
+        font.lfHeight = MulDiv(points, from, 72) == font.lfHeight
+            ? MulDiv(points, to, 72) : MulDiv(font.lfHeight, to, from);
+        font.lfWidth = MulDiv(font.lfWidth, to, from);
+        return font;
+    }
+}
+
+LOGFONT NeoStrRendererGDIPlus::FromFusion(LOGFONT font, int dpi) {
+    return ConvertFontDpi(font, dpi, LogicalDpi);
+}
+
+LOGFONT NeoStrRendererGDIPlus::ToFusion(LOGFONT font, int dpi) {
+    return ConvertFontDpi(font, LogicalDpi, dpi);
 }
 
 CharSize NeoStrRendererGDIPlus::Measure(char32_t ch, const NeoStrFontStyle& style) {

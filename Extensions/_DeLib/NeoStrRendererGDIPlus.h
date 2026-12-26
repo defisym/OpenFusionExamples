@@ -13,7 +13,6 @@ class NeoStrRendererGDIPlus : public NeoStrRenderer {
     std::unique_ptr<NeoStrFontCacheGDIPlus> ownedCache;
     NeoStrContextGDIPlus* context;
     NeoStrFontCacheGDIPlus* cache;
-    int dpi;
     std::unique_ptr<Bitmap> bitmap;
     std::unique_ptr<Graphics> graphics;
     std::unique_ptr<SolidBrush> brush;
@@ -35,7 +34,11 @@ public:
     NeoStrContextGDIPlus* Context() const { return context; }
     NeoStrFontCacheGDIPlus* Cache() const { return cache; }
     NeoStrFontStyle InitialStyle() const;
-    int PointHeight(int points) const override;
+    // LOGFONTs stored by NeoStr are logical. Only the Fusion font callbacks
+    // exchange heights expressed in Windows device units.
+    static int ScreenDpi();
+    static LOGFONT FromFusion(LOGFONT font, int dpi = ScreenDpi());
+    static LOGFONT ToFusion(LOGFONT font, int dpi = ScreenDpi());
     CharSize Measure(char32_t ch, const NeoStrFontStyle& style) override;
     NeoStrFontMetrics Metrics(const NeoStrFontStyle& style) override;
     bool Begin(int width, int height) override;

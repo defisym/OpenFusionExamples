@@ -493,7 +493,7 @@ void WINAPI DLLExport EndFrame(mv _far *mV, DWORD dwReserved, int nFrameIndex)
 // if you remove the comments below.
 
 void WINAPI GetRunObjectFont(LPRDATA rdPtr, LOGFONT* pLf) {
-	memcpy(pLf, &rdPtr->logFont, sizeof(LOGFONT));
+	*pLf = NeoStrRendererGDIPlus::ToFusion(rdPtr->logFont);
 }
 
 // -------------------
@@ -502,7 +502,7 @@ void WINAPI GetRunObjectFont(LPRDATA rdPtr, LOGFONT* pLf) {
 // Change the font used by the object.
 // 
 void WINAPI SetRunObjectFont(LPRDATA rdPtr, LOGFONT* pLf, RECT* pRc) {
-    rdPtr->logFont = *pLf;
+    rdPtr->logFont = NeoStrRendererGDIPlus::FromFusion(*pLf);
     rdPtr->bFontChanged = true;
 }
 

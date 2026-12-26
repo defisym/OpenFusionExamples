@@ -22,6 +22,15 @@ alternative from `GDI+Measure`, create a `NeoStrFontCacheGDIPlus` with
 `NeoStrFontCacheGDIPlus::Measurement::GDIPlus` before `Alloc`. Use a separate
 cache for each policy. The measurement policy leaves saved properties unchanged.
 
+### Font sizes
+
+NeoStr stores font heights in logical pixels at 96 DPI. The Windows editor
+and runtime convert Fusion LOGFONT values on input and output. Base fonts,
+inline sizes and named formats use the same scale for measurement and drawing.
+Pass point sizes directly. Remove manual DPI corrections from setters and
+save/load expressions when upgrading. Existing stored heights are retained
+because projects carry no record of the original display DPI.
+
 ## Text and index boundaries
 
 The parser, font styles, word wrapping, remarks, tag and icon parameters and

@@ -521,7 +521,7 @@ short WINAPI DLLExport Action_EmbedFont(LPRDATA rdPtr, long param1, long param2)
 	Oc.IterateObjectWithIdentifier(rdPtr, rdPtr->rHo.hoIdentifier, [fontName](LPRO pObject) {
 		LPRDATA pObj = (LPRDATA)pObject;
         if (fontName.HasName(pObj->logFont.lfFaceName)) {
-            SetRunObjectFont(pObj, &pObj->logFont, nullptr);
+            pObj->bFontChanged = true;
         }
 		});
 
