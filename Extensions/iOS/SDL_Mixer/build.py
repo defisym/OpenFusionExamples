@@ -1,6 +1,7 @@
 """Build the two iOS arm64 slices with the same pinned audio inputs as Android."""
 from pathlib import Path
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import subprocess
 import sys
 
@@ -18,8 +19,7 @@ def main():
     parser.add_argument('output', type=Path)
     args = parser.parse_args()
     src = build_android.prepare(args.work/'sources')
-    frameworks = []
-    for sdk in ('iphoneos','iphonesimulator'):
+    def build_slice(sdk):
         build = args.work/sdk
         run('cmake','-G','Xcode','-S',port,'-B',build,'-DCMAKE_SYSTEM_NAME=iOS',
             '-DCMAKE_OSX_SYSROOT='+sdk,'-DCMAKE_OSX_ARCHITECTURES=arm64',
@@ -32,7 +32,11 @@ def main():
         framework = next(p for p in build.rglob('OFEMixer.framework') if (p/'OFEMixer').is_file())
         run('xcrun','otool','-L',framework/'OFEMixer')
         run('xcrun','lipo','-verify_arch','arm64',framework/'OFEMixer')
-        frameworks += ['-framework',framework]
+        return framework
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        device, simulator = pool.map(build_slice, ('iphoneos','iphonesimulator'))
+    frameworks = ['-framework',device,'-framework',simulator]
     run('xcodebuild','-create-xcframework',*frameworks,'-output',args.output/'OFEMixer.xcframework')
 
 if __name__ == '__main__':

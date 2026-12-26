@@ -40,7 +40,7 @@ include("../../SDL_Mixer/Bridge/Core.cmake")
 ofe_mixer_bridge(OFEMixer)
 set_source_files_properties(OFEMixer.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 target_include_directories(OFEMixer PRIVATE "${audio}" "${OFE_SDL_SOURCE}/include")
-target_link_libraries(OFEMixer PRIVATE SDL2_mixer_ext_Static SDL2-static "-framework Foundation" "-framework AVFoundation" "-framework AudioToolbox" "-framework CoreAudio" "-framework UIKit")
+target_link_libraries(OFEMixer PRIVATE SDL2_mixer_ext_Static SDL2-static "-framework Foundation" "-framework AVFoundation" "-framework AudioToolbox" "-framework CoreAudio" "-framework UIKit" "-framework CoreMotion")
 target_link_options(OFEMixer PRIVATE "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/exports.txt")
 set_target_properties(OFEMixer PROPERTIES FRAMEWORK TRUE PUBLIC_HEADER OFEMixer.h
     MACOSX_FRAMEWORK_IDENTIFIER org.openfusionexamples.mixer
