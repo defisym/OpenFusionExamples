@@ -60,6 +60,10 @@ def compile_native(a):
         run([cmake,'--build',build,'--parallel'])
         stage=a.build/'stage'/abi;stage.mkdir(parents=True,exist_ok=True)
         shutil.copy2(build/'libfini.so',stage/'libfini.so')
+        host = next((ndk/'toolchains/llvm/prebuilt').iterdir())
+        strip = host/'bin'/('llvm-strip.exe' if os.name == 'nt' else 'llvm-strip')
+        for library in (stage/'libfini.so', common_stages[abi]/'libofe_encryption.so', common_stages[abi]/'libc++_shared.so'):
+            run([strip, '--strip-unneeded', library])
         abi_dirs[abi]=stage
     return abi_dirs, common_stages, licenses
 
@@ -78,4 +82,4 @@ if __name__ == '__main__':
     for abi, folder in clients.items():
         (args.output/abi).mkdir()
         shutil.copyfile(folder/'libfini.so', args.output/abi/'libfini.so')
-    encryption_runtime.publish(common, notices, args.output/'OFEEncryption.zip')
+    encryption_runtime.publish(common, notices, args.output/'OFEEncryption.zip', include_sources=False)

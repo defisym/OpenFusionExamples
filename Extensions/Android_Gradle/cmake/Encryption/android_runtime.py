@@ -22,7 +22,7 @@ def validate_elf(path,abi):
     if not loads:raise RuntimeError(f'ELF has no load segments: {path}')
 
 
-def publish(abi_dirs, licenses, destination=None):
+def publish(abi_dirs, licenses, destination=None, *, include_sources=True):
     if destination is None:
         destination = Path(__file__).resolve().parent / 'ToInstall/OFEEncryption.zip'
     destination.parent.mkdir(parents=True,exist_ok=True)
@@ -33,7 +33,7 @@ def publish(abi_dirs, licenses, destination=None):
         EXT/'Android_Gradle/app/src/main/cpp/Encryption/CMakeLists.txt',
         Path(__file__).with_name('README.md'),
         EXT/'_Script/Encryption/prepare_openssl.py',EXT/'_Script/Encryption/README.md']
-    for path in sources:
+    for path in sources if include_sources else ():
         payload['source/Extensions/'+path.relative_to(EXT).as_posix()]=path.read_bytes()
     for abi,directory in abi_dirs.items():
         for name in ('libofe_encryption.so','libc++_shared.so'):
