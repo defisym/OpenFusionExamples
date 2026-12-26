@@ -52,7 +52,6 @@ jobs:
           python Extensions/Android_Gradle/tests/sdl_mixer/ci.py android
 
   ios:
-    needs: [android, playback]
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -60,12 +59,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Compile packaged Fusion adapter and link device and simulator probes
+      - name: Resolve or build both arm64 OFEMixer slices
+        id: mixer
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           sudo xcode-select --switch /Applications/Xcode_26.0.1.app
-          python Extensions/iOS/SDL_Mixer/tests/verify.py
+          python Extensions/Android_Gradle/tests/sdl_mixer/ci.py mixer-ios
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: ${{ steps.mixer.outputs.name }}
+          path: ${{ steps.mixer.outputs.path }}
+          if-no-files-found: error
+          retention-days: 30
+      - name: Compile packaged Fusion adapter and link device and simulator probes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python Extensions/iOS/SDL_Mixer/tests/verify.py
   playback:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

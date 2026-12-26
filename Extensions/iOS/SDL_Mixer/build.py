@@ -33,7 +33,7 @@ def main():
         if not (framework/'Headers/OFEMixer.h').is_file():
             raise RuntimeError('Missing public OFEMixer header')
         run('xcrun','otool','-L',framework/'OFEMixer')
-        run('xcrun','lipo','-verify_arch','arm64',framework/'OFEMixer')
+        run('xcrun','lipo',framework/'OFEMixer','-verify_arch','arm64')
         return framework
 
     with ThreadPoolExecutor(max_workers=2) as pool:

@@ -16,6 +16,9 @@ def native(component):
     key = artifacts.fingerprint(component)
     name = artifacts.artifact_name(component,key)
     output = work/name
+    if output.exists():
+        artifacts.verify(output,component,key)
+        return output
     found = artifacts.remote_artifact(name)
     if found:
         artifacts.run('gh','run','download',str(found['workflow_run']['id']),
@@ -42,4 +45,12 @@ def android():
     print('Verified four packaged JNI variants')
 
 if __name__ == '__main__':
-    android()
+    if sys.argv[1] == 'android':
+        android()
+    elif sys.argv[1] == 'mixer-ios':
+        folder = native('mixer-ios')
+        with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+            print('name='+folder.name,file=output)
+            print('path='+str(folder),file=output)
+    else:
+        raise ValueError(sys.argv[1])
