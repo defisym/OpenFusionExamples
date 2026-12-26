@@ -56,7 +56,7 @@ class ExportTests(unittest.TestCase):
             (config/'README.md').write_text('owned fixture')
             runtime=extension/'Fini/ToInstall/Files/Data/Runtime/iPhone';runtime.mkdir(parents=True)
             previous=runtime/'Fini-iOS.zip';previous.write_bytes(b'known good client package')
-            common_output=extension/'Android_Gradle/cmake/Encryption/ToInstall';common_output.mkdir(parents=True)
+            common_output=extension/'iOS/Encryption/ToInstall';common_output.mkdir(parents=True)
             previous_common=common_output/'OFEEncryption-iOS.zip';previous_common.write_bytes(b'known good common package')
             bad=artifact(b'// different interface\n')
             manifest=dict(bad[0],file='Fini.xcframework.zip',requires=['OFEEncryption/1'])
@@ -66,69 +66,106 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(previous.read_bytes(),b'known good client package')
             self.assertEqual(previous_common.read_bytes(),b'known good common package')
 
-    def test_export_configuration_dry_run_preservation_and_idempotency(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);bundle=root/'Renamed.xcodeproj';bundle.mkdir()
-            model=generate_project.build_model();objects=model['objects'];app=objects[generate_project.uid('Fini')]
-            app.update(name='App',productType='com.apple.product-type.application')
-            objects[generate_project.uid('product')]['path']='App.app'
-            for key in objects[app['buildConfigurationList']]['buildConfigurations']:
-                objects[key]['buildSettings'].update(DEVELOPMENT_TEAM='keep-team',IPHONEOS_DEPLOYMENT_TARGET='18.0',OTHER_LDFLAGS=['-custom'], LD_RUNPATH_SEARCH_PATHS=['@loader_path/Custom'])
-            project=bundle/'project.pbxproj';project.write_text(render(model));before=project.read_bytes()
-            for sdk in ('iphoneos','iphonesimulator'):(root/f'libFini_{sdk}.a').write_bytes(b'!<arch>\nfixture')
-            common=root/'Common.xcframework';common.mkdir()
-            libraries = []
-            for variant in ('device', 'simulator'):
-                folder = common / variant / 'OFEEncryption.framework'
-                folder.mkdir(parents=True)
-                (folder / 'OFEEncryption').write_bytes(b'fixture')
-                entry = dict(SupportedPlatform='ios', SupportedArchitectures=['arm64'],
-                             LibraryIdentifier=variant, LibraryPath=folder.name)
-                if variant == 'simulator':
-                    entry['SupportedPlatformVariant'] = variant
-                    entry['SupportedArchitectures'].append('x86_64')
-                libraries.append(entry)
 
-            info = common / 'Info.plist'
-            info.write_bytes(plistlib.dumps({'AvailableLibraries': libraries}))
-            binary = common / 'device/OFEEncryption.framework/OFEEncryption'
-            binary.write_bytes(b'')
-            with self.assertRaisesRegex(ValueError, 'Missing shared framework binary'):
-                configure.configure(bundle, common)
-            self.assertEqual(project.read_bytes(), before)
-            binary.write_bytes(b'fixture')
+class ExportConfigurationTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = self.root = Path(temp.name)
+        bundle = self.bundle = root/'Renamed.xcodeproj'
+        bundle.mkdir()
+        model=generate_project.build_model();objects=model['objects'];app=objects[generate_project.uid('Fini')]
+        app.update(name='App',productType='com.apple.product-type.application')
+        objects[generate_project.uid('product')]['path']='App.app'
+        for key in objects[app['buildConfigurationList']]['buildConfigurations']:
+            objects[key]['buildSettings'].update(DEVELOPMENT_TEAM='keep-team',IPHONEOS_DEPLOYMENT_TARGET='18.0',OTHER_LDFLAGS=['-custom'], LD_RUNPATH_SEARCH_PATHS=['@loader_path/Custom'])
+        project=bundle/'project.pbxproj';project.write_text(render(model))
+        common=root/'Common.xcframework';common.mkdir()
+        libraries = []
+        for variant in ('device', 'simulator'):
+            folder = common / variant / 'OFEEncryption.framework'
+            folder.mkdir(parents=True)
+            (folder / 'OFEEncryption').write_bytes(b'fixture')
+            entry = dict(SupportedPlatform='ios', SupportedArchitectures=['arm64'],
+                         LibraryIdentifier=variant, LibraryPath=folder.name)
+            if variant == 'simulator':
+                entry['SupportedPlatformVariant'] = variant
+                entry['SupportedArchitectures'].append('x86_64')
+            libraries.append(entry)
 
-            with contextlib.redirect_stdout(io.StringIO()) as preview:
-                self.assertGreater(configure.configure(bundle,common,dry_run=True),0)
-            self.assertIn('OTHER_LDFLAGS',preview.getvalue())
-            self.assertEqual(project.read_bytes(),before);self.assertFalse((root/'Frameworks').exists())
-            self.assertGreater(configure.configure(bundle,common),0)
-            first=project.read_bytes();self.assertEqual(configure.configure(bundle,common),0);self.assertEqual(project.read_bytes(),first)
-            parsed=Project(first.decode());settings=[parsed.plain(key)['buildSettings'] for key in objects[app['buildConfigurationList']]['buildConfigurations']]
-            for value in settings:
-                self.assertEqual(value['DEVELOPMENT_TEAM'],'keep-team');self.assertEqual(value['IPHONEOS_DEPLOYMENT_TARGET'],'18.0')
-                self.assertIn('-custom',value['OTHER_LDFLAGS[sdk=iphoneos*]'])
-                self.assertEqual(value['ARCHS'], '$(ARCHS_STANDARD)')
-                self.assertNotIn('ARCHS[sdk=iphonesimulator*]', value)
-                self.assertEqual(value['LD_RUNPATH_SEARCH_PATHS'],
-                                 ['@loader_path/Custom', '$(inherited)', '@executable_path/Frameworks'])
-            self.assertEqual(sum(parsed.plain(key).get('isa')=='PBXCopyFilesBuildPhase' for key in parsed.objects),1)
-            exported=root/'Classes/Extensions/CRunFini.mm'
-            exported.parent.mkdir(parents=True)
-            exported.write_text('// owned adapter fixture')
-            core=root/'OFEFini/Fini/IniStorage.h'
-            core.parent.mkdir(parents=True)
-            core.touch()
-            self.assertGreater(configure.configure(bundle,common),0)
-            first=project.read_bytes()
-            self.assertIn(b'-std=c++20',first)
-            self.assertNotIn(b'-lFini_',first)
-            self.assertEqual(configure.configure(bundle,common),0)
-            header=common/'public.h';header.write_bytes(b'interface\n')
-            destination=root/'Frameworks/OFEEncryption.xcframework/public.h';destination.write_bytes(b'interface\r\n')
-            self.assertEqual(configure.configure(bundle,common),0)
-            (common/'modified').write_text('different')
-            with self.assertRaisesRegex(ValueError,'overwrite'):configure.configure(bundle,common)
-            self.assertEqual(project.read_bytes(),first)
+        info = common / 'Info.plist'
+        info.write_bytes(plistlib.dumps({'AvailableLibraries': libraries}))
+        self.common = common
+        self.project = project
+        self.configs = objects[app['buildConfigurationList']]['buildConfigurations']
 
-if __name__=='__main__':unittest.main()
+    def add_legacy_archives(self):
+        for sdk in ('iphoneos', 'iphonesimulator'):
+            (self.root/f'libFini_{sdk}.a').write_bytes(b'!<arch>\nfixture')
+
+    def test_invalid_framework_preserves_project(self):
+        self.add_legacy_archives()
+        common, bundle, project = self.common, self.bundle, self.project
+        before = project.read_bytes()
+        binary = common / 'device/OFEEncryption.framework/OFEEncryption'
+        binary.write_bytes(b'')
+        with self.assertRaisesRegex(ValueError, 'Missing shared framework binary'):
+            configure.configure(bundle, common)
+        self.assertEqual(project.read_bytes(), before)
+
+    def test_legacy_preview_preserves_project(self):
+        self.add_legacy_archives()
+        root, common, bundle, project = self.root, self.common, self.bundle, self.project
+        before = project.read_bytes()
+        with contextlib.redirect_stdout(io.StringIO()) as preview:
+            self.assertGreater(configure.configure(bundle,common,dry_run=True),0)
+        self.assertIn('OTHER_LDFLAGS',preview.getvalue())
+        self.assertEqual(project.read_bytes(),before);self.assertFalse((root/'Frameworks').exists())
+
+    def test_legacy_preserves_build_settings(self):
+        self.add_legacy_archives()
+        common, bundle, project = self.common, self.bundle, self.project
+        self.assertGreater(configure.configure(bundle,common),0)
+        first=project.read_bytes();self.assertEqual(configure.configure(bundle,common),0);self.assertEqual(project.read_bytes(),first)
+        parsed=Project(first.decode());settings=[parsed.plain(key)['buildSettings'] for key in self.configs]
+        for value in settings:
+            self.assertEqual(value['DEVELOPMENT_TEAM'],'keep-team');self.assertEqual(value['IPHONEOS_DEPLOYMENT_TARGET'],'18.0')
+            self.assertIn('-custom',value['OTHER_LDFLAGS[sdk=iphoneos*]'])
+            self.assertEqual(value['ARCHS'], '$(ARCHS_STANDARD)')
+            self.assertNotIn('ARCHS[sdk=iphonesimulator*]', value)
+            self.assertEqual(value['LD_RUNPATH_SEARCH_PATHS'],
+                             ['@loader_path/Custom', '$(inherited)', '@executable_path/Frameworks'])
+        self.assertEqual(sum(parsed.plain(key).get('isa')=='PBXCopyFilesBuildPhase' for key in parsed.objects),1)
+
+    def test_migration_to_source_adapter(self):
+        self.add_legacy_archives()
+        configure.configure(self.bundle, self.common)
+        self.configure_source()
+
+    def configure_source(self):
+        root, common, bundle, project = self.root, self.common, self.bundle, self.project
+        exported=root/'Classes/Extensions/CRunFini.mm'
+        exported.parent.mkdir(parents=True)
+        exported.write_text('// owned adapter fixture')
+        core=root/'OFEFini/Fini/IniStorage.h'
+        core.parent.mkdir(parents=True)
+        core.touch()
+        self.assertGreater(configure.configure(bundle,common),0)
+        first=project.read_bytes()
+        self.assertIn(b'-std=c++20',first)
+        self.assertNotIn(b'-lFini_',first)
+        self.assertEqual(configure.configure(bundle,common),0)
+
+    def test_fresh_source_export_and_framework_conflicts(self):
+        self.configure_source()
+        root, common, bundle, project = self.root, self.common, self.bundle, self.project
+        first = project.read_bytes()
+        header=common/'public.h';header.write_bytes(b'interface\n')
+        destination=root/'Frameworks/OFEEncryption.xcframework/public.h';destination.write_bytes(b'interface\r\n')
+        self.assertEqual(configure.configure(bundle,common),0)
+        (common/'modified').write_text('different')
+        with self.assertRaisesRegex(ValueError,'overwrite'):configure.configure(bundle,common)
+        self.assertEqual(project.read_bytes(),first)
+
+if __name__ == '__main__':
+    unittest.main()
