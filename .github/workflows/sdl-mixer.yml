@@ -52,7 +52,7 @@ jobs:
           python Extensions/Android_Gradle/tests/sdl_mixer/ci.py android
 
   ios:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -73,12 +73,33 @@ jobs:
           path: ${{ steps.mixer.outputs.path }}
           if-no-files-found: error
           retention-days: 30
-      - name: Compile packaged adapter, link both slices and play Opus and WavPack in Simulator
+      - name: Compile packaged adapter and link both arm64 slices
         env:
           GH_TOKEN: ${{ github.token }}
+        run: python Extensions/iOS/SDL_Mixer/tests/verify.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulator-playback
+          path: ${{ runner.temp }}/fusion/playback
+          if-no-files-found: error
+          retention-days: 1
+  ios-playback:
+    needs: ios
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulator-playback
+          path: ${{ runner.temp }}/playback
+      - name: Play Opus and WavPack in the arm64 iOS Simulator
         run: |
           python -m pip install imageio-ffmpeg==0.6.0
-          python Extensions/iOS/SDL_Mixer/tests/verify.py
+          python Extensions/iOS/SDL_Mixer/tests/playback.py "$RUNNER_TEMP/playback"
   playback:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
