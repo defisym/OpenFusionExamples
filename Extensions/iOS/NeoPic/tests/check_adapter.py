@@ -52,7 +52,7 @@ def check(tmp, native):
         binary = tmp / target
         framework = frameworks["device" if sdk == "iphoneos" else "simulator"]
         subprocess.run([*flags, root / "tests/FusionLink.mm", tmp / f"libNeoPic_{sdk}.a",
-                        "-ObjC", "-lobjc", "-framework", "Foundation", "-framework", "CoreGraphics",
+                        "-Wl,-ObjC", "-lobjc", "-framework", "Foundation", "-framework", "CoreGraphics",
                         "-framework", "UIKit", "-F", framework, "-framework", "OFEEncryption",
                         "-Wl,-rpath,@executable_path/Frameworks", "-o", binary], check=True)
         linked = subprocess.check_output(["xcrun", "otool", "-L", binary], text=True)
