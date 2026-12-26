@@ -22,6 +22,13 @@ cl /nologo /std:c++latest /EHsc /utf-8 /MD /I"%root%\_DeLib" /I"%HarfBuzzInclude
 if errorlevel 1 exit /b 1
 "%build%\batch.exe" "%WINDIR%\Fonts\arial.ttf"
 if not "%errorlevel%"=="0" exit /b 1
+cl /nologo /std:c++latest /EHsc /utf-8 /MD /I"%root%\_DeLib" /I"%root%\_3rdLib" ^
+    /I"%sdk%\Extensions\_3rdLib\Boost" /I"%HarfBuzzInclude%" ^
+    /Fo"%build%\opentype.obj" /Fe"%build%\opentype.exe" "%root%\NeoStr\tests\NeoStrOpenTypeRegression.cpp" ^
+    /link /LIBPATH:"%HarfBuzzLib%" harfbuzz-gpu.lib harfbuzz.lib dwrite.lib gdi32.lib user32.lib
+if errorlevel 1 exit /b 1
+"%build%\opentype.exe" "%WINDIR%\Fonts\arial.ttf" "%WINDIR%\Fonts\NotoSansJP-VF.ttf"
+if not "%errorlevel%"=="0" exit /b 1
 set "gpuFlags=/DNEOSTR_HARFBUZZ_GPU"
 set "gpuLibs=/LIBPATH:"%HarfBuzzLib%" harfbuzz-gpu.lib harfbuzz.lib dwrite.lib"
 

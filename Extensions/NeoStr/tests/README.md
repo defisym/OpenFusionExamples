@@ -98,6 +98,41 @@ to the intermediate directory.
 
 The standard tests use memory surfaces and need no Fusion display.
 
+## Shared OpenType renderer
+
+`Extensions/_DeLib` holds the shared C++ implementation. The dependency path
+is NeoStrCore, NeoStrRendererOpenType, NeoStrHarfBuzzBatch and a native frame
+sink. HarfBuzz supplies font tables, glyph advances and outlines. The platform
+owns the font sources, graphics context, target, icons and final presentation.
+The existing Windows extension keeps its GDI measurements. The platform sink
+receives positioned glyphs, straight ARGB colors and target dimensions.
+
+Register scalable fonts before constructing the core. AddFont takes a borrowed
+HarfBuzz blob and a zero-based face index for collections. AddFace accepts a
+borrowed face from a platform loader. The renderer keeps its own reference.
+Keep each renderer on one thread. Point sizes use 96 logical pixels per inch.
+The family name is the name used by the format commands.
+
+~~~cpp
+NeoStrRendererOpenType renderer(sink);
+if (!renderer.AddFont(U"Body", latin) || !renderer.AddFont(U"Japanese", cjk))
+    return false;
+WordBreakHandler words;
+NeoStrCore text(renderer, adapter, words, {U"Body", -32}, 0xffffffff, 0);
+~~~
+
+Measurement and encoding share face selection. A missing code point tries
+registered families in order, then U+FFFD and a question mark. The original
+string and its offsets stay intact. Register real bold or italic faces for
+the best results. Variable weight and synthetic styles are also supported.
+The existing character-based layout still uses nominal advances. Hinting
+and rounding can differ from GDI. The host can call SetAnimating(true)
+during reveal or shake to reuse an unchanged prefix, then SetAnimating(false)
+to release it. The default drops geometry after submission.
+
+RunRegression includes the SDK-independent OpenType fixture in the optional
+build below. This change adds no mobile Runtime adapter or release package.
+
 ## Optional Windows GPU backend
 
 The default build has no HarfBuzz dependency. To opt in, use an x86 v143
