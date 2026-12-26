@@ -39,17 +39,17 @@ struct NeoStrFontCacheGDIPlus :public NeoStrFontCache {
 
     bool HasFont(const NeoStrFontInfo& fontInfo) const override;
     NeoStrFont GetFont(const NeoStrFontInfo& fontInfo) const override;
-    CharSize GetCharSize(const wchar_t wChar, const NeoStrFontInfo& fontInfo) override;
+    CharSize GetCharSize(const char32_t wChar, const NeoStrFontInfo& fontInfo) override;
 
     Font* GetFontPointer(const LOGFONT& logFont) const;
     Font* GetFontPointerWithCache(const LOGFONT& logFont) const;
-    CharSize GetCharSizeWithCache(const wchar_t wChar,
+    CharSize GetCharSizeWithCache(const char32_t wChar,
          const LOGFONT& logFont);
     const CharSizeCacheItem& GetCharSizeCacheItem(const LOGFONT& logFont);
 
-    static CharSize MeasureGDIPlus(wchar_t ch, Font& font, CharSizeCacheItem& item);
+    static CharSize MeasureGDIPlus(char32_t ch, Font& font, CharSizeCacheItem& item);
     static int GetFontStyle(const LOGFONT& logFont);
-    static CharSize GetCharSizeRaw(const wchar_t wChar, const HDC hdc);
+    static CharSize GetCharSizeRaw(const char32_t wChar, const HDC hdc);
     static size_t LogFontHasher(const LOGFONT& logFont);
 };
 

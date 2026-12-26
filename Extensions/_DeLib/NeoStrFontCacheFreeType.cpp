@@ -87,7 +87,7 @@ NeoStrFont NeoStrFontCacheFreeType::GetFont(const NeoStrFontInfo& fontInfo) cons
     return NeoStrFont();
 }
 
-CharSize NeoStrFontCacheFreeType::GetCharSize(const wchar_t wChar, const NeoStrFontInfo& fontInfo) {
+CharSize NeoStrFontCacheFreeType::GetCharSize(const char32_t wChar, const NeoStrFontInfo& fontInfo) {
     return CharSize();
 }
 

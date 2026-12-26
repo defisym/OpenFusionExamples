@@ -1,6 +1,8 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
+#include <vector>
 
 #include "NeoStrContext.h"
 #include "NeoStrLayout.h"
@@ -10,7 +12,7 @@ using NeoStrFont = void*;
 struct NeoStrFontInfo {};
 
 struct NeoStrFontCache {
-    using CharSizeCache = std::map<wchar_t, CharSize>;
+    using CharSizeCache = std::map<char32_t, CharSize>;
     WordBreakHandler* pWordBreakCache = nullptr;
 
     enum class FontNameID :std::uint16_t {
@@ -79,5 +81,5 @@ struct NeoStrFontCache {
 
     virtual bool HasFont(const NeoStrFontInfo& fontInfo) const = 0;
     virtual NeoStrFont GetFont(const NeoStrFontInfo& fontInfo) const = 0;
-    virtual CharSize GetCharSize(const wchar_t wChar, const NeoStrFontInfo& fontInfo) = 0;
+    virtual CharSize GetCharSize(const char32_t wChar, const NeoStrFontInfo& fontInfo) = 0;
 };

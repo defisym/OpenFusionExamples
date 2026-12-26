@@ -31,11 +31,11 @@ public:
     NeoStrFontCacheGDIPlus* Cache() const { return cache; }
     NeoStrFontStyle InitialStyle() const;
     int PointHeight(int points) const override;
-    CharSize Measure(wchar_t ch, const NeoStrFontStyle& style) override;
+    CharSize Measure(char32_t ch, const NeoStrFontStyle& style) override;
     NeoStrFontMetrics Metrics(const NeoStrFontStyle& style) override;
     bool Begin(int width, int height) override;
     void SelectFont(const NeoStrFontStyle& style) override;
-    void Draw(wchar_t ch, float x, float y, std::uint32_t argb, const CharSize* debugBounds) override;
+    void Draw(char32_t ch, float x, float y, std::uint32_t argb, const CharSize* debugBounds) override;
     bool Submit(NeoStrTextureSink& sink) override;
     void SetExternalTarget(Graphics* external) { target = external; }
 };

@@ -1,5 +1,7 @@
 #include "NeoStrFontCacheGDIPlus.h"
 #include "NeoStrDefinitions.h"
+#include "UnicodeConversion.h"
+#include <format>
 
 #ifdef ENABLE_GDIPLUS
 
@@ -69,7 +71,7 @@ NeoStrFont NeoStrFontCacheGDIPlus::GetFont(const NeoStrFontInfo& fontInfo) const
     return GetFontPointerWithCache(logFont);
 }
 
-CharSize NeoStrFontCacheGDIPlus::GetCharSize(const wchar_t wChar,
+CharSize NeoStrFontCacheGDIPlus::GetCharSize(const char32_t wChar,
     const NeoStrFontInfo& fontInfo) {
     const auto& logFont = static_cast<const NeoStrFontInfoGDIPlus&>(fontInfo).logFont;
     return GetCharSizeWithCache(wChar, logFont);
@@ -146,7 +148,7 @@ Font* NeoStrFontCacheGDIPlus::GetFontPointerWithCache(const LOGFONT& logFont) co
     }
 }
 
-CharSize NeoStrFontCacheGDIPlus::GetCharSizeWithCache(const wchar_t wChar, const LOGFONT& logFont) {
+CharSize NeoStrFontCacheGDIPlus::GetCharSizeWithCache(const char32_t wChar, const LOGFONT& logFont) {
     const auto logFontHash = LogFontHasher(logFont);
     const auto it = pCharSzCacheWithFont->find(logFontHash);
 
@@ -222,19 +224,21 @@ CharSizeCacheItem::CharSizeCacheItem(Font& font)
     tm.tmExternalLeading = (std::max)(0L, spacing - tm.tmHeight);
 }
 
-CharSize NeoStrFontCacheGDIPlus::MeasureGDIPlus(wchar_t ch, Font& font, CharSizeCacheItem& item) {
+CharSize NeoStrFontCacheGDIPlus::MeasureGDIPlus(char32_t ch, Font& font, CharSizeCacheItem& item) {
     CharSize size{0, item.tm.tmHeight};
     if (!ch || ch == L'\r' || ch == L'\n') return size;
 
     StringFormat format(StringFormat::GenericTypographic());
     format.SetFormatFlags(format.GetFormatFlags() | Gdiplus::StringFormatFlagsMeasureTrailingSpaces);
-    Gdiplus::CharacterRange range(0, 1);
+    const auto units = utf32_to_wide({&ch, 1});
+    const auto length = static_cast<INT>(units.size());
+    Gdiplus::CharacterRange range(0, length);
     format.SetMeasurableCharacterRanges(1, &range);
     Gdiplus::Region region;
     const RectF layout(0, 0, 65535, 65535);
     RectF bounds;
     auto& graphics = *item.measureGraphics;
-    if (graphics.MeasureCharacterRanges(&ch, 1, &font, layout, &format, 1, &region) == Gdiplus::Ok
+    if (graphics.MeasureCharacterRanges(units.data(), length, &font, layout, &format, 1, &region) == Gdiplus::Ok
         && region.GetBounds(&bounds, &graphics) == Gdiplus::Ok) {
         size.width = std::lround(bounds.Width);
     }
@@ -260,9 +264,10 @@ int NeoStrFontCacheGDIPlus::GetFontStyle(const LOGFONT& logFont) {
     return fontStyle;
 }
 
-CharSize NeoStrFontCacheGDIPlus::GetCharSizeRaw(const wchar_t wChar, const HDC hdc) {
+CharSize NeoStrFontCacheGDIPlus::GetCharSizeRaw(const char32_t wChar, const HDC hdc) {
     SIZE sz = { 0,0 };
-    GetTextExtentPoint32(hdc, &wChar, 1, &sz);
+    const auto units = utf32_to_wide({&wChar, 1});
+    GetTextExtentPoint32W(hdc, units.data(), static_cast<int>(units.size()), &sz);
 
     // special: shouldn't have width to fix non-left align offset		
     if (wChar == L'\r' || wChar == L'\n' || wChar == L'\0') {
@@ -273,7 +278,7 @@ CharSize NeoStrFontCacheGDIPlus::GetCharSizeRaw(const wchar_t wChar, const HDC h
 
     }
 
-    return *(CharSize*)&sz;
+    return {sz.cx, sz.cy};
 }
 
 size_t NeoStrFontCacheGDIPlus::LogFontHasher(const LOGFONT& logFont) {

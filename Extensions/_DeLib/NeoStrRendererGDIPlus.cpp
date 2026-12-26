@@ -1,5 +1,6 @@
 #include "NeoStrRendererGDIPlus.h"
 #include "NeoStrDefinitions.h"
+#include "UnicodeConversion.h"
 
 NeoStrRendererGDIPlus::NeoStrRendererGDIPlus(const LOGFONT& base,
     NeoStrContextGDIPlus* context, NeoStrFontCacheGDIPlus* cache)
@@ -30,7 +31,7 @@ NeoStrRendererGDIPlus::~NeoStrRendererGDIPlus() {
 }
 
 NeoStrFontStyle NeoStrRendererGDIPlus::InitialStyle() const {
-    return {std::wstring(base.lfFaceName, wcsnlen(base.lfFaceName, LF_FACESIZE)),
+    return {to_utf32_string(std::wstring_view(base.lfFaceName, wcsnlen(base.lfFaceName, LF_FACESIZE))),
         static_cast<int>(base.lfHeight), static_cast<int>(base.lfWeight),
         base.lfItalic != 0, base.lfUnderline != 0, base.lfStrikeOut != 0};
 }
@@ -38,7 +39,10 @@ NeoStrFontStyle NeoStrRendererGDIPlus::InitialStyle() const {
 LOGFONT NeoStrRendererGDIPlus::NativeFont(const NeoStrFontStyle& style) const {
     auto font = base;
     std::fill_n(font.lfFaceName, LF_FACESIZE, L'\0');
-    style.face.copy(font.lfFaceName, LF_FACESIZE - 1);
+    const auto face = utf32_to_wide(style.face);
+    auto length = (std::min)(face.size(), size_t(LF_FACESIZE - 1));
+    if (length && face[length - 1] >= 0xd800 && face[length - 1] <= 0xdbff) --length;
+    face.copy(font.lfFaceName, length);
     font.lfHeight = style.height;
     font.lfWeight = style.weight;
     font.lfItalic = style.italic;
@@ -51,7 +55,7 @@ int NeoStrRendererGDIPlus::PointHeight(int points) const {
     return -MulDiv(points, dpi, 72);
 }
 
-CharSize NeoStrRendererGDIPlus::Measure(wchar_t ch, const NeoStrFontStyle& style) {
+CharSize NeoStrRendererGDIPlus::Measure(char32_t ch, const NeoStrFontStyle& style) {
     return cache->GetCharSize(ch, NeoStrFontInfoGDIPlus(NativeFont(style)));
 }
 
@@ -87,10 +91,12 @@ void NeoStrRendererGDIPlus::SelectFont(const NeoStrFontStyle& style) {
     selected = static_cast<Font*>(cache->GetFont(NeoStrFontInfoGDIPlus(NativeFont(style))));
 }
 
-void NeoStrRendererGDIPlus::Draw(wchar_t ch, float x, float y, std::uint32_t argb,
+void NeoStrRendererGDIPlus::Draw(char32_t ch, float x, float y, std::uint32_t argb,
     const CharSize* debugBounds) {
     brush->SetColor(Color(argb));
-    target->DrawString(&ch, 1, selected, PointF(x, y), StringFormat::GenericTypographic(), brush.get());
+    const auto units = utf32_to_wide({&ch, 1});
+    target->DrawString(units.data(), static_cast<INT>(units.size()), selected,
+        PointF(x, y), StringFormat::GenericTypographic(), brush.get());
     if (debugBounds) {
         Pen pen(brush.get(), 1);
         target->DrawRectangle(&pen, x, y, static_cast<float>(debugBounds->width),
