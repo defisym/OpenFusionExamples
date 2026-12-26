@@ -1,5 +1,7 @@
 // Deliberately compile without Windows, GDI+ or the Fusion SDK.
 #include "NeoStrCore.h"
+#include "HotSpot.h"
+#include "NeoStrString.h"
 #include <cassert>
 
 // A native frame for this fixture is the recorded text, with no pixel storage.
@@ -78,6 +80,16 @@ static void CheckFormatScopes() {
 }
 
 int main() {
+    int x = 9, y = 13;
+    UpdateHotSpot(HotSpotPos::CUSTOM, 31, 40, x, y);
+    assert(x == 9 && y == 13);
+    UpdateHotSpot(HotSpotPos::MB, 31, 40, x, y);
+    assert(x == 15 && y == 40);
+    constexpr std::u16string_view sample = u"[x[y]][z]a\\[";
+    assert(NeoStrString::Padding(sample) == std::u16string(9, 0x25a1) + u"a\\[");
+    assert(NeoStrString::NonCommandOffset(sample, 0) == 9);
+    assert(NeoStrString::NonCommandOffset(sample, 10) == 2);
+    assert(NeoStrString::NonCommandOffset(std::wstring_view(L"[a]b"), 0) == 3);
     CheckFormatScopes();
     RecordingAdapter adapter;
     RecordingRenderer renderer(adapter);

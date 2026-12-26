@@ -8,6 +8,7 @@
 
 // Common Include
 #include	"common.h"
+#include "NeoStrString.h"
 #include "NeoStrFontFiles.h"
 
 // Quick memo: content of the eventInformations arrays
@@ -1034,129 +1035,15 @@ long WINAPI DLLExport Expression_GetFilteredString(LPRDATA rdPtr, long param1) {
 long WINAPI DLLExport Expression_GetPaddingString(LPRDATA rdPtr, long param1) {
 	const LPCWSTR pStr = (LPCWSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
 
-	const auto len = wcslen(pStr);
-
-	if (len == 0) {
-		//Setting the HOF_STRING flag lets MMF know that you are a string.
-		rdPtr->rHo.hoFlags |= HOF_STRING;
-
-		//This returns a pointer to the string for MMF.
-		return (long)(Empty_Str);
-	}
-
-	*rdPtr->pExpRet = pStr;
-	const auto pStart = rdPtr->pExpRet->data();
-	
-	bool bInCommand = false;
-	size_t nestCount = 0;
-
-	//https://zh.wikipedia.org/wiki/%E8%99%9A%E7%BC%BA%E5%8F%B7
-	//const auto replaceChar = L'�';
-	const auto replaceChar = L'□';
-
-	for (size_t i = 0; i < len; i++) {
-		const auto pCur = pStart + i;
-
-		const auto curChar = pCur[0];
-		const auto nextChar = pCur[1];
-
-		// Escape
-		if (curChar == L'\\' && nextChar == L'[') {
-			i++;
-
-			continue;
-		}
-
-		// Parse Format
-		if (curChar == L'[') {
-			if (bInCommand) { nestCount++; }
-			else { bInCommand = true; }
-		}
-
-		if (bInCommand) {
-			pCur[0] = replaceChar;
-		}
-
-		if (bInCommand && curChar == L']') {
-			if (nestCount != 0) { nestCount--; }
-			else { bInCommand = false; }
-		}
-	}
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+	*rdPtr->pExpRet = NeoStrString::Padding(std::wstring_view(pStr));
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
-	return (long)(rdPtr->pExpRet->c_str());
+	return (long)rdPtr->pExpRet->c_str();
 }
 
 long WINAPI DLLExport Expression_GetNonCommandOffset(LPRDATA rdPtr, long param1) {
-	const auto pStrSrc = (LPCWSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-	size_t start = (size_t)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_LONG);
-
-	const auto srcLen = wcslen(pStrSrc);
-
-	auto GetNonCommandOffset = [] (LPCWSTR pSrc, size_t pSrcLen, size_t start)->size_t {
-		if (start >= pSrcLen) { return 0; }
-
-		const auto pStr = pSrc + start;
-		const auto len = wcslen(pStr);
-
-		if (len == 0) { return 0; }
-
-		const auto curChar = pStr[0];
-		const auto nextChar = pStr[1];
-
-		if (curChar == L'\\' && nextChar == L'[') {
-			return 1;
-		}
-
-		if (curChar == L'[') {
-			size_t end = 0;
-			size_t nestCount = 0;
-
-			while ((pStr + end)[0] != L']' || nestCount != 0) {
-				// protect for end
-				if (end == len) {
-					return len;
-				}
-
-				const auto pTest = pStr + end;
-
-				// handle nest format contorl for params
-				if ((pTest)[0] == L'\\' && (pTest + 1)[0] == L'[') {
-					end += 2;
-					continue;
-				}
-
-				if (end != 0 && (pTest)[0] == L'[') { nestCount++; }
-				if (nestCount != 0 && (pTest)[0] == L']') { nestCount--; }
-
-				end++;
-			}			
-
-			return end + 1;
-		}
-
-		// normal
-		return 0;
-	};
-
-	size_t totalOffset = 0;
-
-	for (;;) {
-		const auto curOffset = GetNonCommandOffset(pStrSrc, srcLen, start);
-		totalOffset += curOffset;
-
-		if (curOffset != 0) {
-			start += curOffset;
-		}
-		else {
-			break;
-		}
-	}
-	
-	return (long)totalOffset;
+	const LPCWSTR text = (LPCWSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
+	const size_t start = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_LONG);
+	return (long)NeoStrString::NonCommandOffset(std::wstring_view(text), start);
 }
 
 long WINAPI DLLExport Expression_GetHashedString(LPRDATA rdPtr, long param1) {
