@@ -16,6 +16,7 @@ typedef struct FixtureEvent {unsigned char evtFlags,evtFlags2;char rest[14];} *L
 #define ACTFLAGS_REPEAT 1
 @interface CValue : NSObject { @public id value; }
 -(int)getInt;
+-(double)getDouble;
 -(NSString*)getString;
 @end
 @interface CRun : NSObject {
@@ -32,6 +33,7 @@ typedef struct FixtureEvent {unsigned char evtFlags,evtFlags2;char rest[14];} *L
 #endif
 -(void)addBackdrop2:(id)backdrop;
 -(CValue*)getTempValue:(int)value;
+-(CValue*)getTempDouble:(double)value;
 -(CValue*)getTempString:(NSString*)value;
 @end
 @interface CExtension : NSObject {
@@ -39,6 +41,7 @@ typedef struct FixtureEvent {unsigned char evtFlags,evtFlags2;char rest[14];} *L
     void (*event)(void*,int); void* context;
 }
 -(CValue*)getExpParam;
+-(CObject*)getObjectFromFixed:(int)fixed;
 -(void)generateEvent:(int)code withParam:(int)param;
 @end
 @interface CRunExtension : NSObject { @public CRun* rh; CExtension* ho; }
@@ -55,6 +58,8 @@ typedef struct FixtureEvent {unsigned char evtFlags,evtFlags2;char rest[14];} *L
 -(NSString*)getParamExpString:(CRun*)run withNum:(int)index;
 @end
 @interface CActExtension : NSObject { @public NSArray* parameters;NSMutableData* eventData;LPEVP pParams[16];LPEVT pEvent; }
+-(double)getParamExpDouble:(CRun*)run withNum:(int)index;
+-(short)getParamObjectType:(CRun*)run withNum:(int)index;
 -(CObject*)getParamObject:(CRun*)run withNum:(int)index;
 -(void)prepare;
 -(int)getParamExpression:(CRun*)run withNum:(int)index;
@@ -83,19 +88,25 @@ typedef struct FixtureEvent {unsigned char evtFlags,evtFlags2;char rest[14];} *L
 @interface CImageBank:NSObject { @public NSMutableDictionary* images; }
 -(CImage*)getImageFromHandle:(unsigned short)handle;
 @end
-@interface CRunApp:NSObject { @public CImageBank* imageBank;COIList* OIList;NSMutableDictionary* resources;NSString* loadedPath; }
+@interface CRunApp:NSObject { @public CRunApp* parentApp;CImageBank* imageBank;COIList* OIList;NSMutableDictionary* resources;NSString* loadedPath; }
 -(NSData*)loadResourceData:(NSString*)path;
+@end
+@interface CRCom:NSObject { @public BOOL rcChanged; id rcSprite; }
+@end
+@interface CSpriteGen:NSObject
+-(void)modifSpriteEffect:(id)sprite withInkEffect:(int)mode andInkEffectParam:(int)value andEffectShader:(int)shader;
 @end
 @interface CObject:NSObject {
 @public short hoCreationId,hoNumber,hoOi,hoType,hoFlags,hoOEFlags,hoNextSelected,hoNumNext;
-    int hoX,hoY,hoImgXSpot,hoImgYSpot,hoIdentifier;CObjInfo* hoOiList;CRAni* roa;CRVal* rov;CRSpr* ros;
+    int hoX,hoY,hoImgXSpot,hoImgYSpot,hoIdentifier;CObjInfo* hoOiList;CRAni* roa;CRVal* rov;CRSpr* ros;CRCom* roc;
 }
+-(int)fixedValue;
 @end
 @interface CAnimDir:NSObject { @public short adNumberOfFrame;unsigned short* adFrames; }
 @end
 @interface CRAni:NSObject { @public CAnimDir* raAnimDirOffset; }
 @end
-@interface CRSpr:NSObject { @public int rsEffect,rsEffectParam,rsEffectShader;BOOL hidden; }
+@interface CRSpr:NSObject { @public CSpriteGen* spriteGen;int rsEffect,rsEffectParam,rsEffectShader;BOOL hidden; }
 -(void)obHide;
 @end
 @interface CRVal:NSObject { @public NSArray* values; }

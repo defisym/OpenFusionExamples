@@ -7,6 +7,7 @@ static CValue* makeValue(id value) {
     CValue* result=[[[CValue alloc] init] autorelease]; result->value=value; return result;
 }
 @implementation CValue
+-(double)getDouble {return [value doubleValue];}
 -(int)getInt { return [value intValue]; }
 -(NSString*)getString { return [value isKindOfClass:[NSString class]]?value:[value description]; }
 @end
@@ -42,10 +43,12 @@ static CValue* makeValue(id value) {
 }
 -(CRunMvtPhysics*)GetPhysicMovement:(CObject*)object {return nullptr;}
 -(void)addBackdrop2:(id)backdrop {[backdrops addObject:backdrop];[backdrop release];}
+-(CValue*)getTempDouble:(double)value {return makeValue(@(value));}
 -(CValue*)getTempValue:(int)value { return makeValue([NSNumber numberWithInt:value]); }
 -(CValue*)getTempString:(NSString*)value { return makeValue(value); }
 @end
 @implementation CExtension
+-(CObject*)getObjectFromFixed:(int)fixed {return nil;}
 -(CValue*)getExpParam { return makeValue([parameters objectAtIndex:nextParameter++]); }
 -(void)generateEvent:(int)code withParam:(int)param { if (event) event(context,code); }
 @end
@@ -76,6 +79,8 @@ static void prepare(NSArray* params,NSMutableData** storage,LPEVP* pointers,LPEV
 -(NSString*)getParamExpString:(CRun*)run withNum:(int)index { return [parameters objectAtIndex:index]; }
 @end
 @implementation CActExtension
+-(double)getParamExpDouble:(CRun*)run withNum:(int)index {return [[parameters objectAtIndex:index] doubleValue];}
+-(short)getParamObjectType:(CRun*)run withNum:(int)index {return pParams[index]->evp.evpW.evpW0;}
 -(void)prepare {prepare(parameters,&eventData,pParams,&pEvent);}
 -(void)dealloc {[eventData release];[super dealloc];}
 -(CObject*)getParamObject:(CRun*)run withNum:(int)index {id value=[parameters objectAtIndex:index];return [value isKindOfClass:[CObject class]]?value:nil;}
@@ -105,6 +110,7 @@ static void prepare(NSArray* params,NSMutableData** storage,LPEVP* pointers,LPEV
 -(CImage*)getImageFromHandle:(unsigned short)handle {return [images objectForKey:@(handle)];}
 @end
 @implementation CObject
+-(int)fixedValue {return hoNumber | ((int)hoCreationId<<16);}
 -(void)dealloc {[roa release];[rov release];[ros release];[super dealloc];}
 @end
 @implementation CAnimDir
