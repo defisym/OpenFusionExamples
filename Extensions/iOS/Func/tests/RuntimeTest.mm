@@ -2,7 +2,10 @@
 #import "RuntimeAPI.h"
 #include <cassert>
 
+#include <TargetConditionals.h>
+#if !TARGET_OS_IPHONE
 extern "C" void ofe_func_message(NSString*) {}
+#endif
 static int events;
 
 static void act(CRunFunc* f, int code, NSArray* values) {

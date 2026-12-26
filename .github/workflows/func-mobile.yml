@@ -1,0 +1,83 @@
+name: Func mobile
+on:
+  workflow_dispatch:
+  push:
+    paths: &paths
+      - '.github/workflows/func-mobile.yml'
+      - '.github/workflows/native-artifacts.yml'
+      - 'Extensions/Func/**'
+      - 'Extensions/_DeLib/**'
+      - 'Extensions/_3rdLib/Object*.h'
+      - 'Extensions/_Script/Func*'
+      - 'Extensions/_Script/NativeArtifacts.*'
+      - 'Extensions/_Script/AndroidNative.py'
+      - 'Extensions/_Script/FindTheWay.py'
+      - 'Extensions/_Script/PackageExtension.py'
+      - 'Extensions/Android_Gradle/**/Func/**'
+      - 'Extensions/Android_Gradle/**/CRunFunc.java'
+      - 'Extensions/Android_Gradle/**/_3rdLib/Object*.java'
+      - 'Extensions/Android_Gradle/tests/func/**'
+      - 'Extensions/Android_Gradle/tests/object_helpers/**'
+      - 'Extensions/iOS/Func/**'
+      - 'Extensions/iOS/Helpers/**'
+      - 'Extensions/iOS/Tools/**'
+      - 'Extensions/iOS/tests/**'
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;28.2.13676358'
+      - name: Check all ACEs and run the C++ ABI regression
+        run: |
+          python3 Extensions/Func/tests/check_aces.py
+          g++-14 -std=c++20 -IExtensions/Func -IExtensions/_DeLib Extensions/Func/FuncABI.cpp Extensions/Func/tests/FuncBridgeTest.cpp -o "$RUNNER_TEMP/test"
+          "$RUNNER_TEMP/test"
+      - name: Package all ABIs and load the Java adapter from the resulting ZIP
+        run: |
+          python3 Extensions/Android_Gradle/tests/object_helpers/run.py
+          python3 Extensions/Android_Gradle/cmake/Func/publish.py "$RUNNER_TEMP/Func.zip"
+          CXX=g++-14 cmake -S Extensions/Android_Gradle/cmake/Func -B "$RUNNER_TEMP/jni" -G Ninja
+          cmake --build "$RUNNER_TEMP/jni"
+          python3 Extensions/Android_Gradle/tests/func/run.py "$RUNNER_TEMP/jni" "$RUNNER_TEMP/Func.zip"
+  apple:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and verify the native device and simulator handoff
+        id: native
+        run: |
+          resolver=Extensions/_Script/NativeArtifacts.py
+          xcodebuild -version
+          python3 "$resolver" func --build "$RUNNER_TEMP/native" --host macos --expect "$(python3 "$resolver" func --fingerprint)"
+          echo "name=$(python3 "$resolver" func --artifact-name)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: ${{ steps.native.outputs.name }}
+          path: ${{ runner.temp }}/native
+          retention-days: 30
+          if-no-files-found: error
+      - name: Compile exported adapters and link each SDK against its own archive
+        run: |
+          python3 Extensions/iOS/Func/tests/check_export.py "$RUNNER_TEMP/native" "$RUNNER_TEMP/export"
+          python3 Extensions/iOS/tests/run_runtime_fixture.py --helpers-only
