@@ -133,6 +133,21 @@ to release it. The default drops geometry after submission.
 RunRegression includes the SDK-independent OpenType fixture in the optional
 build below. This change adds no mobile Runtime adapter or release package.
 
+### OpenGL ES 3 target
+
+Pair one `NeoStrGLES3` sink with one renderer and context. Bind a complete
+offscreen framebuffer of the requested size before submission. The sink
+clears color attachment 0, draws premultiplied text and restores host state.
+Composite icons in the platform adapter afterwards. Call `Release()` while
+the context is current or `ContextLost()` after it disappears.
+
+Build `tests/NeoStrGLES3Regression.cpp` and `../_DeLib/NeoStrGLES3.cpp`
+with the same C++ and include settings as the OpenType test. Link HarfBuzz
+GPU, HarfBuzz, EGL and GLES 3. Pass a Noto Sans JP font file as the first
+argument. The standalone EGL test checks translucent edges, inherited GL
+state, repeat draws, release and recreation, and an empty reveal. It does
+not require a Fusion mobile runtime.
+
 ## Optional Windows GPU backend
 
 The default build has no HarfBuzz dependency. To opt in, use an x86 v143
