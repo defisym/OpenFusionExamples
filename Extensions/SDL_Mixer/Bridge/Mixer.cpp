@@ -102,12 +102,27 @@ void Mixer::setSuspended(bool value) {
 void Mixer::action(int op, int c, bool ex, double a, double b, const std::string& text) {
     checkChannel(c);
     auto& g = state->core;
-    int x = static_cast<int>(a), y = static_cast<int>(b);
+    int x = op == 6 || op == 8 ? 0 : static_cast<int>(a);
+    int y = op == 8 ? 0 : static_cast<int>(b);
     switch (op) {
     case 2: return ex ? g.SetExclusiveVolume(c,x) : g.SetMixingVolume(c,x);
     case 3: return ex ? g.StopExclusive(c,x) : g.StopMixing(c,x);
-    case 4: return ex ? g.PauseExclusive(c) : g.PauseMixing(c);
-    case 5: return ex ? g.ResumeExclusive(c) : g.ResumeMixing(c);
+    case 4: case 5: {
+        if (state->suspended) {
+            // A user pause during an OS interruption must survive reactivation.
+            auto remember = [&](AudioData* audio) {
+                if (!audio) return;
+                std::erase(state->interrupted, audio);
+                if (op == 5) state->interrupted.push_back(audio);
+            };
+            if (ex) {
+                if (size_t(c) < g.exclusiveChannel.size()) remember(g.exclusiveChannel[c]);
+            } else g.MixingIterateChannel(c, remember);
+            return;
+        }
+        if (op == 4) return ex ? g.PauseExclusive(c) : g.PauseMixing(c);
+        return ex ? g.ResumeExclusive(c) : g.ResumeMixing(c);
+    }
     case 6: return g.SetExclusivePosition(c,a);
     case 7: g.StopAllExclusive(x); return g.StopAllMixing(x);
     case 8: return g.SetExclusiveABLoop(c,a,b);

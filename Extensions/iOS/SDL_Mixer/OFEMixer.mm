@@ -4,6 +4,7 @@
 
 static const char* utf8(NSString* value) { return value.UTF8String ?: ""; }
 @implementation OFEMixer {
+    NSTimer* maintenance;
     uint64_t client;
     std::unique_ptr<ofe::audio::Mixer> mixer;
 }
@@ -13,17 +14,26 @@ static const char* utf8(NSString* value) { return value.UTF8String ?: ""; }
         if (!client) return nil;
         try { mixer = std::make_unique<ofe::audio::Mixer>(); }
         catch (...) { return nil; }
+        // No frame instance calls handleRunObject between frames.
+        __weak OFEMixer* owner = self;
+        maintenance = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer*) {
+            [owner update];
+        }];
     }
     return self;
 }
 - (void)dealloc {
+    [maintenance invalidate];
     mixer.reset();
     if (client) OFEAudio_Release(client);
 }
 - (void)update {
     try { mixer->update(); } catch (...) { NSLog(@"SDL_Mixer update failed"); }
 }
-- (void)suspend:(BOOL)value { OFEAudio_SetSuspended(client,value); }
+- (void)suspend:(BOOL)value {
+    try { mixer->setSuspended(value); } catch (...) { NSLog(@"SDL_Mixer interruption failed"); }
+    OFEAudio_SetSuspended(client,value);
+}
 - (BOOL)condition:(int)op channel:(int)c exclusive:(BOOL)ex name:(NSString*)name {
     try { return mixer->condition(op,c,ex,utf8(name)); } catch (...) { return NO; }
 }

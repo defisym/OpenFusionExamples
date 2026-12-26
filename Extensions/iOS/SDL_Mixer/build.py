@@ -30,6 +30,8 @@ def main():
         run('cmake','--build',build,'--config','Release','--target','OFEMixer','--parallel','4',
             '--','-sdk',sdk,'ARCHS=arm64','CODE_SIGNING_ALLOWED=NO')
         framework = next(p for p in build.rglob('OFEMixer.framework') if (p/'OFEMixer').is_file())
+        if not (framework/'Headers/OFEMixer.h').is_file():
+            raise RuntimeError('Missing public OFEMixer header')
         run('xcrun','otool','-L',framework/'OFEMixer')
         run('xcrun','lipo','-verify_arch','arm64',framework/'OFEMixer')
         return framework
