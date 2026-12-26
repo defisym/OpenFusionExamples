@@ -91,6 +91,9 @@ int main() {
         const auto submitted = core.RenderPerChar(&bounds, options);
         assert(submitted == adapter.accept);
     };
+    static_assert(!WordBreakHandler::NotEmpty(U"\t \u0085\u00a0\u1680\u180e\u2000\u200a"
+        U"\u2028\u2029\u202f\u205f\u3000"));
+    static_assert(WordBreakHandler::NotEmpty(U"\U00013000"));
     static_assert(!WordBreakHandler::WordBreak(U'\U00010041'));
     static_assert(WordBreakHandler::WordBreak(U'\u03b1'));
     render(U"A[B]\U0001f600[/B]Z");

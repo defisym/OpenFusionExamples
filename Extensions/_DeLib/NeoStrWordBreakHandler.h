@@ -12,7 +12,11 @@ struct WordBreakHandler {
     }
 
     static constexpr bool NotEmpty(char32_t ch) {
-        return ch != U' ' && !(ch >= U'\t' && ch <= U'\r');
+        // Preserve the Windows regex whitespace set, including U+180E.
+        return !((ch >= U'\t' && ch <= U'\r') || ch == U' ' || ch == 0x85
+            || ch == 0xa0 || ch == 0x1680 || ch == 0x180e
+            || (ch >= 0x2000 && ch <= 0x200a) || ch == 0x2028 || ch == 0x2029
+            || ch == 0x202f || ch == 0x205f || ch == 0x3000);
     }
 
     static constexpr bool NotEmpty(std::u32string_view text) {
