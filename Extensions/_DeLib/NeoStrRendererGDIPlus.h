@@ -1,0 +1,41 @@
+#pragma once
+
+#include "NeoStrRenderer.h"
+#include "NeoStrContextGDIPlus.h"
+#include "NeoStrFontCacheGDIPlus.h"
+
+// No Fusion headers, surfaces, objects or hardware driver dependencies.
+class NeoStrRendererGDIPlus final : public NeoStrRenderer {
+    LOGFONT base;
+    std::unique_ptr<NeoStrContextGDIPlus> ownedContext;
+    std::unique_ptr<NeoStrFontCacheGDIPlus> ownedCache;
+    NeoStrContextGDIPlus* context;
+    NeoStrFontCacheGDIPlus* cache;
+    int dpi;
+    std::unique_ptr<Bitmap> bitmap;
+    std::unique_ptr<Graphics> graphics;
+    std::unique_ptr<SolidBrush> brush;
+    Graphics* target = nullptr;
+    Font* selected = nullptr;
+    LOGFONT NativeFont(const NeoStrFontStyle& style) const;
+
+public:
+    Gdiplus::TextRenderingHint hint = Gdiplus::TextRenderingHintAntiAlias;
+    Gdiplus::SmoothingMode smoothing = Gdiplus::SmoothingModeHighQuality;
+    Gdiplus::PixelOffsetMode pixelOffset = Gdiplus::PixelOffsetModeHalf;
+
+    NeoStrRendererGDIPlus(const LOGFONT& base, NeoStrContextGDIPlus* context,
+        NeoStrFontCacheGDIPlus* cache);
+    ~NeoStrRendererGDIPlus() override;
+    NeoStrContextGDIPlus* Context() const { return context; }
+    NeoStrFontCacheGDIPlus* Cache() const { return cache; }
+    NeoStrFontStyle InitialStyle() const;
+    int PointHeight(int points) const override;
+    CharSize Measure(wchar_t ch, const NeoStrFontStyle& style) override;
+    NeoStrFontMetrics Metrics(const NeoStrFontStyle& style) override;
+    bool Begin(int width, int height) override;
+    void SelectFont(const NeoStrFontStyle& style) override;
+    void Draw(wchar_t ch, float x, float y, std::uint32_t argb, const CharSize* debugBounds) override;
+    bool Submit(NeoStrTextureSink& sink) override;
+    void SetExternalTarget(Graphics* external) { target = external; }
+};

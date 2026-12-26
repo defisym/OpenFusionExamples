@@ -1,0 +1,124 @@
+#include "NeoStrRendererGDIPlus.h"
+#include "NeoStrDefinitions.h"
+
+NeoStrRendererGDIPlus::NeoStrRendererGDIPlus(const LOGFONT& base,
+    NeoStrContextGDIPlus* context, NeoStrFontCacheGDIPlus* cache)
+    : base(base), context(context), cache(cache) {
+    if (!context) {
+        ownedContext = std::make_unique<NeoStrContextGDIPlus>();
+        this->context = ownedContext.get();
+        this->context->Initialize();
+    }
+    if (!cache) {
+        ownedCache = std::make_unique<NeoStrFontCacheGDIPlus>();
+        this->cache = ownedCache.get();
+        this->cache->SetContext(this->context);
+        this->cache->Alloc();
+    }
+    const auto dc = GetDC(nullptr);
+    dpi = GetDeviceCaps(dc, LOGPIXELSY);
+    ReleaseDC(nullptr, dc);
+    brush = std::make_unique<SolidBrush>(Color(0, 0, 0, 0));
+}
+
+NeoStrRendererGDIPlus::~NeoStrRendererGDIPlus() {
+    brush.reset();
+    graphics.reset();
+    bitmap.reset();
+    if (ownedCache) ownedCache->Release();
+    if (ownedContext) ownedContext->Shutdown();
+}
+
+NeoStrFontStyle NeoStrRendererGDIPlus::InitialStyle() const {
+    return {std::wstring(base.lfFaceName, wcsnlen(base.lfFaceName, LF_FACESIZE)),
+        static_cast<int>(base.lfHeight), static_cast<int>(base.lfWeight),
+        base.lfItalic != 0, base.lfUnderline != 0, base.lfStrikeOut != 0};
+}
+
+LOGFONT NeoStrRendererGDIPlus::NativeFont(const NeoStrFontStyle& style) const {
+    auto font = base;
+    std::fill_n(font.lfFaceName, LF_FACESIZE, L'\0');
+    style.face.copy(font.lfFaceName, LF_FACESIZE - 1);
+    font.lfHeight = style.height;
+    font.lfWeight = style.weight;
+    font.lfItalic = style.italic;
+    font.lfUnderline = style.underline;
+    font.lfStrikeOut = style.strikeOut;
+    return font;
+}
+
+int NeoStrRendererGDIPlus::PointHeight(int points) const {
+    return -MulDiv(points, dpi, 72);
+}
+
+CharSize NeoStrRendererGDIPlus::Measure(wchar_t ch, const NeoStrFontStyle& style) {
+    return cache->GetCharSize(ch, NeoStrFontInfoGDIPlus(NativeFont(style)));
+}
+
+NeoStrFontMetrics NeoStrRendererGDIPlus::Metrics(const NeoStrFontStyle& style) {
+    const auto& tm = cache->GetCharSizeCacheItem(NativeFont(style)).tm;
+    return {tm.tmDescent, tm.tmExternalLeading};
+}
+
+bool NeoStrRendererGDIPlus::Begin(int width, int height) {
+    width = (std::min)(width, static_cast<int>(D3D11_TEXTURE_SIZE));
+    height = (std::min)(height, static_cast<int>(D3D11_TEXTURE_SIZE));
+    graphics.reset();
+    target = nullptr;
+    if (width <= 0 || height <= 0) return false;
+    if (!bitmap || bitmap->GetWidth() < static_cast<UINT>(width)
+        || bitmap->GetHeight() < static_cast<UINT>(height)) {
+        bitmap = std::make_unique<Bitmap>(width, height, PixelFormat32bppARGB);
+        if (bitmap->GetLastStatus() != Gdiplus::Ok) {
+            bitmap.reset();
+            return false;
+        }
+    }
+    graphics = std::make_unique<Graphics>(bitmap.get());
+    target = graphics.get();
+    if (target->Clear(Color(0, 0, 0, 0)) != Gdiplus::Ok) return false;
+    target->SetTextRenderingHint(hint);
+    target->SetSmoothingMode(smoothing);
+    target->SetPixelOffsetMode(pixelOffset);
+    return true;
+}
+
+void NeoStrRendererGDIPlus::SelectFont(const NeoStrFontStyle& style) {
+    selected = static_cast<Font*>(cache->GetFont(NeoStrFontInfoGDIPlus(NativeFont(style))));
+}
+
+void NeoStrRendererGDIPlus::Draw(wchar_t ch, float x, float y, std::uint32_t argb,
+    const CharSize* debugBounds) {
+    brush->SetColor(Color(argb));
+    target->DrawString(&ch, 1, selected, PointF(x, y), StringFormat::GenericTypographic(), brush.get());
+    if (debugBounds) {
+        Pen pen(brush.get(), 1);
+        target->DrawRectangle(&pen, x, y, static_cast<float>(debugBounds->width),
+            static_cast<float>(debugBounds->height));
+    }
+}
+
+bool NeoStrRendererGDIPlus::Submit(NeoStrTextureSink& sink) {
+    if (!graphics || !bitmap) return false;
+    target = nullptr;
+    graphics.reset();
+    const int width = bitmap->GetWidth();
+    const int height = bitmap->GetHeight();
+#ifdef _BLUR
+    Blur blur;
+    BlurParams params{5, FALSE};
+    RECT area{0, 0, width, height};
+    blur.SetParameters(&params);
+    bitmap->ApplyEffect(&blur, &area);
+#endif
+    BitmapData data{};
+    const Rect areaToRead(0, 0, width, height);
+    if (bitmap->LockBits(&areaToRead, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB,
+        &data) != Gdiplus::Ok) return false;
+    struct Lock {
+        Bitmap& bitmap;
+        BitmapData& data;
+        ~Lock() { bitmap.UnlockBits(&data); }
+    } lock{*bitmap, data};
+    return sink.Submit({static_cast<const std::uint8_t*>(data.Scan0), width, height, data.Stride});
+}
