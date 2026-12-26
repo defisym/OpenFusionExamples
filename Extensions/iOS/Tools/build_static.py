@@ -23,7 +23,7 @@ def build(plugins, work, output, minimum):
                             f'-DCMAKE_OSX_DEPLOYMENT_TARGET={minimum}'], check=True)
             subprocess.run(['cmake', '--build', build_dir, '--target', target], check=True)
             archive = build_dir / f'lib{target}.a'
-            subprocess.run(['xcrun', 'lipo', '-verify_arch', 'arm64', archive], check=True)
+            subprocess.run(['xcrun', 'lipo', archive, '-verify_arch', 'arm64'], check=True)
             subprocess.run(['xcrun', 'nm', '-gU', archive], check=True)
             shutil.copyfile(archive, output / f'lib{target}_{sdk}.a')
 
