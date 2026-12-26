@@ -14,6 +14,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--openssl',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--handoff',type=Path,help='Copy the verified common framework to the hosted handoff')
     p.add_argument('--prepare-openssl',action='store_true')
     a=p.parse_args();root=Path(__file__).resolve().parent;extensions=root.parents[1];out=a.output.resolve()
     sys.path.insert(0,str(extensions/'_Script/Encryption'))
@@ -56,7 +57,12 @@ def main():
         from apple_artifacts import stage,REPO
         sources=['Extensions/_DeLib/Encryption/'+name for name in ('CAPI.h','CAPI.cpp','Core.h','KeyGen.h')]+['Extensions/_DeLib/FileAccess.h','Extensions/_DeLib/UnicodeConversion.h','Extensions/iOS/Encryption/build.py','Extensions/_Script/Encryption/prepare_openssl.py']
         licenses={'OpenSSL-LICENSE.txt':a.openssl/'LICENSE.txt'} if (a.openssl/'LICENSE.txt').is_file() else {}
-        stage(final,'OFEEncryption',sources,root/'Prebuilt',extra_files=licenses)
+        if a.handoff:
+            a.handoff.mkdir(parents=True,exist_ok=True)
+            shutil.copytree(final,a.handoff/final.name)
+            shutil.copy2(a.openssl/'LICENSE.txt',a.handoff/'OpenSSL-LICENSE.txt')
+        else:
+            stage(final,'OFEEncryption',sources,root/'Prebuilt',extra_files=licenses)
         print('Shared runtime for all plugins:',final)
 
 if __name__=='__main__':main()
