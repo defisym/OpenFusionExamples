@@ -20,6 +20,11 @@ def main():
         subprocess.run(command, check=True)
     libs = android_runtime.build(abis, work/'native', crypto, ndk, shutil.which('cmake'),
                                  shutil.which('ninja'), 26, run)
+    # Match the stripped NDK runtime already shipped by other Fusion clients.
+    strip = ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'
+    for directory in libs.values():
+        for name in ('libofe_encryption.so', 'libc++_shared.so'):
+            run([strip, '--strip-unneeded', directory/name])
     licenses = {'licenses/OpenSSL.txt': (crypto/'LICENSE.txt').read_bytes()}
     for notice in ('NOTICE', 'NOTICE.toolchain'):
         if (ndk/notice).is_file():
