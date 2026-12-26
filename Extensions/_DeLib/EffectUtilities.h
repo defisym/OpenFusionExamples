@@ -9,6 +9,7 @@
 #pragma comment(lib, "d3d11.lib")
 
 #include "EffectEx.h"
+#include "RGB.h"
 #include "CfcFile.h"
 
 #include "Fusion.h"
@@ -1031,11 +1032,7 @@ public:
 	// --------
 
 	inline static auto GetRGB(DWORD dwRGB) {
-		auto R = static_cast<UCHAR>((dwRGB & 0xFF0000) >> 16);
-		auto G = static_cast<UCHAR>((dwRGB & 0xFF00) >> 8);
-		auto B = static_cast<UCHAR>(dwRGB & 0xFF);
-
-		return std::make_tuple(R, G, B);
+		return RGB32::Unpack(dwRGB);
 	}
 
 	inline static DWORD RGBToBGR(DWORD dwRGB) {
@@ -1088,7 +1085,7 @@ public:
 	}
 
 	inline static DWORD GetRGBCoef(UCHAR r, UCHAR g, UCHAR b) {
-		return r << 16 | g << 8 | b;
+		return RGB32::Pack(r, g, b);
 	}
 
 	// --------

@@ -1,10 +1,19 @@
 #pragma once
 
-#include "WindowsCommon.h"
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+#include "UnicodeConversion.h"
 
 #include "nlohmann/single_include/nlohmann/json.hpp"
 
-constexpr auto MakeJsonParseErrorString(const char* pBase, const char* pContent) {
+inline auto MakeJsonParseErrorString(const char* pBase, const char* pContent) {
     return std::string(pBase) + std::string(": ") + std::string(pContent);
 }
 
@@ -14,7 +23,7 @@ using JsonIt = nlohmann::json::iterator;
 class JsonObject {  // NOLINT(cppcoreguidelines-special-member-functions)
 public:
     JsonObject() = default;
-    explicit JsonObject(const JsonData& data) {}
+    explicit JsonObject(const JsonData&) {}
     virtual ~JsonObject() = default;
     virtual inline void Update(const JsonData& data) = 0;
 };
@@ -26,42 +35,57 @@ private:
     JsonData data;
     bool bComment = false;
 
-    template<typename T>
-    inline bool LoadCore(T* in) {
-        if (in == nullptr) { return false; }
+    std::string error;
 
+    bool Fail(std::string message) {
+        error = std::move(message);
+        data = nullptr;
+        return false;
+    }
+
+    template<typename Input>
+    bool LoadCore(Input&& input) {
         try {
-            data = Json::parse(in, nullptr, true, this->bComment);            
-        } catch (std::exception& e) {    //nlohmann::json_abi_v3_11_2::detail::parse_error
-            const auto pErr = e.what();
-
-#if !defined(RUN_ONLY)
-            MSGBOX(ConvertStrToWStr(pErr));
-#endif
-
-            return false;
+            data = Json::parse(std::forward<Input>(input), nullptr, true, bComment);
+            error.clear();
+            return true;
+        } catch (const Json::exception& e) {
+            return Fail(e.what());
         }
-
-        return true;
     }
 
 public:
-    inline bool Load(const char* pBuf) { return LoadCore(pBuf); }
-
-    inline bool Load(FILE* fp) { return LoadCore(fp); }
-
-    inline bool Load(const wchar_t* pFileName) {
-        FILE* fp = nullptr;
-        _wfopen_s(&fp, pFileName, L"rb");
-
-        return Load(fp);
+    // Mobile asset readers and decryption adapters supply bounded UTF-8 data.
+    bool Load(std::string_view bytes) { return LoadCore(bytes); }
+    bool Load(const char* bytes) {
+        return bytes ? Load(std::string_view(bytes)) : Fail("Null JSON buffer");
     }
+    bool Load(std::FILE* fp) {
+        return fp ? LoadCore(fp) : Fail("Null JSON stream");
+    }
+
+    // Retain the existing file overload for hosts with ordinary filesystem paths.
+    bool Load(const wchar_t* fileName) {
+        if (!fileName) return Fail("Null JSON file name");
+        std::filesystem::path path;
+        if constexpr (std::is_same_v<std::filesystem::path::value_type, wchar_t>) {
+            path = fileName;
+        } else {
+            // Narrow native paths use UTF-8 regardless of the C locale.
+            path = to_utf8_string(to_utf32_string(std::wstring_view(fileName)));
+        }
+        std::ifstream stream(path, std::ios::binary);
+        if (!stream) return Fail("Cannot open JSON file");
+        return LoadCore(stream);
+    }
+
+    const std::string& LastError() const { return error; }
 
     inline void SetComment(const bool bEnableComment = true){
         this->bComment = bEnableComment;
     }
 
-    inline const JsonData& Get() {
+    inline const JsonData& Get() const {
         return data;
     }
 
@@ -69,11 +93,26 @@ public:
         return data.contains(key);
     }
 	static inline bool Contains(const JsonData& data, const std::wstring& key) {
-        return Contains(data, ConvertWStrToStr(key));
+        return Contains(data, to_utf8_string(to_utf32_string(key)));
     }
 
     static inline auto GetData(const JsonData& data, const std::string& key) {
         return data[key];
+    }
+
+    // Owned model nodes inherit missing fields from the previous frame.
+    template<typename T>
+    static bool GetData(const JsonData& data, const std::string& key, std::unique_ptr<T>& output) {
+        const auto it = data.find(key);
+        if (it != data.end()) {
+            if (output) output->Update(*it);
+            else output = std::make_unique<T>(*it);
+            return true;
+        }
+        if constexpr (std::is_default_constructible_v<T>) {
+            if (!output) output = std::make_unique<T>();
+        }
+        return false;
     }
 
     template<typename T>
@@ -119,7 +158,7 @@ public:
         else {
             if (bContain) {
                 if constexpr (std::is_same_v<std::wstring, T>)
-                    output = ConvertStrToWStr(data[key].get<std::string>());
+                    output = utf32_to_wide(to_utf32_string(data[key].get_ref<const std::string&>()));
                 else
                     output = data[key].get<T>();
 
@@ -132,6 +171,6 @@ public:
 
     template<typename T>
     static inline bool GetData(const JsonData& data, const std::wstring& key, T& output) {
-        return GetData(data, ConvertWStrToStr(key), output);
+        return GetData(data, to_utf8_string(to_utf32_string(key)), output);
     }
 };

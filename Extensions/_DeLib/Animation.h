@@ -1,12 +1,24 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <functional>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <vector>
 
+#include "ArithmeticUtilities.h"
+#include "HotSpot.h"
+#include "RGB.h"
 #include "EasingFunctions.h"
 #include "JsonInterface.h"
 
 constexpr auto Animation_JsonParseError = "Json Parse Error";
-constexpr auto MakeAnimationJsonParseErrorString(const char* pStr) {
+inline auto MakeAnimationJsonParseErrorString(const char* pStr) {
     return MakeJsonParseErrorString(Animation_JsonParseError, pStr);
 }
 
@@ -40,7 +52,7 @@ struct AnimationInfo: public JsonObject {
 
     inline void Update(const JsonData& data) override {
         if (!data.is_object()) {
-            throw std::exception(MakeAnimationJsonParseErrorString("Invalid Animation Info").c_str());
+            throw std::runtime_error(MakeAnimationJsonParseErrorString("Invalid Animation Info"));
         }
 
         // general
@@ -54,7 +66,7 @@ struct AnimationInfo: public JsonObject {
 
         // required
         if (!JsonInterface::GetData(data, "name", name)) {
-            throw std::exception(MakeAnimationJsonParseErrorString("Invalid Animation Name").c_str());
+            throw std::runtime_error(MakeAnimationJsonParseErrorString("Invalid Animation Name"));
         }
     }
 };
@@ -89,7 +101,7 @@ struct AnimationFrameData : public JsonObject {
 
         inline void Update(const JsonData& data) override {
             if (!data.is_object()) {
-                throw std::exception(MakeAnimationJsonParseErrorString("Invalid Interpolation").c_str());
+                throw std::runtime_error(MakeAnimationJsonParseErrorString("Invalid Interpolation"));
             }
 
             JsonInterface::GetData(data, "interval", interval);
@@ -108,14 +120,14 @@ struct AnimationFrameData : public JsonObject {
         }
     };
 
-    Interpolation* pInterpolation = nullptr;
+    std::unique_ptr<Interpolation> pInterpolation;
 
     struct RGBCoef : public JsonObject {
         int r = 255;
         int g = 255;
         int b = 255;
 
-        DWORD rgbCoef = Animation_DefaultCoef;
+        std::uint32_t rgbCoef = Animation_DefaultCoef;
 
         bool operator==(const RGBCoef& data) const {
             return this->rgbCoef == data.rgbCoef
@@ -130,17 +142,12 @@ struct AnimationFrameData : public JsonObject {
 	        RGBCoef::Update(data);
         }
 
-        explicit RGBCoef(DWORD rgbCoef) {
-            const auto& [r, g, b] = EffectUtilities::GetRGB(rgbCoef);
-
-            this->rgbCoef = rgbCoef;
-            this->r = r;
-            this->g = g;
-            this->b = b;
+        explicit RGBCoef(std::uint32_t value) : rgbCoef(value) {
+            std::tie(r, g, b) = RGB32::Unpack(value);
         }
 
-        explicit RGBCoef(UCHAR r, UCHAR g, UCHAR b) {
-            this->rgbCoef = EffectUtilities::GetRGBCoef(r, g, b);
+        explicit RGBCoef(std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+            this->rgbCoef = RGB32::Pack(r, g, b);
             this->r = r;
             this->g = g;
             this->b = b;
@@ -148,7 +155,7 @@ struct AnimationFrameData : public JsonObject {
 
         inline void Update(const JsonData& data) override {
             if (!data.is_object()) {
-                throw std::exception(MakeAnimationJsonParseErrorString("Invalid RGB Coef").c_str());
+                throw std::runtime_error(MakeAnimationJsonParseErrorString("Invalid RGB Coef"));
             }
 
             JsonInterface::GetData(data, "r", r);
@@ -159,9 +166,9 @@ struct AnimationFrameData : public JsonObject {
             g = Range(g, Animation_MinColor, Animation_MaxColor);
             b = Range(b, Animation_MinColor, Animation_MaxColor);
 
-            rgbCoef = EffectUtilities::GetRGBCoef(static_cast<UCHAR>(r),
-                static_cast<UCHAR>(g),
-                static_cast<UCHAR>(b));
+            rgbCoef = RGB32::Pack(static_cast<std::uint8_t>(r),
+                static_cast<std::uint8_t>(g),
+                static_cast<std::uint8_t>(b));
         }
 
         inline void Interpolation(double step, const RGBCoef* pPrevious, const RGBCoef* pNext) {
@@ -169,25 +176,25 @@ struct AnimationFrameData : public JsonObject {
             g = static_cast<int>(static_cast<double>(pPrevious->g) + step * (pNext->g - pPrevious->g));
             b = static_cast<int>(static_cast<double>(pPrevious->b) + step * (pNext->b - pPrevious->b));
 
-            rgbCoef = EffectUtilities::GetRGBCoef(static_cast<UCHAR>(r),
-               static_cast<UCHAR>(g),
-               static_cast<UCHAR>(b));
+            rgbCoef = RGB32::Pack(static_cast<std::uint8_t>(r),
+               static_cast<std::uint8_t>(g),
+               static_cast<std::uint8_t>(b));
         }
 
-        inline DWORD MulRGBCoef(DWORD dwRGB) const {
-            const auto&[R,G,B] = EffectUtilities::GetRGB(dwRGB);
+        inline std::uint32_t MulRGBCoef(std::uint32_t dwRGB) const {
+            const auto&[R,G,B] = RGB32::Unpack(dwRGB);
 
-            auto GetNew = [] (UCHAR o, UCHAR n) {
-                return static_cast<UCHAR>(o * (n / static_cast<double>(Animation_MaxColor)));
+            auto GetNew = [] (std::uint8_t o, std::uint8_t n) {
+                return static_cast<std::uint8_t>(o * (n / static_cast<double>(Animation_MaxColor)));
             };
 
-            return EffectUtilities::GetRGBCoef(GetNew(static_cast<UCHAR>(r), R),
-                GetNew(static_cast<UCHAR>(g), G),
-                GetNew(static_cast<UCHAR>(b), B));
+            return RGB32::Pack(GetNew(static_cast<std::uint8_t>(r), R),
+                GetNew(static_cast<std::uint8_t>(g), G),
+                GetNew(static_cast<std::uint8_t>(b), B));
         }
     };
 
-    RGBCoef* pRGBCoef = nullptr;
+    std::unique_ptr<RGBCoef> pRGBCoef;
 
     struct Scale : public JsonObject {
         double x = 1.0;
@@ -196,8 +203,8 @@ struct AnimationFrameData : public JsonObject {
         bool operator==(const Scale& data) const {
             constexpr double eps = 1e-6;
 
-            return fabs(this->x - data.x) < eps
-                && fabs(this->y - data.y) < eps;            
+            return std::fabs(this->x - data.x) < eps
+                && std::fabs(this->y - data.y) < eps;
         }
 
         Scale() = default;
@@ -213,7 +220,7 @@ struct AnimationFrameData : public JsonObject {
 
         inline void Update(const JsonData& data) override {
             if (!data.is_object()) {
-                throw std::exception(MakeAnimationJsonParseErrorString("Invalid Scale").c_str());
+                throw std::runtime_error(MakeAnimationJsonParseErrorString("Invalid Scale"));
             }
 
             JsonInterface::GetData(data, "x", x);
@@ -226,13 +233,25 @@ struct AnimationFrameData : public JsonObject {
         }
     };
 
-    Scale* pScale = nullptr;
+    std::unique_ptr<Scale> pScale;
 
     struct HotSpot : public JsonObject {
         double x = 0;
         double y = 0;
         std::wstring type = L"MM";
         HotSpotPos typeID = HotSpotPos::MM;
+
+        // Resolve normalized offsets once the source texture size is known.
+        void Resolve(int width, int height) {
+            if (typeID == HotSpotPos::CUSTOM) return;
+            int hx = 0, hy = 0;
+            UpdateHotSpot(typeID, width, height, hx, hy);
+            if (std::abs(x) < 1.0) x += width * x;
+            if (std::abs(y) < 1.0) y += height * y;
+            x += hx;
+            y += hy;
+            typeID = HotSpotPos::CUSTOM;
+        }
 
         HotSpot() = default;
 
@@ -248,7 +267,7 @@ struct AnimationFrameData : public JsonObject {
 
         inline void Update(const JsonData& data) override {
             if (!data.is_object()) {
-                throw std::exception(MakeAnimationJsonParseErrorString("Invalid Hotspot").c_str());
+                throw std::runtime_error(MakeAnimationJsonParseErrorString("Invalid Hotspot"));
             }
 
             JsonInterface::GetData(data, "x", x);
@@ -264,12 +283,12 @@ struct AnimationFrameData : public JsonObject {
         }
     };
 
-    HotSpot* pHotSpot = nullptr;
+    std::unique_ptr<HotSpot> pHotSpot;
 
     template<typename T>
-    static inline void InitAndCopy(T*& pDst, const T* pSrc) {
+    static inline void InitAndCopy(std::unique_ptr<T>& pDst, const std::unique_ptr<T>& pSrc) {
         if (pDst == nullptr) {
-            pDst = new T;
+            pDst = std::make_unique<T>();
         }
 
         if (pSrc != nullptr) {
@@ -324,20 +343,13 @@ struct AnimationFrameData : public JsonObject {
 
         AnimationFrameData::Update(data);
     }
-    ~AnimationFrameData() override {
-        delete pInterpolation;
-        delete pRGBCoef;
-        delete pScale;
-        delete pHotSpot;
-    }
-
     inline bool FrameValid() const {
         return !file.empty();
     }
 
     inline void Update(const JsonData& data) override {
         if (!data.is_object()) {
-            throw std::exception(MakeAnimationJsonParseErrorString("Invalid Frame Data").c_str());
+            throw std::runtime_error(MakeAnimationJsonParseErrorString("Invalid Frame Data"));
         }
 
         JsonInterface::GetData(data, "file", file);
@@ -358,18 +370,18 @@ struct AnimationFrameData : public JsonObject {
         angle = static_cast<float>(static_cast<double>(pPrevious->angle) + step * (pNext->angle - pPrevious->angle));
         alpha = static_cast<int>(static_cast<double>(pPrevious->alpha) + step * (pNext->alpha - pPrevious->alpha));
 
-        pRGBCoef->Interpolation(step, pPrevious->pRGBCoef, pNext->pRGBCoef);
-        pScale->Interpolation(step, pPrevious->pScale, pNext->pScale);
-        pHotSpot->Interpolation(step, pPrevious->pHotSpot, pNext->pHotSpot);
+        pRGBCoef->Interpolation(step, pPrevious->pRGBCoef.get(), pNext->pRGBCoef.get());
+        pScale->Interpolation(step, pPrevious->pScale.get(), pNext->pScale.get());
+        pHotSpot->Interpolation(step, pPrevious->pHotSpot.get(), pNext->pHotSpot.get());
     }
 };
 
 class Animation {
 private:
-    AnimationInfo* pAnimationInfo = nullptr;
+    std::unique_ptr<AnimationInfo> pAnimationInfo;
 
-    AnimationFrameData* pCurFrameData = nullptr;
-    std::vector<AnimationFrameData*> pFrameDatas;
+    std::unique_ptr<AnimationFrameData> pCurFrameData;
+    std::vector<std::unique_ptr<AnimationFrameData>> pFrameDatas;
 
     int repeatCount = 0;
     int maxFrame = 0;
@@ -385,19 +397,19 @@ private:
             if (pAnimationInfo->loop || repeatCount > 0) {
                 repeatCount = (std::max)(0, repeatCount - 1);
 
-                return pFrameDatas[pAnimationInfo->backTo];
+                return pFrameDatas[pAnimationInfo->backTo].get();
             }
             else {
                 return nullptr;
             }
         }
         else {
-            return pFrameDatas[curIndex + 1];
+            return pFrameDatas[curIndex + 1].get();
         }
     }
 
     inline void UpdateToCurIndex() {
-        pPrevious = pFrameDatas[curIndex];
+        pPrevious = pFrameDatas[curIndex].get();
         pNext = GetNext();
 
         *pCurFrameData = *pPrevious;
@@ -406,68 +418,53 @@ private:
 public:
     explicit Animation(const JsonData& data) {
         // load info
-        JsonInterface::GetData(data, "info", pAnimationInfo);
+        if (!JsonInterface::GetData(data, "info", pAnimationInfo)) {
+            throw std::runtime_error(MakeAnimationJsonParseErrorString("Missing Animation Info"));
+        }
 
-        repeatCount = pAnimationInfo->repeat;
-
-    	// load frames
-        if(!JsonInterface::Contains(data,"frames")) {
-            throw std::exception(MakeAnimationJsonParseErrorString("Animation Doesn't Contain Frame Data").c_str());
+        // load frames
+        if (!JsonInterface::Contains(data, "frames") || !data.at("frames").is_array()) {
+            throw std::runtime_error(MakeAnimationJsonParseErrorString("Animation Doesn't Contain Frame Data"));
         }
 
         int frameID = 0;
 
-        for(auto& it: JsonInterface::GetData(data, "frames")) {
-            auto GetPrevious = [&] () {
-                const auto previous =  pFrameDatas.empty()
-                    ? nullptr
-                    : pFrameDatas.back();
-
-                return pAnimationInfo->reset
-                    ? nullptr
-                    : previous;
-            };
-
-        	AnimationFrameData* pFrameData = nullptr;
-            pFrameData = new AnimationFrameData(it, GetPrevious());
-
-            if (!pAnimationInfo->updateCur && !pFrameData->FrameValid()) {
-                throw std::exception(MakeAnimationJsonParseErrorString(std::format("Invalid File at Frame {}", pFrameDatas.size() + 1).c_str()).c_str());
+        for (const auto& frame : data.at("frames")) {
+            const auto previous = pFrameDatas.empty() || pAnimationInfo->reset
+                ? nullptr : pFrameDatas.back().get();
+            auto item = std::make_unique<AnimationFrameData>(frame, previous);
+            if (!pAnimationInfo->updateCur && !item->FrameValid()) {
+                const auto error = "Invalid File at Frame " + std::to_string(pFrameDatas.size() + 1);
+                throw std::runtime_error(MakeAnimationJsonParseErrorString(error.c_str()));
             }
-
-            pFrameData->frameID = frameID;
-            frameID += pFrameData->pInterpolation->interval;
-
-            pFrameDatas.emplace_back(pFrameData);
+            const int interval = item->pInterpolation->interval;
+            if (interval <= 0 || interval >= (std::numeric_limits<int>::max)() - frameID) {
+                throw std::runtime_error(MakeAnimationJsonParseErrorString("Invalid frame interval"));
+            }
+            item->frameID = frameID;
+            frameID += interval;
+            pFrameDatas.emplace_back(std::move(item));
         }
 
         // validate
         if(pFrameDatas.empty()) {
-            throw std::exception(MakeAnimationJsonParseErrorString("Animation Doesn't Contain Frame Data").c_str());
+            throw std::runtime_error(MakeAnimationJsonParseErrorString("Animation Doesn't Contain Frame Data"));
         }
 
-        pCurFrameData = new AnimationFrameData(*pFrameDatas.front());
+        pCurFrameData = std::make_unique<AnimationFrameData>(*pFrameDatas.front());
 
         pAnimationInfo->speed = (std::max)(pAnimationInfo->speed, Animation_MinSpeed);
         pAnimationInfo->backTo = Range(pAnimationInfo->backTo, 0, static_cast<int>(pFrameDatas.size() - 1));
         pAnimationInfo->repeat = (std::max)(0, pAnimationInfo->repeat);
+        repeatCount = pAnimationInfo->repeat;
 
         // init
-        pPrevious = pFrameDatas[0];
+        pPrevious = pFrameDatas[0].get();
         pNext = GetNext();
 
-        const auto pLastFrame = pFrameDatas.back();
-        maxFrame = pLastFrame->frameID + pLastFrame->pInterpolation->interval;
+        maxFrame = frameID;
     }
-    ~Animation() {
-        delete pAnimationInfo;
-        delete pCurFrameData;
 
-        for(const auto& it : pFrameDatas) {
-            delete it;
-        }
-    }
-        
     inline void UpdateFrame(const std::function<void()>& nextCallback = nullptr,
         const std::function<void()>& finishCallback = nullptr) {
         if (curFrame >= pCurFrameData->frameID + pCurFrameData->pInterpolation->interval) {
@@ -484,7 +481,7 @@ public:
         }
 
         if (pNext != nullptr) {
-            const auto pCurIP = pCurFrameData->pInterpolation;
+            const auto& pCurIP = pCurFrameData->pInterpolation;
             const auto step = GetFrameStep();
 
             const auto easeStep = Easing::calculateEasingValue(pCurIP->type_ID,
@@ -517,7 +514,7 @@ public:
 
         for (size_t index = 0; index < pFrameDatas.size(); index++) {
 	        if(pFrameDatas[index]->frameID > curFrame) {
-                curIndex = static_cast<int>(Range(index - 1, 0u, pFrameDatas.size() - 1));
+                curIndex = static_cast<int>(Range(index - 1, std::size_t{0}, pFrameDatas.size() - 1));
                 UpdateToCurIndex();
                 UpdateFrame();
 
@@ -549,7 +546,7 @@ public:
     inline void SetFrameStep(double step) {
         step = Range(step, 0.0, 1.0);
 
-    	const auto pCurIP = pCurFrameData->pInterpolation;
+        const auto& pCurIP = pCurFrameData->pInterpolation;
         curFrame = static_cast<int>(step * (pCurIP->interval) + pCurFrameData->frameID);         
         curFrame = Range(curFrame, 0, maxFrame);
 
@@ -557,7 +554,7 @@ public:
     }
 
 	inline const AnimationFrameData* GetCurrentFrame() const {
-        return pCurFrameData;
+        return pCurFrameData.get();
     }
 
     inline const AnimationFrameData* GetPreviousFrame() const {
@@ -569,6 +566,6 @@ public:
     }
 
     inline const AnimationInfo* GetAnimationInfo() const {
-        return pAnimationInfo;
+        return pAnimationInfo.get();
     }
 };
