@@ -11,10 +11,22 @@ repo=Path(__file__).resolve().parents[4]
 root=repo/'Extensions/Android_Gradle/cmake/Encryption'
 spec=importlib.util.spec_from_file_location('common_encryption',root/'android_runtime.py')
 common=importlib.util.module_from_spec(spec);spec.loader.exec_module(common)
-tools=json.loads((repo/'work/fini-android/toolchain.json').read_text())
+import os
+hosted = os.getenv('FINI_MOBILE')
+tools = {'ndk': os.environ['ANDROID_NDK_HOME']} if hosted else json.loads((repo/'work/fini-android/toolchain.json').read_text())
 llvm=next((Path(tools['ndk'])/'toolchains/llvm/prebuilt').iterdir())/'bin'
 fini=repo/'Extensions/Fini/ToInstall/Files/Data/Runtime/Android/Fini.zip'
 archive=root/'ToInstall/OFEEncryption.zip'
+
+if hosted:
+    fini = Path(hosted)/'Data/Runtime/Android/Fini.zip'
+    archive = fini.with_name('OFEEncryption.zip')
+    unpacked = repo/'work/fini-audit'
+    for package in (fini, archive):
+        with zipfile.ZipFile(package) as zipped:
+            for name in zipped.namelist():
+                if name.endswith('.so'):
+                    zipped.extract(name, unpacked)
 
 def inspect(tool,*args):
     return subprocess.check_output([str(llvm/tool),*map(str,args)],text=True)
@@ -28,8 +40,12 @@ with zipfile.ZipFile(fini) as plugin,zipfile.ZipFile(archive) as shared:
     check(not any('/Encryption/' in name and name.endswith(('CAPI.cpp','Core.h','KeyGen.h')) for name in names),'Plugin contains a private encryption implementation')
     check(json.loads(plugin.read('Fini-manifest.json'))['requires']==['OFEEncryption/1'],'Missing runtime dependency')
     for abi in common.ABIS:
-        client=repo/'work/fini-android'/abi/'libfini.so'
+        client=repo/'work/fini-android/stage'/abi/'libfini.so'
         library=repo/'work/mobile-encryption/android'/abi/'libofe_encryption.so'
+        if hosted:
+            folder = unpacked/'app/src/main/jniLibs'/abi
+            client = folder/client.name
+            library = folder/library.name
         common.validate_elf(client,abi);common.validate_elf(library,abi)
         dynamic=inspect('llvm-readelf','-d',client)
         check('libofe_encryption.so' in dynamic,'Client does not reference common SONAME: '+abi)

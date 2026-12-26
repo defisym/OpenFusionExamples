@@ -54,3 +54,38 @@ jobs:
           python3 -m unittest discover -s Extensions/Android_Gradle/tests/fini
           python3 -m unittest discover -s Extensions/iOS/Fini/tests
           python3 -m unittest discover -s Extensions/iOS/tests -p test_ext_codec.py
+      - name: Exercise C++ core and all ACEs through JNI
+        run: |
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$RUNNER_TEMP/json.jar"
+          python3 Extensions/Android_Gradle/tests/fini/run.py --json "$RUNNER_TEMP/json.jar"
+
+  packages:
+    needs: [android, apple]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --depth 1 Extensions/_3rdLib/simpleini
+      - uses: actions/download-artifact@v4
+        with:
+          path: work/native
+      - name: Verify production packages and native ABI
+        run: |
+          PYTHONPATH=Extensions/_Script python3 - <<'PY'
+          from pathlib import Path
+          import NativeArtifacts as native
+          import FiniRelease as fini
+          def verified(component):
+              key = native.fingerprint(component)
+              root = Path("work/native") / native.artifact_name(component, key)
+              native.verify(root, component, key)
+              return root
+          fini.mobile(verified("fini-android"), verified("encryption-ios"), Path("work/mobile"))
+          PY
+          FINI_MOBILE=work/mobile python3 Extensions/Android_Gradle/tests/fini/audit_native.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fini-Mobile
+          path: work/mobile
+          if-no-files-found: error
