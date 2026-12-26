@@ -44,10 +44,10 @@ def main():
             raise RuntimeError('Missing public OFEMixer header')
         run('xcrun','otool','-L',framework/'OFEMixer')
         run('xcrun','lipo',framework/'OFEMixer','-verify_arch','arm64')
-        link_map = (build/'OFEMixer.map').read_text()
+        link_map = (build/'OFEMixer.map').read_bytes()
         for codec in ('opusfile','opus','wavpack','modplug','xmp','gme','EDMIDI','fluidlite'):
             archive = stage/'lib'/f'lib{codec}.a'
-            if str(archive) not in link_map:
+            if str(archive).encode() not in link_map:
                 raise RuntimeError(f'{sdk}: no objects linked from {archive}')
             print(sdk, 'linked', archive)
         return framework
