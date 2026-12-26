@@ -87,7 +87,9 @@ to the intermediate directory.
   simulated parameter callbacks. It checks supplementary characters in callbacks,
   positions and raw prefixes. It also exercises the GDI+ renderer, actual Fusion
   memory surfaces, both row stride signs, icon caching and the raw-prefix
-  operation. It reports measurement differences to stderr and writes layout
+  operation. Scroll queries use a staged bitmap with `bNoBlit` and check the
+  vertical layout origin independently of the crop and border.
+  It reports measurement differences to stderr and writes layout
   and pixel signatures to `results.txt`. Compare results on the same host with
   the same fonts and DPI. A universal pixel hash would be machine-dependent.
 - To capture the pre-refactor signatures, run just the `RenderCase` cases and

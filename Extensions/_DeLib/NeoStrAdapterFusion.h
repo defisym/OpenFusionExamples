@@ -140,7 +140,8 @@ private:
     IConData* icons;
     std::unique_ptr<cSurface> memory;
     std::unique_ptr<cSurface> hardware;
-    bool ready = false;
+    enum class FrameState { Empty, Staged, Uploaded };
+    FrameState state = FrameState::Empty;
     int hotSpotX = 0;
     int hotSpotY = 0;
 
@@ -198,7 +199,7 @@ public:
     cSurface* StagingSurface() const { return memory.get(); }
 
     bool Submit(Bitmap& bitmap) override {
-        ready = false;
+        state = FrameState::Empty;
         const int w = static_cast<int>(bitmap.GetWidth());
         const int h = static_cast<int>(bitmap.GetHeight());
         if (w <= 0 || h <= 0 || w > D3D11_TEXTURE_SIZE || h > D3D11_TEXTURE_SIZE) return false;
@@ -239,6 +240,7 @@ public:
             auto* alpha = surface.pAlphaData + y * surface.alphaPitch;
             for (int x = 0; x < w; ++x) alpha[x * surface.alphaByte] = row[x * 4 + 3];
         }
+        state = FrameState::Staged;
         return true;
     }
 
@@ -282,7 +284,7 @@ public:
 #else
         memory->Blit(*hardware);
 #endif
-        ready = true;
+        state = FrameState::Uploaded;
     }
 
     struct BlitOptions {
@@ -311,16 +313,17 @@ public:
     // pRc: object rect
     inline void BlitResult(const LPSURFACE pDst,
         const LPRECT pRc,
-        BlitOptions& opt, int borderOffsetX, int borderOffsetY, long startY) const {
-        if (!ready || (!opt.bNoBlit && !pDst)) return;
-        const auto pHwaSf = hardware.get();
-        const auto pMemSf = memory.get();
+        BlitOptions& opt, int borderOffsetX, int borderOffsetY, long layoutY) const {
+        // Coordinate queries only need the staged dimensions. Actual blits
+        // must wait for Finish, even if an older hardware surface still exists.
+        if (state == FrameState::Empty) return;
+        if (!opt.bNoBlit && (!pDst || state != FrameState::Uploaded)) return;
 
         if (!opt.bScroll) {
-            const auto pSf = pHwaSf;
+            const auto pSf = opt.bNoBlit ? memory.get() : hardware.get();
 
             const int xOffset = -borderOffsetX;
-            const int yOffset = -borderOffsetY + startY;
+            const int yOffset = -borderOffsetY + layoutY;
 
             POINT hotSpot = { this->hotSpotX - xOffset, this->hotSpotY - yOffset };
 
@@ -337,27 +340,27 @@ public:
 
             // update coef based on display
             opt.scrollCoefX = 0.0f;
-            opt.scrollCoefY = -1.0f * startY / pSf->GetHeight();
+            opt.scrollCoefY = -1.0f * layoutY / pSf->GetHeight();
         }
         else {
-            const auto pSf = pMemSf;
+            const auto pSf = memory.get();
 
-            auto startX = static_cast<int>(pSf->GetWidth() * opt.scrollCoefX) + borderOffsetX;
-            auto startY = static_cast<int>(pSf->GetHeight() * opt.scrollCoefY) + borderOffsetY;
-            auto objectWidth = (std::min)(pRc->right - pRc->left, static_cast<long>(pSf->GetWidth() - startX));
-            auto objectHeight = (std::min)(pRc->bottom - pRc->top, static_cast<long>(pSf->GetHeight() - startY));
+            auto sourceX = static_cast<int>(pSf->GetWidth() * opt.scrollCoefX) + borderOffsetX;
+            auto sourceY = static_cast<int>(pSf->GetHeight() * opt.scrollCoefY) + borderOffsetY;
+            auto objectWidth = (std::min)(pRc->right - pRc->left, static_cast<long>(pSf->GetWidth() - sourceX));
+            auto objectHeight = (std::min)(pRc->bottom - pRc->top, static_cast<long>(pSf->GetHeight() - sourceY));
 
-            if (startX >= pSf->GetWidth()) { return; }
-            if (startY >= pSf->GetHeight()) { return; }
+            if (sourceX >= pSf->GetWidth()) { return; }
+            if (sourceY >= pSf->GetHeight()) { return; }
 
-            // hotsopt is relative to the source size, so kept it not changed here
+            // The hotspot stays relative to the source.
             POINT hotSpot = { this->hotSpotX, this->hotSpotY };
 
             float xPos = static_cast<float>(pRc->left + this->hotSpotX);
             float yPos = static_cast<float>(pRc->top + this->hotSpotY);
 
-            if (startX < 0) { xPos -= startX; objectWidth += startX; startX = 0; }
-            if (startY < 0) { yPos -= startY; objectHeight += startY; startY = 0; }
+            if (sourceX < 0) { xPos -= sourceX; objectWidth += sourceX; sourceX = 0; }
+            if (sourceY < 0) { yPos -= sourceY; objectHeight += sourceY; sourceY = 0; }
 
             if (objectWidth <= 0) { return; }
             if (objectHeight <= 0) { return; }
@@ -366,14 +369,14 @@ public:
                 // blit HWA version directly will mess the alpha channel
                 const auto bRet = pSf->BlitEx(*pDst, xPos, yPos,
                     this->xScale, this->yScale,
-                    startX, startY, objectWidth, objectHeight,
+                    sourceX, sourceY, objectWidth, objectHeight,
                     &hotSpot, this->angle,
                     opt.bm, opt.bo, opt.boParam, opt.bAntiA);
             }
 
-            // update offset based on coef
-            opt.scrollOffsetX = startX - borderOffsetX;
-            opt.scrollOffsetY = startY - borderOffsetY + startY;
+            // Character Y already includes layoutY. Undo it once along with the crop.
+            opt.scrollOffsetX = sourceX - borderOffsetX;
+            opt.scrollOffsetY = sourceY - borderOffsetY + layoutY;
         }
     }
 };

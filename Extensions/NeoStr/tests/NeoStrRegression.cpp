@@ -140,6 +140,33 @@ static void CheckBitmapTransfer() {
     Check(icons.resizeCache.size() == 3);
 }
 
+// Exercise the same no-blit path as Fusion Get Char X/Y without a GPU.
+static void CheckScrollCoordinates() {
+    NeoStrAdapterFusion adapter;
+    Bitmap bitmap(80, 120, PixelFormat32bppARGB);
+    Check(adapter.Submit(bitmap));
+    RECT bounds{0, 0, 20, 30};
+    NeoStrAdapterFusion::BlitOptions opt;
+    opt.bNoBlit = true;
+    opt.bScroll = true;
+    opt.scrollCoefX = 0.25f;
+    opt.scrollCoefY = 0.25f;
+    adapter.BlitResult(nullptr, &bounds, opt, 4, 6, 11);
+    Check(opt.scrollOffsetX == 20 && opt.scrollOffsetY == 41);
+    // The same crop with a different layout origin changes only Y.
+    adapter.BlitResult(nullptr, &bounds, opt, 4, 6, -8);
+    Check(opt.scrollOffsetX == 20 && opt.scrollOffsetY == 22);
+    opt.scrollCoefY = 0;
+    adapter.BlitResult(nullptr, &bounds, opt, 4, 6, 11);
+    Check(opt.scrollOffsetY == 11);
+    opt.scrollCoefY = -0.125f;
+    adapter.BlitResult(nullptr, &bounds, opt, 4, 6, 11);
+    Check(opt.scrollOffsetY == 5); // crop clamped to zero, minus border plus layout
+    opt.bScroll = false;
+    adapter.BlitResult(nullptr, &bounds, opt, 4, 6, 30);
+    Check(opt.scrollCoefX == 0 && opt.scrollCoefY == -0.25f);
+}
+
 struct Capture : NeoStrFrameSink<Bitmap> {
     int count = 0;
     bool accept = false;
@@ -344,6 +371,7 @@ int wmain(int argc, wchar_t** argv) {
     NeoStrContextGDIPlus context;
     Check(context.Initialize());
     CheckBitmapTransfer();
+    CheckScrollCoordinates();
     context.Shutdown();
     CheckSubmission();
     cSurface::FreeSurfaces();
