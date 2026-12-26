@@ -190,6 +190,12 @@
     <ClInclude Include="..\_DeLib\FormatByVector.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrFormats.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrFormatParser.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
     <ClInclude Include="..\_DeLib\NeoStr.h">
       <Filter>NeoStr</Filter>
     </ClInclude>

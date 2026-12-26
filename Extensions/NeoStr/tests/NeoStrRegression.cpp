@@ -1,0 +1,90 @@
+// Run against the original and candidate builds on the same Windows host.
+// An external bitmap exercises glyphs and recursive remarks without a Fusion window.
+#include "Common.h"
+#include <cstdio>
+#include <cstdlib>
+
+static void Check(bool ok) {
+    if (!ok) std::abort();
+}
+
+static LOGFONT TestFont() {
+    LOGFONT font{};
+    font.lfHeight = -24;
+    font.lfWeight = FW_NORMAL;
+    wcscpy_s(font.lfFaceName, L"Arial");
+    return font;
+}
+
+static void RenderCase(GlobalData& data, const wchar_t* raw, const wchar_t* expected,
+    size_t flags = FORMAT_IGNORE_DEFAULTFLAG, double ratio = 1) {
+    NeoStr text(TestFont(), RGB(11, 123, 240), DT_LEFT, &data.ctx, &data.fontCache);
+    text.SetAlign(DT_LEFT, false);
+    text.GetFormat(raw, flags);
+    Check(text.GetText() && std::wstring_view(text.GetText()) == expected);
+    RECT rc{0, 0, 320, 160};
+    const auto bounds = text.CalculateRange(&rc);
+    Bitmap bitmap(320, 160, PixelFormat32bppARGB);
+    {
+        Graphics canvas(&bitmap);
+        canvas.Clear(Color(0, 0, 0, 0));
+        NeoStr::RenderOptions options;
+        options.visibleRatio = ratio;
+        options.UpdateRenderCallback(nullptr, [&] { return &canvas; });
+        options.tagCallbackIndex = 0;
+        int tags = 0;
+        options.UpdateTagCallback([&](const auto& name, const auto& args) {
+            Check(name == L"event" && args.size() == 2 && args[1] == L"two");
+            ++tags;
+        });
+        text.RenderPerChar(&rc, options);
+        Check(tags == (wcsstr(raw, L"[Tag") ? 1 : 0));
+    }
+    if (wcsstr(raw, L"[Trigger=test")) {
+        const auto pos = text.GetCharPos(0);
+        Check(text.OverlapTrigger(pos.x + 1, pos.y + 1, L"test") == 0);
+        Check(text.GetCurrentTrigger(0).content == L"a,b");
+    }
+    unsigned hash = 2166136261u;
+    int pixels = 0;
+    for (int y = 0; y < 160; ++y) {
+        for (int x = 0; x < 320; ++x) {
+            Color pixel;
+            Check(bitmap.GetPixel(x, y, &pixel) == Gdiplus::Ok);
+            hash = (hash ^ pixel.GetValue()) * 16777619u;
+            pixels += pixel.GetAlpha() != 0;
+        }
+    }
+    Check(pixels > 0);
+    printf("%ld %ld %ld %ld %d %08x\n", bounds.x, bounds.y, bounds.maxWidth,
+        bounds.totalHeight, pixels, hash);
+}
+
+int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    GlobalData data;
+    RenderCase(data, L"A[B]B[I]C[/I]D[/B]E", L"ABCDE");
+    RenderCase(data, L"[F=Times New Roman][Size=18]W[S=+3]i[/S][!]M", L"WiM");
+    RenderCase(data, L"[Color=#80402010]A[C=255,0,0]B[/C]C[!]D", L"ABCD");
+    RenderCase(data, L"[U]a[!U]b[StrikeOut]c[!S]d[!]e", L"abcde");
+    RenderCase(data, L"[Trigger=test,a,b]Go[/Trigger][Tag=event, one, two]!", L"Go!");
+    RenderCase(data, L"[Remark=2,[C=255,0,0]Hi]AB", L"AB");
+    RenderCase(data, L"a\r\n[B]b\n[/B]c\tD", L"a\r\nb\nc\tD");
+    RenderCase(data, L"A\\[B]x[unknown]Y[unfinished", L"A[B]xY");
+    RenderCase(data, L"A\\[B]x[unknown]Y[unfinished", L"A[B]x[unknown]Y[unfinished", 0);
+    RenderCase(data, L"[^=B][B]a[U]b[!^][!]c", L"abc");
+    RenderCase(data, L"[Align=1][CharOffsetX=+0.2]hi[CharOffsetY=\\-0.1]A", L"hiA");
+    RenderCase(data, L"A[ICon=1,2]B", L"A\x3000" L"B");
+    RenderCase(data, L"[Shake=X,0.1,1,0.3]abcdef", L"abcdef", FORMAT_IGNORE_DEFAULTFLAG, 0.55);
+    RenderCase(data, L"[^=U][unknown][B]A[!^]", L"[unknown]A", 0);
+    RenderCase(data, L"A[Trigger=q]B[/Trigger]", L"AB[/Trigger]", 0);
+    NeoStr text(TestFont(), 0, 0, &data.ctx, &data.fontCache);
+    try {
+        text.GetFormat(L"[B]ABC[/B]", FORMAT_IGNORE_DEFAULTFLAG, true,
+            FORMAT_OPERATION_GetRawStringByFilteredStringLength, 2);
+        Check(false);
+    } catch (const NeoStrFormatException& e) {
+        Check(e.GetFlag() == FORMAT_OPERATION_GetRawStringByFilteredStringLength);
+        Check(std::wstring_view(text.GetRawText()) == L"[B]AB");
+    }
+}

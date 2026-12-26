@@ -1,0 +1,23 @@
+@echo off
+setlocal
+rem Use an x86 VS developer prompt and a Release Unicode build of this checkout.
+if "%~1"=="" exit /b 2
+for %%D in ("%~1") do set "build=%%~fD"
+for %%D in ("%~dp0..\..\..") do set "root=%%~fD\Extensions"
+set "sdk=%root%\.."
+if not "%~2"=="" set "sdk=%~f2"
+rem Put the Unicode runtime directory containing mmfs2.dll on PATH.
+cl /nologo /std:c++latest /EHsc /O2 /Gy /Zc:wchar_t- /MD /DNDEBUG /DWIN32 /D_WINDOWS /DSTRICT /DUNICODE /D_UNICODE /DHWABETA ^
+    /I"%root%\NeoStr" ^
+    /I"%root%\_3rdLib" ^
+    /I"%root%\_DeLib" ^
+    /I"%sdk%\Inc" ^
+    /I"%sdk%\Extensions\_3rdLib\Boost" ^
+    /I"%sdk%\Extensions\_3rdLib" ^
+    /I"%sdk%\Extensions\_3rdLib\Encrypt-sdk\x86\include" ^
+    /Fo"%build%\test.obj" /Fe"%build%\test.exe" "%root%\NeoStr\tests\NeoStrRegression.cpp" "%build%\NeoStr*.obj" ^
+    /link /OPT:REF /LTCG /LIBPATH:"%sdk%\Extensions\Lib" mmfs2.lib user32.lib gdi32.lib shell32.lib advapi32.lib comdlg32.lib ole32.lib
+if errorlevel 1 exit /b 1
+"%build%\test.exe" > "%build%\results.txt"
+if errorlevel 1 exit /b 1
+type "%build%\results.txt"
