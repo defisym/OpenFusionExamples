@@ -38,9 +38,9 @@ struct RandomBase {
     Engine eng{ rd() };
     Distribute dist;
 
-    template<typename T, typename... Ts>
-        requires SameTypeCVRef<T, Ts...> // allows e.g., int & const int
-    RandomBase(T&& first, Ts&&... rest) {
+    template<typename Arg, typename... Ts>
+        requires SameTypeCVRef<Arg, Ts...> // allows e.g., int & const int
+    RandomBase(Arg&& first, Ts&&... rest) {
         if constexpr (sizeof...(rest) == 0) {
             dist = Distribute(first);
         }
