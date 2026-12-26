@@ -6,6 +6,13 @@ for %%D in ("%~1") do set "build=%%~fD"
 for %%D in ("%~dp0..\..\..") do set "root=%%~fD\Extensions"
 set "sdk=%root%\.."
 if not "%~2"=="" set "sdk=%~f2"
+rem The core must also compile and run without any Fusion SDK include paths.
+cl /nologo /std:c++latest /EHsc /MD /I"%root%\_DeLib" /I"%root%\_3rdLib" /I"%sdk%\Extensions\_3rdLib\Boost" ^
+    /Fo"%build%\core.obj" /Fe"%build%\core.exe" "%root%\NeoStr\tests\NeoStrCoreRegression.cpp"
+if errorlevel 1 exit /b 1
+"%build%\core.exe"
+if not "%errorlevel%"=="0" exit /b 1
+
 rem Put the Unicode runtime directory containing mmfs2.dll on PATH.
 cl /nologo /std:c++latest /EHsc /O2 /Gy /Zc:wchar_t- /MD /DNDEBUG /DWIN32 /D_WINDOWS /DSTRICT /DUNICODE /D_UNICODE /DHWABETA ^
     /I"%root%\NeoStr" ^
@@ -19,5 +26,5 @@ cl /nologo /std:c++latest /EHsc /O2 /Gy /Zc:wchar_t- /MD /DNDEBUG /DWIN32 /D_WIN
     /link /OPT:REF /LTCG /LIBPATH:"%sdk%\Extensions\Lib" mmfs2.lib user32.lib gdi32.lib shell32.lib advapi32.lib comdlg32.lib ole32.lib
 if errorlevel 1 exit /b 1
 "%build%\test.exe" > "%build%\results.txt"
-if errorlevel 1 exit /b 1
+if not "%errorlevel%"=="0" exit /b 1
 type "%build%\results.txt"

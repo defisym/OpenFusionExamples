@@ -61,6 +61,9 @@
     <ClCompile Include="..\_DeLib\NeoStrContextFreeType.cpp">
       <Filter>NeoStr\Backends</Filter>
     </ClCompile>
+    <ClCompile Include="..\_DeLib\NeoStrRendererGDIPlus.cpp">
+      <Filter>NeoStr\Backends</Filter>
+    </ClCompile>
     <ClCompile Include="..\_DeLib\NeoStrFactory.cpp">
       <Filter>NeoStr</Filter>
     </ClCompile>
@@ -194,6 +197,21 @@
       <Filter>NeoStr</Filter>
     </ClInclude>
     <ClInclude Include="..\_DeLib\NeoStrFormatParser.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrRenderer.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrRendererGDIPlus.h">
+      <Filter>NeoStr\Backends</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrAdapter.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrAdapterFusion.h">
+      <Filter>NeoStr\Backends</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrCore.h">
       <Filter>NeoStr</Filter>
     </ClInclude>
     <ClInclude Include="..\_DeLib\NeoStr.h">

@@ -4,9 +4,10 @@
 #include <cstdio>
 #include <cstdlib>
 
-static void Check(bool ok) {
-    if (!ok) std::abort();
-}
+#define Check(condition) do { if (!(condition)) { \
+    fprintf(stderr, "Check failed at line %d, %s\n", __LINE__, #condition); \
+    std::exit(1); \
+} } while (false)
 
 static LOGFONT TestFont() {
     LOGFONT font{};
@@ -93,8 +94,86 @@ static void CompareMeasurements(NeoStrFontCacheGDIPlus& gdi) {
     plus.Release();
 }
 
+// Use the real Fusion DIB implementation. Hardware upload and BlitEx require
+// a Fusion display and are outside this host test.
+static void CheckTextureTransfer() {
+    NeoStrAdapterFusion::IConData icons;
+    NeoStrAdapterFusion adapter(&icons);
+    // Two pixels per row, four bytes of padding. Test both stride signs.
+    const std::uint8_t pixels[] = {
+        1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0,
+        9, 10, 11, 12, 13, 14, 15, 16, 0, 0, 0, 0
+    };
+    Check(!adapter.Submit({pixels, 2, 2, 7}));
+    for (int stride : {12, -12}) {
+        auto* first = stride < 0 ? pixels + 12 : pixels;
+        Check(adapter.Submit({first, 2, 2, stride}));
+        auto* surface = adapter.StagingSurface();
+        for (int y = 0; y < 2; ++y) {
+            COLORREF rgb{};
+            Check(surface->GetPixel(0, y, rgb));
+            auto* row = first + y * stride;
+            Check(rgb == RGB(row[2], row[1], row[0]));
+        }
+        auto* alpha = surface->LockAlpha();
+        Check(alpha && alpha[0] == first[3] && alpha[1] == first[7]);
+        Check(alpha[surface->GetAlphaPitch()] == first[stride + 3]);
+        surface->UnlockAlpha();
+    }
+    // The same source can occur at different sizes within one frame.
+    auto* icon = CreateSurface(32, 2, 2);
+    icon->CreateAlpha();
+    icon->Fill(RGB(10, 20, 30));
+    (*icons.pIConLib)[42] = icon;
+    adapter.DrawIcon(42, 0, 0, 2, false);
+    adapter.DrawIcon(42, 0, 0, 1, false);
+    adapter.DrawIcon(42, 0, 0, 1, true);
+    Check(icons.resizeCache.size() == 3);
+}
+
+struct Capture : NeoStrTextureSink {
+    int count = 0;
+    bool accept = false;
+    bool Submit(const NeoStrTexture& frame) override {
+        ++count;
+        Check(frame.width == 100 && frame.height == 50);
+        int visible = 0;
+        for (int y = 0; y < frame.height; ++y) {
+            auto* row = frame.pixels + y * frame.stride;
+            for (int x = 0; x < frame.width; ++x) {
+                auto* p = row + 4 * x;
+                if (p[3] > 0) {
+                    Check(p[2] > p[0] && p[3] <= 128);
+                    ++visible;
+                }
+            }
+        }
+        Check(visible > 0);
+        return accept;
+    }
+};
+
+static void CheckSubmission() {
+    NeoStrRendererGDIPlus renderer(TestFont(), nullptr, nullptr);
+    Capture sink;
+    for (bool accept : {false, true}) {
+        sink.accept = accept;
+        Check(renderer.Begin(100, 50));
+        renderer.SelectFont(renderer.InitialStyle());
+        renderer.Draw(L'X', 1, 2, 0x80ff0000, nullptr);
+        Check(renderer.Submit(sink) == accept);
+    }
+    Check(sink.count == 2);
+    Check(!renderer.Submit(sink));
+    Check(!renderer.Begin(0, 50));
+}
+
 int main() {
     setvbuf(stdout, nullptr, _IONBF, 0);
+    cSurface::InitializeSurfaces();
+    CheckTextureTransfer();
+    cSurface::FreeSurfaces();
+    CheckSubmission();
     GlobalData data;
     CompareMeasurements(data.fontCache);
     RenderCase(data, L"A[B]B[I]C[/I]D[/B]E", L"ABCDE");
@@ -121,4 +200,5 @@ int main() {
         Check(e.GetFlag() == FORMAT_OPERATION_GetRawStringByFilteredStringLength);
         Check(std::wstring_view(text.GetRawText()) == L"[B]AB");
     }
+    return 0;
 }

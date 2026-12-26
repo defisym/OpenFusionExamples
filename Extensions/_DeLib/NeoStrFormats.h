@@ -2,12 +2,10 @@
 
 #include "NeoStrDefinitions.h"
 #include "NeoStrLayout.h"
-#include <memory>
+#include "StringUtilities.h"
 #include <string>
 #include <string_view>
 #include <vector>
-
-class NeoStr;
 
 // Only parsed runs and display defaults survive a parse.
 struct NeoStrFormats {
@@ -113,17 +111,14 @@ struct NeoStrFormats {
         // ------
         CharSize* pCharSizeArr = nullptr;
         CharPos* pCharPosArr = nullptr;
-        // 0 -> end of text
+        // Zero until the current frame reaches this annotation.
         size_t validLength = 0;
-
-        std::unique_ptr<NeoStr> pNeoStr;
 
         FormatRemark(size_t start, size_t startWithNewLine,
             size_t baseLength, const std::wstring& remark) :FormatBasic{ start, startWithNewLine } {
             this->baseLength = baseLength;
             this->remark = remark;
         }
-
     };
 
     std::vector<FormatRemark> remarkFormat;
@@ -133,13 +128,14 @@ struct NeoStrFormats {
         // ------
         // updated during parsing
         // ------
-        DWORD hImage;
+        std::uint32_t hImage;
 
         // ------
         // updated during rendering
         // ------
-        size_t x = 0;
-        size_t y = 0;
+        int x = 0;
+        int y = 0;
+        bool visible = false;
     };
 
     std::vector<FormatICon> iConFormat;
@@ -185,7 +181,7 @@ struct NeoStrFormats {
 
     // for align control
     struct FormatAlign :FormatBasic {
-        DWORD dwDTFlags;
+        std::uint32_t dwDTFlags;
     };
 
     std::vector<FormatAlign> alignFormat;
@@ -212,14 +208,14 @@ struct NeoStrFormats {
 
     // for color control
     struct FormatColor :FormatBasic {
-        DWORD color;
+        std::uint32_t color;
     };
 
     std::vector<FormatColor> colorFormat;
 
     // for font control
     struct FormatFont :FormatBasic {
-        LOGFONT logFont;
+        NeoStrFontStyle style;
     };
 
     std::vector<FormatFont> fontFormat;

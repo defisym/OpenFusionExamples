@@ -251,6 +251,7 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
     <ClCompile Include="..\_DeLib\NeoStrContext.cpp" />
     <ClCompile Include="..\_DeLib\NeoStrContextFreeType.cpp" />
     <ClCompile Include="..\_DeLib\NeoStrContextGDIPlus.cpp" />
+    <ClCompile Include="..\_DeLib\NeoStrRendererGDIPlus.cpp" />
     <ClCompile Include="..\_DeLib\NeoStrFactory.cpp" />
     <ClCompile Include="..\_DeLib\NeoStrFontCache.cpp" />
     <ClCompile Include="..\_DeLib\NeoStrFontCacheFreeType.cpp" />
@@ -306,6 +307,11 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
     <ClInclude Include="..\_DeLib\GeneralDefinition.h" />
     <ClInclude Include="..\_DeLib\NeoStrFormats.h" />
     <ClInclude Include="..\_DeLib\NeoStrFormatParser.h" />
+    <ClInclude Include="..\_DeLib\NeoStrRenderer.h" />
+    <ClInclude Include="..\_DeLib\NeoStrRendererGDIPlus.h" />
+    <ClInclude Include="..\_DeLib\NeoStrAdapter.h" />
+    <ClInclude Include="..\_DeLib\NeoStrAdapterFusion.h" />
+    <ClInclude Include="..\_DeLib\NeoStrCore.h" />
     <ClInclude Include="..\_DeLib\NeoStr.h" />
     <ClInclude Include="..\_DeLib\NeoStrContext.h" />
     <ClInclude Include="..\_DeLib\NeoStrContextFreeType.h" />

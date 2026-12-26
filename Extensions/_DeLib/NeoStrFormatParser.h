@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <functional>
 #include "NeoStrFormats.h"
+#include "StrNum.h"
 
 // A command owns no text. Views are valid only during this parse.
 struct NeoStrCommand {
@@ -124,17 +125,17 @@ class NeoStrFormatParser {
     using F = NeoStrFormats;
     using View = std::wstring_view;
     using Command = NeoStrCommand;
-    using IconLookup = std::function<DWORD(F::ControlParams&)>;
+    using IconLookup = std::function<std::uint32_t(F::ControlParams&)>;
     using FontHeight = std::function<int(int)>;
 
     F& out;
     NeoStrFormatStack<F::CharOffsetDisplay, F::FormatCharOffsetDisplay> offset;
     NeoStrFormatStack<F::RemarkDisplay, F::FormatRemarkDisplay> remark;
     NeoStrFormatStack<F::IConDisplay, F::FormatIConDisplay> icon;
-    NeoStrFormatStack<DWORD, F::FormatAlign> align;
+    NeoStrFormatStack<std::uint32_t, F::FormatAlign> align;
     NeoStrFormatStack<F::ShakeControl, F::FormatShake> shake;
-    NeoStrFormatStack<DWORD, F::FormatColor> color;
-    NeoStrFormatStack<LOGFONT, F::FormatFont> font;
+    NeoStrFormatStack<std::uint32_t, F::FormatColor> color;
+    NeoStrFormatStack<NeoStrFontStyle, F::FormatFont> font;
     FontHeight fontHeight;
     IconLookup lookup;
     F::ControlParams params, exceptions;
@@ -174,38 +175,33 @@ class NeoStrFormatParser {
         const auto& initial = font.Default();
         const bool reset = cmd.param == L"!";
         if (style == Style::Face) {
-            if (reset) {
-                std::copy_n(initial.lfFaceName, LF_FACESIZE, value.lfFaceName);
-            } else {
-                std::fill_n(value.lfFaceName, LF_FACESIZE, L'\0');
-                cmd.param.copy(value.lfFaceName, LF_FACESIZE - 1);
-            }
+            value.face = reset ? initial.face : std::wstring(cmd.param);
         } else if (style == Style::Size) {
             // S historically selects size. Use StrikeOut for the positive style.
             const Number n(cmd.param);
-            if (!cmd.closing) value.lfHeight = reset ? initial.lfHeight
-                : n.Resolve<long>(value.lfHeight, fontHeight(_stoi(n.digits)));
-        } else if (style == Style::Bold) value.lfWeight = FW_BOLD;
-        else if (style == Style::NoBold) value.lfWeight = FW_NORMAL;
-        else if (style == Style::Italic) value.lfItalic = true;
-        else if (style == Style::NoItalic) value.lfItalic = false;
-        else if (style == Style::Underline) value.lfUnderline = true;
-        else if (style == Style::NoUnderline) value.lfUnderline = false;
-        else if (style == Style::StrikeOut) value.lfStrikeOut = true;
-        else if (style == Style::NoStrikeOut) value.lfStrikeOut = false;
+            if (!cmd.closing) value.height = reset ? initial.height
+                : n.Resolve<int>(value.height, fontHeight(_stoi(n.digits)));
+        } else if (style == Style::Bold) value.weight = 700;
+        else if (style == Style::NoBold) value.weight = 400;
+        else if (style == Style::Italic) value.italic = true;
+        else if (style == Style::NoItalic) value.italic = false;
+        else if (style == Style::Underline) value.underline = true;
+        else if (style == Style::NoUnderline) value.underline = false;
+        else if (style == Style::StrikeOut) value.strikeOut = true;
+        else if (style == Style::NoStrikeOut) value.strikeOut = false;
         else return false;
         font.Apply(at, cmd.closing, value);
         return true;
     }
 
-    DWORD ParseColor(View value) {
+    std::uint32_t ParseColor(View value) {
         if (value.starts_with(L'#') || value.starts_with(L"0x") || value.starts_with(L"0X"))
             return _h2d(value.data(), value.size());
 
         Command::Split(value, params);
         const size_t first = params.size() == 4 ? 1 : 0;
-        const DWORD alpha = first ? _stoi(params.front()) : 255;
-        DWORD rgb = 0;
+        const std::uint32_t alpha = first ? _stoi(params.front()) : 255;
+        std::uint32_t rgb = 0;
         for (size_t i = first; i < first + 3; ++i) {
             rgb <<= 8;
             if (i < params.size()) rgb |= _stoi(params[i]);
@@ -244,7 +240,7 @@ class NeoStrFormatParser {
             icon.Apply(at, cmd.closing, value);
         } else if (style == Style::Align) {
             const auto value = cmd.param == L"!" ? align.Default()
-                : (align.Current() & ~(DT_LEFT | DT_CENTER | DT_RIGHT)) | _stoi(cmd.param);
+                : (align.Current() & ~(NeoStrAlign::Center | NeoStrAlign::Right)) | _stoi(cmd.param);
             align.Apply(at, cmd.closing, value);
         } else if (style == Style::Shake) Shake(cmd);
         else if (style == Style::Color) {
@@ -318,7 +314,7 @@ class NeoStrFormatParser {
     }
 
 public:
-    NeoStrFormatParser(F& out, const LOGFONT& initial, DWORD argb, DWORD flags,
+    NeoStrFormatParser(F& out, const NeoStrFontStyle& initial, std::uint32_t argb, std::uint32_t flags,
         FontHeight fontHeight, IconLookup lookup)
         : out(out), offset(out.charOffsetFormat, out.charOffsetDisplay),
           remark(out.remarkDisplayFormat, out.remarkDisplay),
