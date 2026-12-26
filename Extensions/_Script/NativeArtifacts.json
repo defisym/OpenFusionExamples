@@ -79,6 +79,66 @@
       "label": "FFmpeg {version} Android arm64-v8a LGPL shared OpenSSL TLS SDK",
       "workflow": "ffmpeg-native-artifacts.yml",
       "version_file": "Extensions/_3rdLib/FFmpeg-build/FFmpegVersion.cmake"
+    },
+    "encryption-ios": {
+      "inputs": [
+        "Extensions/_DeLib/Encryption",
+        "Extensions/_DeLib/FileAccess.h",
+        "Extensions/_DeLib/UnicodeConversion.h",
+        "Extensions/_Script/Encryption/prepare_openssl.py",
+        "Extensions/iOS/Encryption/build.py",
+        "Extensions/iOS/Tools/apple_artifacts.py"
+      ],
+      "command": [
+        "{python}",
+        "Extensions/iOS/Encryption/build.py",
+        "--openssl",
+        "{work}/openssl",
+        "--prepare-openssl",
+        "--output",
+        "{work}/ios",
+        "--handoff",
+        "{output}"
+      ],
+      "required": [
+        "manifest.json",
+        "OFEEncryption.xcframework.zip"
+      ],
+      "host": "macos",
+      "label": "OFEEncryption ABI 1 OpenSSL 3.6.5 iOS 17 device simulator"
+    },
+    "fini-android": {
+      "inputs": [
+        "Extensions/_DeLib/Encryption",
+        "Extensions/_DeLib/FileAccess.h",
+        "Extensions/_DeLib/UnicodeConversion.h",
+        "Extensions/_Script/Encryption/prepare_openssl.py",
+        "Extensions/Android_Gradle/cmake/Fini",
+        "Extensions/Android_Gradle/cmake/Encryption/android_runtime.py",
+        "Extensions/Android_Gradle/app/src/main/cpp/Fini",
+        "Extensions/Android_Gradle/app/src/main/cpp/Encryption",
+        "Extensions/Fini/IniCore.h",
+        "Extensions/Fini/IniStorage.h",
+        "Extensions/_Script/FiniNativeTools.py",
+        "Extensions/_3rdLib/Base64.h",
+        "Extensions/_3rdLib/simpleini",
+        "Extensions/_3rdLib/nlohmann",
+        "Extensions/_DeLib/*.h"
+      ],
+      "command": [
+        "{python}",
+        "Extensions/Android_Gradle/cmake/Fini/build.py",
+        "{output}"
+      ],
+      "required": [
+        "OFEEncryption.zip",
+        "arm64-v8a/libfini.so",
+        "armeabi-v7a/libfini.so",
+        "x86/libfini.so",
+        "x86_64/libfini.so"
+      ],
+      "host": "linux",
+      "label": "Fini Android API 26 NDK r28c four ABIs OFEEncryption 1"
     }
   }
 }
