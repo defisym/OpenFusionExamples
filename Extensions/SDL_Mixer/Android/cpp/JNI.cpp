@@ -1,3 +1,4 @@
+#include "AudioRuntime.h"
 #include "Mixer.h"
 #include <jni.h>
 #include <codecvt>
