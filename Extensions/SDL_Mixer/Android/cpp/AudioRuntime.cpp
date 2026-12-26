@@ -1,6 +1,7 @@
 #include "AudioRuntime.h"
 #include <SDL.h>
 #include <SDL_mixer.h>
+#include "../../../_3rdLib/SDLUtilities.h"
 #include <mutex>
 #include <unordered_map>
 #include <string>
@@ -40,7 +41,10 @@ extern "C" uint64_t OFEAudio_Acquire() {
         Uint32 flags = (ownsAudio ? SDL_INIT_AUDIO : 0) | (ownsTimer ? SDL_INIT_TIMER : 0);
         if (flags && SDL_InitSubSystem(flags) < 0) return failAcquire();
         ownsMixer = Mix_QuerySpec(nullptr, nullptr, nullptr) == 0;
-        if (ownsMixer && Mix_OpenAudioDevice(44100, AUDIO_S16SYS, 2, 1024, nullptr, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE) < 0) {
+        // GlobalData resets SoundTouch for each block. A 1024-frame block
+        // ends before SoundTouch emits pitch-shifted samples.
+        if (ownsMixer && Mix_OpenAudioDevice(MIX_DEFAULT_FREQUENCY, MIX_DEFAULT_FORMAT,
+                MIX_DEFAULT_CHANNELS, SDLGeneral_BufferSize, nullptr, 0) < 0) {
             return failAcquire();
         }
         int frequency, channels; Uint16 format;

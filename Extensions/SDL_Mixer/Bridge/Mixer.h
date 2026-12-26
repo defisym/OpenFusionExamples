@@ -27,4 +27,3 @@ public:
     std::string memoryName(const std::string& access, const std::string& binary, int64_t offset, int64_t size);
 };
 }
-

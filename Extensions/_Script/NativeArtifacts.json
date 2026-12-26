@@ -111,6 +111,7 @@
         "Extensions/SDL_Mixer/Android/dependencies.json",
         "Extensions/SDL_Mixer/Android/build_android.py",
         "Extensions/SDL_Mixer/Android/cpp/AudioRuntime.cpp",
+        "Extensions/_3rdLib/SDLUtilities.h",
         "Extensions/SDL_Mixer/Android/cpp/AudioRuntime.h",
         "Extensions/SDL_Mixer/Android/cpp/MixerXFixes.cmake",
         "Extensions/_3rdLib/Base64.h",

@@ -33,7 +33,7 @@ int main(int argc, char** argv) {
         check(mixer.number(0,0,true) == 80 && mixer.number(9,0,true) == 50, "channel/master settings");
         mixer.play("old",argv[1],0,true,0,-1); mixer.play("new",argv[1],0,true,0,100);
         check(mixer.liveVoices().size() == 2, "crossfade retains outgoing stream");
-        SDL_Delay(180); mixer.update(); check(mixer.liveVoices().size() == 1, "crossfade cleanup");
+        SDL_Delay(310); mixer.update(); check(mixer.liveVoices().size() == 1, "crossfade cleanup");
         check(mixer.channelName(0) == "new", "exclusive replacement");
         mixer.action(4,0,true); mixer.update(); check(!mixer.condition(4,0,true), "Windows condition 4 negates any paused channel");
         auto position = mixer.number(2,0,true); SDL_Delay(40);
@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
         mixer.play("resume replacement",argv[1],0,true,0,-1);mixer.update();
         check(mixer.liveVoices().size()==1, "paused outgoing stream reclaimed on replacement");
         mixer.action(5,0,true); mixer.action(6,0,true,.4); check(mixer.number(2,0,true) >= .35, "stream seek");
-        mixer.action(8,0,true,.05,.1); SDL_Delay(140); mixer.update(); check(mixer.number(2,0,true) < .15, "AB loop");
+        mixer.action(8,0,true,.05,.1); SDL_Delay(220); mixer.update(); check(mixer.number(2,0,true) < .15, "AB loop");
         try { mixer.play("bad",argv[1],-1,true,1,-1); throw std::runtime_error("negative channel accepted"); } catch (const std::invalid_argument&) {}
         mixer.action(7,0,true,-1); mixer.update();
         mixer.cache("bank",argv[1],false);
@@ -66,6 +66,7 @@ int main(int argc, char** argv) {
         mixer.action(14,2,false,255,0); // Windows applies panning to already playing streams.
         SDL_Delay(200); left=right=crossings=0; SDL_Delay(300);
         check(left.load()>0 && right.load()<left.load()/20, "panning applied to active stream");
+        std::cerr << "Pitch zero crossings in 300 ms: " << crossings.load() << std::endl;
         check(crossings.load()>190 && crossings.load()<400, "SoundTouch octave pitch through real mixer");
         check(mixer.condition(4,0,true) && mixer.condition(5,2,false), "Windows aggregate pause and mixing output conditions");
         mixer.action(7,0,true,-1); mixer.update(); check(mixer.liveVoices().empty(), "all voices released");
