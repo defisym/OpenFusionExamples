@@ -1,0 +1,84 @@
+{
+  "repository": "defisym/OpenFusionExamples",
+  "workflow": "native-artifacts.yml",
+  "workflow_ref": "master",
+  "components": {
+    "ftw": {
+      "inputs": [
+        "Extensions/iOS/FindTheWay/Core",
+        "Extensions/iOS/FindTheWay/build.py",
+        "Extensions/iOS/FindTheWay/CMakeLists.txt",
+        ":(exclude)Extensions/iOS/FindTheWay/Core/tests",
+        "Extensions/_DeLib",
+        "Extensions/_3rdLib/Base64.h",
+        "Extensions/_Script/FindTheWayIOSCore.py"
+      ],
+      "command": [
+        "{python}",
+        "Extensions/iOS/FindTheWay/build.py",
+        "--minimum-ios",
+        "17.0",
+        "--build-dir",
+        "{work}/ftw",
+        "--output",
+        "{output}/core"
+      ],
+      "required": [
+        "core/manifest.json"
+      ],
+      "host": "macos",
+      "label": "FindTheWay ABI 2 iOS 17.0 arm64 device simulator static core"
+    },
+    "ffmpeg": {
+      "inputs": [
+        "Extensions/FFMpeg/iOS",
+        "Extensions/FFMpeg/CopyAdapter",
+        "Extensions/iOS/Files",
+        "Extensions/_3rdLib",
+        "Extensions/_DeLib",
+        "Extensions/SDL_Mixer/Android/dependencies.json",
+        "Extensions/SDL_Mixer/Android/build_crypto_sdk.py"
+      ],
+      "command": [
+        "bash",
+        "Extensions/FFMpeg/iOS/build_ci.sh",
+        "{work}",
+        "{output}"
+      ],
+      "required": [
+        "FFMpeg-iOS-Fusion.zip",
+        "FFMpeg-iOS-dependency-sources.zip"
+      ],
+      "host": "macos",
+      "label": "FFmpeg {version} iOS arm64 device simulator XCFramework",
+      "workflow": "ffmpeg-native-artifacts.yml",
+      "version_file": "Extensions/_3rdLib/FFmpeg-build/FFmpegVersion.cmake"
+    },
+    "ffmpeg-android": {
+      "host": "linux",
+      "inputs": [
+        "Extensions/FFMpeg/Android/build_ci.sh",
+        "Extensions/FFMpeg/Android/build_sdk.py",
+        "Extensions/SDL_Mixer/Android/build_crypto_sdk.py",
+        "Extensions/_3rdLib/FFmpeg-build/FFmpegVersion.cmake",
+        "Extensions/_3rdLib/FFmpeg-build/ResolveFFmpeg.cmake",
+        "Extensions/_3rdLib/Encrypt-build/EncryptVersion.cmake"
+      ],
+      "command": [
+        "bash",
+        "Extensions/FFMpeg/Android/build_ci.sh",
+        "{work}",
+        "{output}"
+      ],
+      "required": [
+        "ffmpeg-sdk/manifest.json",
+        "ffmpeg-sdk/arm64-v8a/lib/libavcodec.so",
+        "openssl-sdk/manifest.json",
+        "openssl-sdk/arm64-v8a/lib/libcrypto.a"
+      ],
+      "label": "FFmpeg {version} Android arm64-v8a LGPL shared OpenSSL TLS SDK",
+      "workflow": "ffmpeg-native-artifacts.yml",
+      "version_file": "Extensions/_3rdLib/FFmpeg-build/FFmpegVersion.cmake"
+    }
+  }
+}

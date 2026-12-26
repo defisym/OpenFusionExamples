@@ -1,10 +1,11 @@
 #include "CryptoReader.h"
 #include "FFMpegPlayback.h"
+#include "FFMpegMobileInput.h"
 #include "FFMpegAdapterAndroid.h"
 #include "CopyAdapter.h"
-#include "AudioRuntime.h"
-#include <SDL_audio.h>
+#include "SDLBufferedPCM.h"
 #include <jni.h>
+#include <atomic>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -12,6 +13,7 @@
 #include <unordered_map>
 #ifdef __ANDROID__
 #include <android/log.h>
+#include <pthread.h>
 #include <cstdio>
 extern "C" {
 #include <libavcodec/jni.h>
@@ -23,16 +25,21 @@ struct Session {
     JavaVM* vm = nullptr;
     jobject surface = nullptr;
     std::string path;
+    std::atomic_bool interruptIO{false};
+    std::atomic<double> byteOrigin{0};
+    bool anchorByteSeek = false;
     FFMpegOptions options;
     std::unique_ptr<FFMpegPlayback> player;
     std::vector<uint8_t> pixels;
     int frameWidth = 0, frameHeight = 0;
     uint64_t client = 0;
-    void* pcm = nullptr;
+    std::unique_ptr<ofe::audio::SDLBufferedPCM> pcm;
     bool playing = false, suspended = false;
-    float volume = 1;
+    float volume = 1, speed = 1;
     ~Session() {
-        if (pcm) OFEAudio_DestroyPCM(pcm);
+        interruptIO = true;
+        if (player) player->decoder().interruptVideoRead(true);
+        pcm.reset();
         if (client) OFEAudio_Release(client);
         player.reset();
         // The registry and each temporary Session owner are released by JNI callers.
@@ -57,26 +64,102 @@ struct Session {
             frameHeight = height;
         };
     }
-    void initAudio() {
+    void initAudio(JNIEnv* env) {
         if (!player->decoder().has_audio()) return;
         client = OFEAudio_Acquire();
         if (!client) throw std::runtime_error("Cannot acquire shared Mixer X output");
-        pcm = OFEAudio_CreatePullPCM([](void* user, void* bytes, int count) {
-            auto& self = *static_cast<Session*>(user);
-            self.player->decoder().audio_fillData(static_cast<uint8_t*>(bytes), count, std::memset,
-                [](void* dst, const void* src, size_t size, int volume) {
-                    SDL_MixAudioFormat(static_cast<uint8_t*>(dst), static_cast<const uint8_t*>(src),
-                        AUDIO_S16SYS, static_cast<Uint32>(size), volume);
-                });
-        }, this);
+        constexpr size_t mixerFrames = 1024;
+        size_t blockFrames = mixerFrames;
+#ifdef __ANDROID__
+        // Match SDLAudioManager.open: Mixer X reports its callback size, not the
+        // larger AudioTrack write that SDL assembles from consecutive callbacks.
+        int rate = 44100;
+        OFEAudio_GetSpec(&rate, nullptr, nullptr);
+        auto track = env->FindClass("android/media/AudioTrack");
+        if (!track) throw std::runtime_error("AudioTrack unavailable");
+        auto minimum = env->GetStaticMethodID(track, "getMinBufferSize", "(III)I");
+        if (!minimum) throw std::runtime_error("AudioTrack.getMinBufferSize unavailable");
+        constexpr jint stereo = 12, pcm16 = 2; // CHANNEL_OUT_STEREO, ENCODING_PCM_16BIT
+        const int bytes = env->CallStaticIntMethod(track, minimum, rate, stereo, pcm16);
+        env->DeleteLocalRef(track);
+        if (env->ExceptionCheck()) throw std::runtime_error("Cannot query AudioTrack buffer");
+        constexpr auto frameBytes = ofe::audio::SDLBufferedPCM::frameBytes;
+        const size_t deviceFrames = bytes > 0
+            ? std::max(mixerFrames, (static_cast<size_t>(bytes) + frameBytes - 1) / frameBytes)
+            : mixerFrames;
+        const size_t burst = (deviceFrames + mixerFrames - 1) / mixerFrames * mixerFrames;
+        const size_t sourceFrames = (burst * 44100ULL + rate - 1) / rate;
+        blockFrames = (sourceFrames + mixerFrames - 1) / mixerFrames * mixerFrames;
+        __android_log_print(ANDROID_LOG_DEBUG, "OFE.PCM", "rate=%d device=%zu block=%zu count=2",
+                            rate, deviceFrames, blockFrames);
+#endif
+        pcm = std::make_unique<ofe::audio::SDLBufferedPCM>(blockFrames, 2,
+            [this](uint8_t* data, size_t frames) {
+#ifdef __ANDROID__
+                [[maybe_unused]] static thread_local const int named =
+                    pthread_setname_np(pthread_self(), "OFE.FFmpeg.PCM");
+#endif
+                auto& decoder = player->decoder();
+                constexpr auto frameBytes = ofe::audio::SDLBufferedPCM::frameBytes;
+                const auto secondsPerFrame = decoder.get_audioTempo() / static_cast<double>(TARGET_SAMPLE_RATE);
+                const auto bytes = decoder.audio_fillData(data, static_cast<int>(frames * frameBytes),
+                    std::memset, [](void* dst, const void* src, size_t size, int) {
+                        std::memcpy(dst, src, size);
+                    });
+                if (anchorByteSeek && (bytes || decoder.audio_finished())) {
+                    byteOrigin = decoder.get_playbackClock() / 1000.;
+                    anchorByteSeek = false;
+                }
+                return ofe::audio::PCMBuffer::FillResult{
+                    static_cast<size_t>(bytes) / frameBytes, secondsPerFrame, decoder.audio_finished()};
+            });
+        player->setOutputClock([this, clock = pcm->outputClock()] {
+            return byteOrigin.load() + clock();
+        });
         state();
     }
+
+    void prepareSeek() {
+        // Interrupt both custom HTTPS I/O and decoder jobs before waiting for
+        // either worker. The seek itself must be able to open a new Range.
+        interruptIO = true;
+        player->decoder().interruptVideoRead(true);
+        struct Restore {
+            Session& owner;
+            ~Restore() {
+                owner.player->decoder().interruptVideoRead(false);
+                owner.interruptIO = false;
+            }
+        } restore{*this};
+        if (pcm) pcm->pause();
+        player->stopVideoReads();
+    }
+
+    void resetAudio(bool byteSeek = false) {
+        if (!pcm) return;
+        byteOrigin = 0;
+        anchorByteSeek = byteSeek;
+        pcm->reset(byteSeek ? 0. : player->decoder().get_playbackClock());
+    }
+
+    void applyVolume() {
+        if (pcm) pcm->setVolume(static_cast<int>(std::clamp(volume, 0.f, 1.f) * SDL_MIX_MAXVOLUME));
+    }
+
     void state() {
         const bool running = playing && !suspended;
-        player->decoder().set_pause(!running);
-        player->decoder().set_sdl_volume(static_cast<int>(std::clamp(volume, 0.f, 1.f) * SDL_MIX_MAXVOLUME));
-        if (!pcm) return;
-        OFEAudio_PCMState(pcm, running, 1, 1);
+        auto& decoder = player->decoder();
+        if (!pcm) {
+            decoder.set_pause(!running);
+            return;
+        }
+        applyVolume();
+        // Pausing the output and scheduler does not require the decoder's
+        // audio lock. A pending network read may complete into the queue.
+        if (running) {
+            if (decoder.get_pause()) decoder.set_pause(false);
+            pcm->resume(speed);
+        } else pcm->suspend();
         OFEAudio_SetSuspended(client, !running);
     }
 };
@@ -128,8 +211,9 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     return JNI_VERSION_1_6;
 }
 #define JNI_NAME(name) Java__1DeLib_FFMpegPlayer_##name
-extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring path,
-    jobject surface, jint threads, jstring video, jstring audio, jboolean mute, jbyteArray material) {
+static jlong openPlayer(JNIEnv* env, jstring path, jobject surface, jint threads,
+    jstring video, jstring audio, jboolean mute, jbyteArray material, jstring caFile,
+    jint fd = -1, jlong offset = 0, jlong length = -1) {
     try {
         auto session = std::make_shared<Session>();
         auto& options = session->options;
@@ -149,19 +233,58 @@ extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring 
         if (surface) options.flag |= AV_HWDEVICE_TYPE_MEDIACODEC | FFMpegFlag_CopyToTexture;
         auto& file = session->path;
         file = utf8(env, path);
-        if (material) {
-            std::array<uint8_t,32> bytes{};
-            if (env->GetArrayLength(material) != 32) throw std::invalid_argument("Invalid key material");
-            env->GetByteArrayRegion(material, 0, 32, reinterpret_cast<jbyte*>(bytes.data()));
-            if (env->ExceptionCheck()) return 0;
-
-            auto source = ofe::files::openRead(file);
-            options.createInput = ofe::avio::makeInput<CryptoReader>(source, bytes);
+        if (caFile) {
+            ofe::mobile::configureNetworkInput(options, file);
+            auto ca = utf8(env, caFile);
+            options.createInput = [file, ca, cancel = &session->interruptIO] {
+                AVDictionary* settings = nullptr;
+                av_dict_set(&settings, "ca_file", ca.c_str(), 0);
+                av_dict_set(&settings, "tls_verify", "1", 0);
+                av_dict_set(&settings, "protocol_whitelist", "https,tls,tcp", 0);
+                av_dict_set(&settings, "rw_timeout", "15000000", 0);
+                AVIOContext* io = nullptr;
+                const AVIOInterruptCB interrupt{[](void* value) -> int {
+                    return static_cast<std::atomic_bool*>(value)->load();
+                }, cancel};
+                // FFmpeg's async protocol latches cancellation for the lifetime
+                // of the input. Direct HTTPS can resume after a seek interruption.
+                const int result = avio_open2(&io, file.c_str(), AVIO_FLAG_READ, &interrupt, &settings);
+                av_dict_free(&settings);
+                if (result < 0) throw FFMpegException(FFMpegException_DecodeFailed, result);
+                return ofe::avio::Context(io, [](AVIOContext* context) { avio_closep(&context); });
+            };
+        } else if (material || fd >= 0) {
+            ofe::files::Source source;
+#ifndef _WIN32
+            if (fd >= 0) source = std::make_shared<ofe::files::FileDescriptorSource>(fd, offset, length);
+#else
+            if (fd >= 0) throw std::runtime_error("Media descriptors require POSIX");
+#endif
+            if (!source) source = ofe::files::openRead(file);
+            if (material) {
+                std::array<uint8_t,32> bytes{};
+                if (env->GetArrayLength(material) != 32) throw std::invalid_argument("Invalid key material");
+                env->GetByteArrayRegion(material, 0, 32, reinterpret_cast<jbyte*>(bytes.data()));
+                if (env->ExceptionCheck()) return 0;
+                options.createInput = ofe::avio::makeInput<CryptoReader>(source, bytes);
+            } else {
+                options.createInput = ofe::avio::makeInput<ofe::files::Reader>(source);
+            }
         }
         session->player = std::make_unique<FFMpegPlayback>(file, options);
-        session->initAudio();
+        session->initAudio(env);
         std::lock_guard lock(registryMutex); auto id = nextId++; players.emplace(id, std::move(session)); return id;
     } catch (const std::exception& e) { fail(env, e.what()); return 0; }
+}
+extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpen)(JNIEnv* env, jclass, jstring path,
+    jobject surface, jint threads, jstring video, jstring audio, jboolean mute, jbyteArray material, jstring caFile) {
+    return openPlayer(env, path, surface, threads, video, audio, mute, material, caFile);
+}
+extern "C" JNIEXPORT jlong JNICALL JNI_NAME(nOpenDescriptor)(JNIEnv* env, jclass, jstring uri,
+    jobject surface, jint threads, jstring video, jstring audio, jboolean mute, jbyteArray material,
+    jint fd, jlong offset, jlong length) {
+    if (fd < 0) { fail(env, "Invalid media descriptor"); return 0; }
+    return openPlayer(env, uri, surface, threads, video, audio, mute, material, nullptr, fd, offset, length);
 }
 extern "C" JNIEXPORT void JNICALL JNI_NAME(nClose)(JNIEnv*, jclass, jlong id) {
     std::shared_ptr<Session> removed;
@@ -174,7 +297,7 @@ extern "C" JNIEXPORT jlongArray JNICALL JNI_NAME(nInfo)(JNIEnv* env, jclass, jlo
         const bool ready = session->frameWidth > 0;
         jlong values[] = {ready ? session->frameWidth : p->get_width(),
             ready ? session->frameHeight : p->get_height(), p->get_videoDuration(),
-            p->get_videoPosition(), p->get_hwDecodeState(), p->get_finishState(), ready};
+            session->player->videoPosition(), p->get_hwDecodeState(), p->get_finishState(), ready};
         auto out = env->NewLongArray(7); if (out) env->SetLongArrayRegion(out, 0, 7, values); return out;
     } catch (const std::exception& e) { fail(env, e.what()); return nullptr; }
 }
@@ -182,7 +305,7 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nStart)(JNIEnv* env, jclass, jlong id
         jlong ms, jboolean accurate) {
     try {
         auto session = get(id);
-        if (session->pcm) OFEAudio_PCMState(session->pcm, 0, 1, 1);
+        session->prepareSeek();
         session->frameWidth = session->frameHeight = 0;
         session->pixels.clear();
         auto create = [&](const FFMpegOptions& options) {
@@ -190,6 +313,7 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nStart)(JNIEnv* env, jclass, jlong id
         };
         const int result = FFMpegPlayback::openWithFallback(session->player, session->options,
                                                             create, ms, accurate, session->frame());
+        if (result >= 0) session->resetAudio();
         session->state();
         if (result < 0) throw FFMpegException(FFMpegException_DecodeFailed, result);
     } catch (const std::exception& e) { fail(env, e.what()); }
@@ -198,9 +322,14 @@ extern "C" JNIEXPORT jint JNICALL JNI_NAME(nNext)(JNIEnv* env, jclass, jlong id,
                                                     jboolean loop, jboolean accurate) {
     try {
         auto session = get(id);
-        const int events = session->player->tick(loop, accurate, session->frame());
+        if (!session->playing || session->suspended) return FFMpegPlayback::Idle;
+        const bool pending = session->pcm && session->pcm->pending(session->speed);
+        const int events = session->player->tick(loop, accurate, session->frame(), pending);
         if (events < 0) throw FFMpegException(FFMpegException_DecodeFailed, events);
-        if ((events & FFMpegPlayback::Looped) && session->pcm) OFEAudio_PCMReset(session->pcm, 0);
+        if ((events & FFMpegPlayback::Looped) && session->pcm) {
+            session->resetAudio();
+            session->state();
+        }
         return events;
     }
     catch (const std::exception& e) {
@@ -210,13 +339,13 @@ extern "C" JNIEXPORT jint JNICALL JNI_NAME(nNext)(JNIEnv* env, jclass, jlong id,
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_NAME(nSeek)(JNIEnv* env, jclass, jlong id, jlong ms, jint flags, jboolean accurate) {
     try { auto session = get(id);
-        if (session->pcm) OFEAudio_PCMState(session->pcm, 0, 1, 1);
+        if (ValidSeekFlags(flags)) session->prepareSeek();
         bool updated = false;
         const int result = session->player->seek(ms, flags, accurate, [&](auto data, int pitch, int rows) {
             session->frame()(data, pitch, rows);
             updated = true;
         });
-        if (result >= 0 && session->pcm) OFEAudio_PCMReset(session->pcm, std::max<jlong>(0, ms));
+        if (result >= 0) session->resetAudio(SeekFlagBits(flags) & AVSEEK_FLAG_BYTE);
         session->state();
         if (result < 0) throw FFMpegException(FFMpegException_DecodeFailed, result);
         return updated;
@@ -248,7 +377,18 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nState)(JNIEnv* env, jclass, jlong id
     jboolean suspended, jfloat volume, jdouble speed) {
     try {
         auto p = get(id);
-        const int result = p->player->decoder().set_audioTempo(static_cast<float>(speed));
+        const float requested = static_cast<float>(speed);
+        if (p->speed == requested && p->playing == playing && p->suspended == suspended) {
+            p->volume = volume;
+            p->applyVolume();
+            return;
+        }
+        int result = 0;
+        if (p->speed != requested) {
+            if (p->pcm) p->pcm->pause();
+            result = p->player->decoder().set_audioTempo(requested);
+            if (result >= 0) p->speed = p->player->decoder().get_audioTempo();
+        }
         p->playing = playing;
         p->suspended = suspended;
         p->volume = volume;
@@ -258,6 +398,6 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nState)(JNIEnv* env, jclass, jlong id
     catch (const std::exception& e) { fail(env, e.what()); }
 }
 extern "C" JNIEXPORT jdouble JNICALL JNI_NAME(nClock)(JNIEnv* env, jclass, jlong id) {
-    try { auto p = get(id); return p->player->decoder().get_playbackClock(); }
+    try { auto p = get(id); return (std::max)(0.0, p->player->playbackClock()); }
     catch (const std::exception& e) { fail(env, e.what()); return -1.; }
 }

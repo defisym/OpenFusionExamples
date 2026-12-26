@@ -17,8 +17,9 @@ plugin scripts. Declare:
   or dynamic linkage. Keep device and simulator products distinct.
 - Platform project/build/staging locations, artifact manifests, package ownership
   and optional install destinations. Never require another plugin's paths.
-- Native build mode: local supported toolchain, configured remote Mac builder,
-  or verified prebuilt handoff. Declare which mode a run actually used.
+- Native build location: supported Windows toolchain for local compilation or
+  a configured GitHub Actions runner for hosted dependencies. Log cache reuse,
+  artifact downloads and hosted builds.
 
 Resolve the complete dependency graph before changing published outputs. Reject
 unknown components, missing configuration and cycles with a dependency path.
@@ -81,23 +82,28 @@ libraries, one-time embedding and signing in the final app. A static XCFramework
 must be linked rather than embedded as a dynamic framework. Verify each device
 and simulator slice independently and never mix platform slices via lipo.
 
-## VS RunOnly and Mac handoff
+## VS RunOnly and hosted artifact handoff
 
 ```text
 VS RunOnly / common publishing entry point
   -> load configuration and resolve selected platform/component dependencies
-  -> Android: build common components and JNI clients for configured ABIs
-  -> iOS: batch-generate/build on a configured Mac, or verify Mac handoff
+  -> verify the local native artifact cache
+  -> on a miss, query GitHub Actions for the matching artifact
+  -> on a remote miss, dispatch on a matching published revision and wait
+  -> download and verify hosted output, then finish any local adapter builds
   -> validate all selected artifacts and stage platform packages
   -> create final release archive and perform configured installation
 ```
 
-Full Xcode and an Apple toolchain are required for iOS compilation. Windows can
-invoke the configured Mac batch builder and retrieve its outputs, or verify and
-package previously built artifacts. In prebuilt mode, missing/stale dependencies
-must fail with the exact component/source paths and the batch command needed on
-Mac. Do not claim Windows rebuilt iOS or silently switch modes. Native-build mode
-must build missing dependencies automatically within the same invocation.
+Register hosted components in `Extensions/_Script/NativeArtifacts.json` and
+reuse `NativeArtifacts.py`. CI runs the Apple native builder on hosted macOS
+with Xcode. Windows verifies the full input fingerprint and payload hashes,
+then generates and installs the actual Fusion .ext. The same RunOnly invocation
+continues through the release archive. Fingerprint compiled adapters and
+producer logic. Exclude export-only adapters and Windows publisher logic.
+When local native inputs differ from the published revision, report the need
+to commit and push those inputs. Stop on CI or verification failure. A
+developer may run the native builder locally for diagnosis.
 
 Integrate one ordered VS target with the existing release flow; do not retain
 old per-platform hooks that publish twice or race with the final archive. Handle
@@ -132,8 +138,9 @@ Keep private SDK material and build caches out of packages and commits.
   Debug, Release and design-time builds do not accidentally trigger mobile work.
 - The iOS batch script works for device and simulator separately. Test generated
   projects with actual `xcodebuild` on Mac, not only project-text assertions.
-- Exercise both remote/native and prebuilt modes if provided; stale/missing
-  handoffs fail explicitly. Apply the baseline's text/binary hash regressions.
+- Exercise a verified local cache hit, reuse of an existing Actions artifact
+  and dispatch on a remote miss. Verify that failures stop publishing. Apply
+  the baseline's text/binary hash regressions.
 - Inspect final APK/app dependency loading, common-library coexistence, and iOS
   linkage/embedding/signing. Report fixture, build, packaging and device evidence
   separately; unavailable platforms remain explicitly unverified.

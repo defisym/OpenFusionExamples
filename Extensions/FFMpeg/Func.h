@@ -2,14 +2,15 @@
 // ReSharper disable CppTooWideScope
 #pragma once
 
-#include <functional>
 #include <limits>
+#include <functional>
 #include <string_view>
-#include "FFMpegAVIO.h"
+
+#include "EventFiles.h"
 #include "Encryption/Core.h"
-#include "../_DeLib/EventFiles.h"
 #include "Encryption/KeyGen.h"
 
+#include "FFMpegAVIO.h"
 #include "FFMpegAdapter.h"
 #include "CopyAdapter.h"
 

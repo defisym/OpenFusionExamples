@@ -2,6 +2,7 @@
 from pathlib import Path
 import importlib.util
 import re
+import shutil
 import subprocess
 
 ABIS = {'arm64-v8a': ('aarch64-linux-android', 'AArch64'),
@@ -25,11 +26,33 @@ def native_tools():
     return module.native_tools()
 
 
+def audio_crypto_sdk(builds):
+    roots = set()
+    for build in builds.values():
+        cache = (build / 'CMakeCache.txt').read_text()
+        found = re.search(r'^OFE_ENCRYPT_ROOT:PATH=(.+)$', cache, re.M)
+        if not found:
+            raise ValueError(f'Missing shared OpenSSL SDK in {build}')
+        roots.add(Path(found.group(1)))
+    if len(roots) != 1:
+        raise ValueError('All packaged ABIs must share the same OpenSSL SDK')
+    return roots.pop()
+
+
+def copy_audio_licenses(sources, destination):
+    for name, source in sources.items():
+        entries = source.rglob('*') if name == 'AudioCodecs' else source.iterdir()
+        for license_file in entries:
+            if license_file.is_file() and license_file.name.upper().startswith(('LICENSE', 'COPYING')):
+                target = destination / name / license_file.relative_to(source)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(license_file, target)
+
+
 def copy_audio_sources(sources, source_cache, port, stage, builds):
     """Identical shared runtime sources/notices in either standalone extension ZIP."""
     import hashlib
     import json
-    import shutil
     guide=port.parents[1]/'Android_Gradle/Media-JNI.md'
     if guide.is_file():shutil.copy2(guide,stage/'Android-Media.md')
     shutil.copytree(port/'cpp', stage/'Sources/SDL_Mixer/cpp')
@@ -38,20 +61,17 @@ def copy_audio_sources(sources, source_cache, port, stage, builds):
     # The original C++ implementation and the Windows dependency selection are
     # included once in each standalone export, alongside verified OpenSSL sources.
     extensions=port.parents[1]
+    shared=stage/'Sources/_DeLib'
+    shared.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(extensions/'_DeLib/PCMBuffer.h',shared/'PCMBuffer.h')
     shutil.copy2(extensions/'_3rdLib/Encrypt-build/EncryptVersion.cmake',stage/'Sources/SDL_Mixer/EncryptVersion.cmake')
     encryption=stage/'Sources/_DeLib/Encryption';encryption.mkdir(parents=True,exist_ok=True)
     for name in ['Core.h','KeyGen.h','CAPI.h','CAPI.cpp','CMakeLists.txt','README.md']:
         shutil.copy2(extensions/'_DeLib/Encryption'/name,encryption/name)
     for name in ['Encryption.h','Encryption.cpp','EncryptionStream.h','FileAccess.h','UnicodeConversion.h']:
         shutil.copy2(extensions/'_DeLib'/name,encryption.parent/name)
-    roots=set()
-    for build in builds.values():
-        cache=(build/'CMakeCache.txt').read_text()
-        found=re.search(r'^OFE_ENCRYPT_ROOT:PATH=(.+)$',cache,re.M)
-        if not found:raise ValueError('Missing shared OpenSSL SDK in '+str(build))
-        roots.add(Path(found.group(1)))
-    if len(roots)!=1:raise ValueError('All packaged ABIs must share the same OpenSSL SDK')
-    sdk=next(iter(roots));metadata=json.loads((sdk/'manifest.json').read_text())
+    sdk = audio_crypto_sdk(builds)
+    metadata = json.loads((sdk/'manifest.json').read_text())
     archive=sdk/('openssl-'+metadata['version']+'.tar.gz')
     if hashlib.sha512(archive.read_bytes()).hexdigest()!=metadata['source_sha512']:raise ValueError('OpenSSL source hash mismatch')
     openssl=stage/'Sources/third_party/OpenSSL';openssl.mkdir(parents=True,exist_ok=True)
@@ -61,6 +81,4 @@ def copy_audio_sources(sources, source_cache, port, stage, builds):
         archive=source_cache/(name+'-'+item['revision']+'.tar.gz')
         if hashlib.sha256(archive.read_bytes()).hexdigest()!=item['sha256']:raise ValueError('Source archive hash mismatch: '+name)
         target=stage/'Sources/third_party'/archive.name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(archive,target)
-        for license in (sources[name].rglob('*') if name=='AudioCodecs' else sources[name].iterdir()):
-            if license.is_file() and license.name.upper().startswith(('LICENSE','COPYING')):
-                target=stage/'Sources/third_party'/name/license.relative_to(sources[name]);target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(license,target)
+    copy_audio_licenses(sources, stage/'Sources/third_party')

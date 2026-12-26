@@ -13,6 +13,11 @@ for framework in "$out"/Fusion-iOS/OFEVideo.xcframework/*/OFEVideo.framework; do
     cp -R "$out/Notices" "$framework/"
 done
 cp -R "$port/Fusion" "$port/README.md" "$out/Fusion-iOS"
+cp "$port/../../iOS/Files/FusionFiles.h" "$out/Fusion-iOS/Fusion/"
+ditto -c -k --keepParent "$out/Fusion-iOS" "$out/FFMpeg-iOS-Fusion.zip"
+if [[ ${4:-} == --fusion-only ]]; then
+    exit 0
+fi
 cp -R "$port/Probe/"* "$out/FFMpegProbe/"
 cp -R "$out/Fusion-iOS/OFEVideo.xcframework" "$out/FFMpegProbe/"
 cd "$out/FFMpegProbe"
@@ -30,4 +35,3 @@ cd "$out"
 ditto -c -k --keepParent Payload FFMpeg-iOS-arm64-unsigned.ipa
 ditto -c -k --keepParent build-simulator/Build/Products/Release-iphonesimulator/FFMpegProbe.app FFMpeg-iOS-Simulator.zip
 ditto -c -k --keepParent FFMpegProbe FFMpeg-iOS-Xcode.zip
-ditto -c -k --keepParent Fusion-iOS FFMpeg-iOS-Fusion.zip

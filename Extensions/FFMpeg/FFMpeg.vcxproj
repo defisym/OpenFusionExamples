@@ -58,7 +58,8 @@
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
     <FFMpegPackageAndroid Condition="'$(FFMpegPackageAndroid)'=='' and '$(Configuration)'=='Run_Only Unicode'">true</FFMpegPackageAndroid>
-    <DisableFastUpToDateCheck Condition="'$(FFMpegPackageAndroid)'=='true' and '$(Configuration)'=='Run_Only Unicode'">true</DisableFastUpToDateCheck>
+    <FFMpegPackageIOS Condition="'$(FFMpegPackageIOS)'=='' and '$(Configuration)'=='Run_Only Unicode'">true</FFMpegPackageIOS>
+    <DisableFastUpToDateCheck Condition="('$(FFMpegPackageAndroid)'=='true' or '$(FFMpegPackageIOS)'=='true') and '$(Configuration)'=='Run_Only Unicode'">true</DisableFastUpToDateCheck>
   </PropertyGroup>
   <PropertyGroup>
     <_ProjectFileVersion>16.0.31515.66</_ProjectFileVersion>
@@ -418,6 +419,13 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
           Condition="'$(FFMpegPackageAndroid)'=='true' and '$(Configuration)'=='Run_Only Unicode' and '$(DesignTimeBuild)'!='true'">
     <Message Text="Packaging FFMpeg Android extension ZIP" Importance="high" />
     <Exec WorkingDirectory="$(ProjectDir)"
-          Command="call &quot;$(ProjectDir)..\_Script\FFMpeg.bat&quot; --no-pause" />
+          EnvironmentVariables="FusionRoot=$(FusionRoot)"
+          Command="call &quot;$(ProjectDir)..\_Script\FFMpeg.bat&quot; --no-pause --abi arm64-v8a --fetch-android-sdk --install-android" />
+  </Target>
+  <Target Name="PackageFFMpegIOS" BeforeTargets="PackageFFMpegAndroid" AfterTargets="Build"
+          Condition="'$(FFMpegPackageIOS)'=='true' and '$(Configuration)'=='Run_Only Unicode' and '$(DesignTimeBuild)'!='true'">
+    <Exec WorkingDirectory="$(ProjectDir)"
+          EnvironmentVariables="FusionRoot=$(FusionRoot)"
+          Command="call &quot;$(ProjectDir)..\_Script\FFMpeg.bat&quot; --ios-only --install-ios --no-pause" />
   </Target>
 </Project>

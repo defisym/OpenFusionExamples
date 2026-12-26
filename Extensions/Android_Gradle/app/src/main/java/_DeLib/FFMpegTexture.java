@@ -6,19 +6,26 @@ import android.opengl.EGLContext;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.view.Surface;
+import android.os.Handler;
+import android.os.HandlerThread;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.concurrent.atomic.AtomicBoolean;
-import OpenGL.ITexture;
+import Banks.CImage;
 import OpenGL.GLRenderer;
 import Runtime.MMFRuntime;
 
-/** Fusion renders a regular ITexture; only the hardware adaptor sees external OES. */
-public final class FFMpegTexture extends ITexture implements AutoCloseable {
-    private int texture, external, framebuffer, program, vbo, width, height;
+/** Uploads decoded frames into a Fusion-owned CImage. */
+public final class FFMpegTexture implements AutoCloseable {
+    private CImage image;
+    private int external, framebuffer, program, vbo, width, height;
     private SurfaceTexture producer;
     private Surface surface;
+    private HandlerThread callbacks;
+    private CountDownLatch openingFrame;
     private EGLContext context;
     private final AtomicBoolean available = new AtomicBoolean();
     private final float[] transform = new float[16];
@@ -40,31 +47,46 @@ public final class FFMpegTexture extends ITexture implements AutoCloseable {
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, old);
         producer = new SurfaceTexture(external);
-        producer.setOnFrameAvailableListener(st -> available.set(true));
+        callbacks = new HandlerThread("OFE FFmpeg frame callback");
+        callbacks.start();
+        CountDownLatch first = new CountDownLatch(1);
+        openingFrame = first;
+        producer.setOnFrameAvailableListener(st -> {
+            if (st == producer) {
+                available.set(true);
+                first.countDown();
+            }
+        }, new Handler(callbacks.getLooper()));
         surface = new Surface(producer); return surface;
     }
+    public void awaitOpeningFrame() throws InterruptedException {
+        if (openingFrame == null || !openingFrame.await(3, TimeUnit.SECONDS))
+            throw new IllegalStateException("Timed out waiting for the opening MediaCodec frame");
+    }
     private void resize(int w, int h) {
-        if (w == width && h == height && texture != 0) return;
-        context = EGL14.eglGetCurrentContext();
-        width = w; height = h;
+        if (w == width && h == height && image != null && image.texture() > 0) return;
         if (w <= 0 || h <= 0 || (long)w * h > 67108864L) throw new IllegalStateException("Invalid video size");
+        context = EGL14.eglGetCurrentContext();
         int old = integer(GLES20.GL_TEXTURE_BINDING_2D);
-        if (texture == 0) { int[] ids = new int[1]; GLES20.glGenTextures(1, ids, 0); texture = ids[0]; }
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
-        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, old);
-        pixels = null;
+        if (image != null) image.destroy();
+        image = new CImage(true) {
+            @Override public void onDestroy() {}
+        };
+        try {
+            image.createTexture(w, h, true);
+            if (image.texture() <= 0) throw new IllegalStateException("Cannot allocate Fusion video texture");
+            width = w; height = h;
+            pixels = null;
+        } finally {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, old);
+        }
     }
     public void copySoftware(FFMpegPlayer player, int w, int h) {
         GLRenderer.inst.renderFlush(); resize(w, h);
         if (pixels == null) pixels = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder());
         pixels.clear(); player.copyPixels(pixels, MMFRuntime.inst.texPremultiply);
         int old = integer(GLES20.GL_TEXTURE_BINDING_2D), alignment = integer(GLES20.GL_UNPACK_ALIGNMENT);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture); GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, image.texture()); GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1);
         GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels);
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, alignment); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, old);
     }
@@ -100,27 +122,33 @@ public final class FFMpegTexture extends ITexture implements AutoCloseable {
         if (program == 0) initHardwareCopy();
         int old = integer(GLES20.GL_FRAMEBUFFER_BINDING);
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer);
-        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, texture, 0);
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, image.texture(), 0);
         boolean complete = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE;
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, old);
         if (!complete) throw new IllegalStateException("FFmpeg framebuffer incomplete");
         nBlit(program, external, framebuffer, vbo, w, h, transform); return true;
     }
-    @Override public int texture() { return texture == 0 ? -1 : texture; }
-    @Override public int getWidth() { return width; }
-    @Override public int getHeight() { return height; }
+    public CImage image() { return image; }
+    public int texture() { return image == null || image.isEmpty() ? -1 : image.texture(); }
+    public int getWidth() { return width; }
+    public int getHeight() { return height; }
     @Override public void close() {
         if (surface != null) surface.release();
         if (producer != null) { producer.setOnFrameAvailableListener(null); producer.release(); }
         surface = null; producer = null;
+        if (callbacks != null) callbacks.quitSafely();
+        callbacks = null; openingFrame = null;
+        if (image != null) {
+            image.destroy();
+            image = null;
+        }
         if (contextValid()) {
-            if (texture != 0) GLES20.glDeleteTextures(1, new int[]{texture}, 0);
             if (external != 0) GLES20.glDeleteTextures(1, new int[]{external}, 0);
             if (framebuffer != 0) GLES20.glDeleteFramebuffers(1, new int[]{framebuffer}, 0);
             if (vbo != 0) GLES20.glDeleteBuffers(1, new int[]{vbo}, 0);
             if (program != 0) GLES20.glDeleteProgram(program);
         }
-        texture = external = framebuffer = program = vbo = width = height = 0;
+        external = framebuffer = program = vbo = width = height = 0;
         pixels = null; context = null; available.set(false);
     }
 }

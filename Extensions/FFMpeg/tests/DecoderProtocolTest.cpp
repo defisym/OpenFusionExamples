@@ -4,6 +4,20 @@
 #include <stdexcept>
 #include <utility>
 
+// Observe the effective MOV option after FFmpeg consumes the input dictionary.
+static int expectedEditList = -1, observedOpens = 0;
+extern "C" decltype(avformat_open_input) __real_avformat_open_input;
+extern "C" int __wrap_avformat_open_input(AVFormatContext** ctx, const char* url,
+    const AVInputFormat* fmt, AVDictionary** opts) {
+    const int result = __real_avformat_open_input(ctx, url, fmt, opts);
+    if (result >= 0 && expectedEditList >= 0) {
+        int64_t value = -1;
+        if (av_opt_get_int((*ctx)->priv_data, "ignore_editlist", 0, &value) >= 0 && value == expectedEditList)
+            ++observedOpens;
+    }
+    return result;
+}
+
 // Linker wrappers inject source/codec errors without adding production test hooks.
 static int openError = 0, filterError = 0, swrError = 0;
 extern "C" int __real_avcodec_open2(AVCodecContext*, const AVCodec*, AVDictionary**);
@@ -208,6 +222,20 @@ int main(int argc, char** argv) {
     FFMpegOptions options;
     options.flag = FFMpegFlag_ForceNoAudio;
     options.SetThreadCount(2);
+    for (bool custom : {false, true}) {
+        for (int enabled : {1, 0}) {
+            auto configured = options;
+            if (enabled) configured.demuxerOptions["ignore_editlist"] = "1";
+            if (custom) configured.createInput = ofe::avio::makeInput<ofe::files::Reader>(
+                ofe::files::openRead(std::string(argv[1])));
+            observedOpens = 0;
+            expectedEditList = enabled;
+            FFMpeg player(std::string(argv[1]), configured);
+            check(player.get_videoFrame(0, true, [](auto, int, int) {}) >= 0 && observedOpens == 2,
+                  "wrong demuxer option on playback or preview");
+            expectedEditList = -1;
+        }
+    }
     // EIO and the legacy filter failure category both have value -5 on Linux.
     for (bool filter : {false, true}) {
         (filter ? filterError : openError) = AVERROR(EIO);

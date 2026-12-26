@@ -159,14 +159,18 @@ Every port must extend the common workflow, not invent another per-plugin build
 system. Editing and generalizing the existing build scripts is part of porting.
 VS RunOnly invokes one noninteractive entry point that reads enabled platforms
 and dependencies, builds or verifies them, packages platform outputs, and only
-then produces the final release archive. Other configurations retain their current
-Windows behavior. Future platforms join through configuration and a platform
+then produces the final release archive. Resolve hosted native dependencies via
+the shared Windows resolver and GitHub Actions. Use a verified local cache,
+then the matching remote artifact, and dispatch only on an artifact miss.
+Use hosted macOS for Apple builds. Release publishing requires no physical Mac
+or manual artifact transfer. Other configurations retain their current Windows
+behavior. Future platforms join through configuration and a platform
 handler; they do not require copying the whole publisher.
 
 Read [the build contract](references/build-contract.md) before implementing or
 changing scripts, VS hooks, generated projects or platform dependency setup.
 The contract defines dependency closure, the iOS batch script/intermediate
-project, Mac handoff, failure handling and acceptance checks. Existing plugin
+project, hosted artifact handoff, failure handling and acceptance checks. Existing plugin
 publishers are implementation examples, not evidence that this generalization
 has already been completed repository-wide.
 

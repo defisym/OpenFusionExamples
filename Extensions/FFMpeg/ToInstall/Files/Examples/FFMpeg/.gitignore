@@ -1,10 +1,10 @@
-FFMpeg.exe
+/*.zip
+/*.apk
+/*.exe
+/[Mm]odules/
+
 FFMpeg.dat
-
-Benchmark.exe
 Benchmark.dat
-
-Modules/*.*
 
 _Test_Encrypt.mp4
 startup_warning.gif

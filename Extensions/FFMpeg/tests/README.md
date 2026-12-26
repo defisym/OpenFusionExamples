@@ -24,6 +24,19 @@ one-tick deferral and recovery after source EAGAIN,
 and propagation of IO EIO and codec EPERM without confusing them with EOF or
 queue waiting. This test requires a linker supporting GNU `--wrap`.
 
+The POSIX random-access descriptor regression is independent of FFmpeg and SDL:
+
+```sh
+c++ -std=c++20 -fsanitize=address,undefined -IExtensions/_DeLib \
+  Extensions/FFMpeg/tests/FileDescriptorSourceTest.cpp -o /tmp/ofe-fd-test
+/tmp/ofe-fd-test
+```
+
+It uses a sparse 10 GiB file to cover 64-bit offsets, bounded assets, independent
+cursors, borrowed descriptor closure and non-seekable input rejection. Android's
+device VideoProbe verifies direct ContentResolver playback, seek and unchanged
+private cache contents.
+
 ## Review boundaries
 
 The core commits precede Android integration and are organized by the problem

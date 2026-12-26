@@ -2,14 +2,14 @@
   <PropertyGroup>
     <FindTheWayPackageIOS Condition="'$(FindTheWayPackageIOS)'==''">true</FindTheWayPackageIOS>
     <FindTheWayPython Condition="'$(FindTheWayPython)'==''">python</FindTheWayPython>
-    <FindTheWayIOSArtifacts Condition="'$(FindTheWayIOSArtifacts)'==''">$(MSBuildThisFileDirectory)Artifacts\Current</FindTheWayIOSArtifacts>
+    <DisableFastUpToDateCheck Condition="'$(FindTheWayPackageIOS)'=='true' and '$(Configuration)'=='Run_Only Unicode'">true</DisableFastUpToDateCheck>
+    <_FindTheWayIOSArtifactArg Condition="'$(FindTheWayIOSArtifacts)'!=''">--artifacts &quot;$(FindTheWayIOSArtifacts)&quot;</_FindTheWayIOSArtifactArg>
   </PropertyGroup>
   <!-- Run before the existing publisher creates the combined ToInstall archive. -->
   <Target Name="PackageFindTheWayIOS" BeforeTargets="PackageFindTheWayAndroid" AfterTargets="Build"
           Condition="'$(FindTheWayPackageIOS)'=='true' and '$(Configuration)'=='Run_Only Unicode' and '$(DesignTimeBuild)'!='true'">
-    <Error Condition="!Exists('$(FindTheWayIOSArtifacts)\manifest.json')"
-           Text="iOS core artifacts are not prepared. Build on Mac, set FindTheWayIOSArtifacts, or explicitly use /p:FindTheWayPackageIOS=false." />
+
     <Exec WorkingDirectory="$(ProjectDir)" EnvironmentVariables="FusionRoot=$(FusionRoot)"
-          Command="&quot;$(FindTheWayPython)&quot; &quot;$(MSBuildThisFileDirectory)..\..\_Script\FindTheWayIOS.py&quot; --artifacts &quot;$(FindTheWayIOSArtifacts)&quot; --install" />
+          Command="&quot;$(FindTheWayPython)&quot; &quot;$(MSBuildThisFileDirectory)..\..\_Script\FindTheWayIOS.py&quot; $(_FindTheWayIOSArtifactArg) --install" />
   </Target>
 </Project>

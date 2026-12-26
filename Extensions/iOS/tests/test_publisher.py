@@ -8,9 +8,9 @@ from pathlib import Path
 import plistlib
 import tempfile
 import unittest
-import zipfile
 
 SCRIPT = Path(__file__).resolve().parents[2] / '_Script/FindTheWayIOS.py'
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '_Script'))
 spec = importlib.util.spec_from_file_location('ios_publisher', SCRIPT)
 publisher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publisher)
@@ -38,7 +38,7 @@ class PublisherTests(unittest.TestCase):
         self.bundle.mkdir()
         # Synthetic packaging fixtures, not executable extension/binary evidence.
         (self.bundle / 'FindTheWay.ext').write_bytes(b'extension fixture')
-        (self.bundle / 'Integration.md').write_text('integration fixture\n')
+        (self.bundle / 'Integration.md').write_bytes(b'integration fixture\n')
         self.libraries = []
         for variant in ('device', 'simulator'):
             name = 'ios-arm64' + ('-simulator' if variant == 'simulator' else '')
@@ -47,7 +47,7 @@ class PublisherTests(unittest.TestCase):
             library.write_bytes(b'!<arch>\narchive fixture')
             headers = library.parent / 'Headers'
             headers.mkdir()
-            (headers / 'FindTheWayCore.h').write_text('// ABI fixture\n')
+            (headers / 'FindTheWayCore.h').write_bytes(b'// ABI fixture\n')
             entry = dict(LibraryIdentifier=name, LibraryPath=library.name, HeadersPath='Headers',
                          SupportedPlatform='ios', SupportedArchitectures=['arm64'])
             if variant == 'simulator':
@@ -63,9 +63,12 @@ class PublisherTests(unittest.TestCase):
             'schema': 1, 'sources': publisher.source_hashes(self.root),
             'files': {name: publisher.sha(path) for name, path in files.items()}}))
 
-    def test_valid_staging_and_support_archive(self):
-        publisher.stage(self.bundle, self.root)
+    def test_valid_staging_removes_legacy_support_archive(self):
         install = self.root / 'FindTheWay/ToInstall/Files'
+        support = install / 'Tools/FindTheWay-iOS.zip'
+        support.parent.mkdir(parents=True)
+        support.write_bytes(b'old support archive')
+        publisher.stage(self.bundle, self.root)
         contents = publisher.extension_codec().read_extension((install / 'Data/Runtime/iPhone/FindTheWay.ext').read_bytes())
         self.assertIn('libFindTheWayCore_iphoneos.a', contents)
         self.assertIn('configure_findtheway_export.py', contents)
@@ -78,10 +81,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(contents['project.txt'].count(b'in Sources */ ='), 3)
         self.assertIn('libFindTheWayCore_iphonesimulator.a', contents)
         self.assertEqual(contents['Classes/Extensions/CRunFindTheWay.m'], b'// source fixture')
-        with zipfile.ZipFile(install / 'Tools/FindTheWay-iOS.zip') as archive:
-            self.assertIn('FindTheWayCore.xcframework/Info.plist', archive.namelist())
-            self.assertIn('Integration.md', archive.namelist())
-            self.assertNotIn('FindTheWay.ext', archive.namelist())
+        self.assertFalse(support.exists())
 
     def test_stale_source_preserves_previous_artifact(self):
         publisher.stage(self.bundle, self.root)

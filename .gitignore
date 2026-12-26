@@ -14,6 +14,7 @@ Extensions/*_Release.zip
 
 Extensions/*/ToInstall/Files/Data/Runtime/Android/*.zip
 Extensions/*/ToInstall/Files/Data/Runtime/Html5/*.js
+Extensions/*/ToInstall/Files/Data/Runtime/iPhone/*.ext
 Extensions/Android_Extensions.lnk
 
 # Generated FFmpeg SDK and dependency downloads
@@ -32,3 +33,6 @@ __pycache__/
 
 # Local builds, toolchains, downloads and verification logs
 /work/
+
+# Per-user Visual Studio settings in dependency build projects
+/Extensions/_3rdLib/*-build/**/*.vcxproj.user

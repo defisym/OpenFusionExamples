@@ -47,14 +47,23 @@ the active decoding path. MediaCodec component selection depends on the device.
   GL program, framebuffer, viewport, texture unit/bindings, buffer/attribute state,
   color mask, blend, depth, scissor, cull and stencil enables. It never draws an
   overlay View or takes over Fusion's output surface.
-- The original C++ `audio_fillData` decodes/resamples to stereo S16/44.1 kHz.
-  Mixer X invokes it through an independent looping-chunk/effect channel in
-  **the same device as SDL_Mixer**, matching Windows SMI. Shared transport handles
-  only conversion to the actual device rate. FFmpeg's existing libavfilter
-  `atempo` chain preserves pitch; it no longer uses a separate Android tempo path.
-- The C++ core owns audio and monotonic fallback clocks, pause, seek invalidation,
-  decoder/filter/resampler drain and completion timing. The audio clock describes
-  samples submitted through the callback, rather than measured speaker latency.
+- A per-player producer calls the original C++ `audio_fillData` into two
+  stereo S16/44.1 kHz blocks. Android sizes each block in multiples of 1,024
+  frames using the AudioTrack minimum buffer size. FFmpeg's libavfilter `atempo` chain
+  preserves pitch. Mixer X pulls available samples through a looping chunk on
+  the shared SDL_Mixer device. The callback mixes at the current volume and
+  leaves missing samples silent. Volume changes do not pause the producer.
+- Android schedules video and reports position using the media duration pulled
+  by SDL. Interpolation stops at the submitted endpoint during starvation.
+  The wrapper drains the device-rate converter and waits for the next callback
+  before looping or continuing through a video-only tail. This estimates output
+  time without reading the physical AudioTrack playback head.
+- Suspension freezes output and lets an in-progress read finish. Seek and close
+  interrupt outstanding reads before waiting for the workers. HTTPS uses a
+  session-owned AVIO interrupt flag. The wrapper clears it before the new
+  Range request. A new seek can still wait for network I/O.
+- With buffered audio, JNI metadata queries use the video PTS recorded by
+  the playback wrapper so that a stalled audio read cannot stall position polling.
 
 Android API 21+ and a current GLES 2+ Fusion renderer are required. Tempo works
 through the shared libavfilter chain on API 21+. Open/seek/video decode and input materialization remain
@@ -87,10 +96,25 @@ FFmpeg streaming URLs. Fusion embedded binary names and OBB/platform paths use
 `CRunApp.openHFile()`. The application-owned file resolver lives in Fusion native
 `CExtStorage` (FFMG), resets at Restart Application and releases on exit; instances
 only release their own readers. AES/CBC and UTF-16/Win32 key derivation match
-Windows. Sources needing a native seekable filename are materialized in private
+Windows. Seekable content URIs use a duplicated ContentResolver file descriptor
+through the shared positional AVIO reader (including encrypted video and bounded
+asset ranges). Opening a URI does not implicitly create a private file, even if
+Cache is enabled; an explicitly cached source is reused when available.
+Stream-only descriptors require explicit caching or a readable local file.
+Other sources needing a native seekable filename are materialized in private
 cache; cache erase preserves active readers. Android scoped-storage/URI permissions
-still apply: see the combined guide for paths and grants. HTTPS uses Android TLS;
-no separate FFmpeg TLS library is bundled.
+still apply: see the combined guide for paths and grants. The Android CI SDK
+links its pinned OpenSSL statically into FFmpeg. For uncached, unencrypted HTTPS,
+FFmpeg reads the URL directly with the application's default Android CA roots.
+Certificate and host verification are enabled. HTTPS redirects remain HTTPS.
+Android and iOS share the direct HTTPS MP4 policy in `FFMpegMobileInput.h`.
+For URLs whose path ends in `.mp4` (case insensitive, ignoring query and
+fragment), the MOV demuxer reads in file order to limit Range requests between
+distant tracks. Local, cached and decrypted inputs keep the default policy.
+File order can increase startup buffering when one track precedes the other.
+Opening waits synchronously for the first decoded frame before autoplay.
+The current HTTP, explicit cache, and encrypted-resource paths still use the
+Android file provider.
 Finish/open-failure events execute on Fusion's calling thread, with state committed
 before callbacks so actions may close or reopen the object reentrantly.
 A GL context recreation closes the old codec/surface and reopens at the saved
@@ -154,7 +178,15 @@ and NDK libc++ per ABI. The matching SDL Java bindings accompany the JNI bridge.
 Both publishers use the same default audio build caches; custom FFmpeg audio
 caches use `--audio-sources` and `--audio-build-root`. Rebuild/install both ZIPs
 together after changing shared dependencies.
-The source archive, LGPL notices and build configurations accompany the package.
+The runtime ZIP includes prebuilt native libraries, Java adapters, R8 rules and
+license notices. SDK source archives and build configuration are build inputs
+and are kept outside the Fusion runtime ZIP.
+
+After staging Windows, Android and iOS, run `python Extensions/_Script/FFMpeg.py --release`
+to create `Extensions/FFMpeg_Release.zip`. Use `--release <path>` to override
+the destination. This archives the staged extension files and examples while
+omitting the examples' local ZIP, APK, EXE, DAT and Modules outputs. Build the
+Android ZIP with the intended release ABIs before running this command.
 Failed builds leave the prior ZIP intact.
 
 ## Validation
@@ -172,6 +204,11 @@ python3 Extensions/Android_Gradle/tests/ffmpeg/compile_android.py \
 python3 Extensions/Android_Gradle/tests/object_helpers/run.py
 python3 Extensions/Android_Gradle/tests/ffmpeg/sdk_version_test.py
 ```
+
+The host suite requires the OpenSSL CLI and an HTTPS-enabled FFmpeg build.
+It stalls a local HTTPS response, polls the player, seeks to a new Range and
+checks that audio advances after the seek. A second fixture groups chunks by
+track and checks both playback completion and the number of Range requests.
 
 Host tests exercise the actual JNI decoder and compare every RGBA frame against
 FFmpeg CLI output, including B-frame EOF, static/alpha images, Unicode filenames, buffer bounds, accurate

@@ -1,0 +1,91 @@
+name: Native artifacts
+run-name: ${{ inputs.label }} · request ${{ inputs.request }}
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        required: true
+        type: string
+      host:
+        required: true
+        type: choice
+        options:
+          - macos
+          - linux
+      revision:
+        required: true
+        type: string
+      fingerprint:
+        required: true
+        type: string
+      request:
+        required: true
+        type: string
+      label:
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      component:
+        required: true
+        type: string
+      host:
+        required: true
+        type: string
+      revision:
+        required: true
+        type: string
+      fingerprint:
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ${{ inputs.host == 'macos' && 'macos-15' || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Check Xcode and build tools
+        if: inputs.host == 'macos'
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.0.1.app
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          xcrun --sdk iphonesimulator --show-sdk-path
+          cmake --version
+          ninja --version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Set up Android command-line tools and NDK r28c
+        if: inputs.host == 'linux'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;28.2.13676358'
+      - name: Build and record artifact hashes
+        id: artifact
+        env:
+          COMPONENT: ${{ inputs.component }}
+          FINGERPRINT: ${{ inputs.fingerprint }}
+          BUILD_HOST: ${{ inputs.host }}
+        run: |
+          resolver=Extensions/_Script/NativeArtifacts.py
+          fingerprint="${FINGERPRINT:-$(python "$resolver" "$COMPONENT" --fingerprint)}"
+          python "$resolver" "$COMPONENT" --build "$RUNNER_TEMP/native-artifact" --host "$BUILD_HOST" --expect "$fingerprint"
+          echo "name=$(python "$resolver" "$COMPONENT" --artifact-name)" >> "$GITHUB_OUTPUT"
+      - name: Verify HTTPS certificates and Range seeks with the pinned FFmpeg source
+        if: inputs.component == 'ffmpeg-android'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libssl-dev
+          bash Extensions/FFMpeg/Android/verify_https.sh "$RUNNER_TEMP/native-artifact/ffmpeg-sdk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ runner.temp }}/native-artifact
+          if-no-files-found: error
+          retention-days: 30

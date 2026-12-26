@@ -1,0 +1,42 @@
+name: FFmpeg Native artifacts
+run-name: ${{ inputs.label || 'FFmpeg Android arm64-v8a · HTTPS validation' }}${{ inputs.request && format(' · request {0}', inputs.request) || '' }}
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        required: true
+        type: choice
+        options:
+          - ffmpeg
+          - ffmpeg-android
+      host:
+        required: true
+        type: string
+      revision:
+        required: true
+        type: string
+      fingerprint:
+        required: true
+        type: string
+      request:
+        required: true
+        type: string
+      label:
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/ffmpeg-native-artifacts.yml
+      - .github/workflows/native-artifacts.yml
+      - Extensions/FFMpeg/Android/**
+      - Extensions/_Script/NativeArtifacts.*
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ./.github/workflows/native-artifacts.yml
+    with:
+      component: ${{ inputs.component || 'ffmpeg-android' }}
+      host: ${{ inputs.host || 'linux' }}
+      revision: ${{ inputs.revision || github.sha }}
+      fingerprint: ${{ inputs.fingerprint || '' }}

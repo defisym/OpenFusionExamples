@@ -113,6 +113,13 @@ public final class FileAccess implements AutoCloseable {
         return new Lease(entry);
     }
 
+    // An explicitly cached file can be reused without materializing a new one.
+    public synchronized Lease findCached(String identity) {
+        if (closed) throw new IllegalStateException("Application ended");
+        Entry entry = entries.get(identity);
+        return entry != null && entry.cached && entry.file.isFile() ? new Lease(entry) : null;
+    }
+
     public synchronized void erase(String name) {
         java.util.Iterator<Entry> it = entries.values().iterator();
 

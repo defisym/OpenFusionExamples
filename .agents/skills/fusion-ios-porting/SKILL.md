@@ -89,13 +89,12 @@ Keep private SDK/exporter material outside the public repository.
    framework embedding/signing. Test multiple plugin consumers together.
    If template defaults need conversion, provide an idempotent, target-aware CLI
    with a dry-run mode; preserve unrelated flags, signing and SDK extensions.
-8. Use configured RunOnly orchestration to invoke the iOS batch builder on a
-   configured Mac or verify its existing handoff before Windows .ext packaging.
-   Windows alone cannot perform the Apple compile. Native-build mode builds missing
-   dependencies automatically; prebuilt mode rejects missing/stale artifacts and
-   reports the Mac batch command. Never silently disable iOS or call package-only
-   work a successful native build. Do not require returning a Windows-made .ext
-   to Mac. Reuse existing packaging utilities and the independent codec.
+8. Register the iOS native builder with the shared Windows RunOnly artifact
+   resolver. Verify the local cache first, then look for matching GitHub Actions
+   artifacts. Dispatch a hosted macOS build only on a miss, wait for verified
+   output, and resume Windows .ext packaging in the same invocation. Reuse the
+   existing packaging utilities and independent codec. The release flow must
+   run without a physical Mac or manual artifact transfer.
    Generalize existing build scripts as part of the port: one configuration-driven
    entry point handles enabled platforms and dependencies before the final archive,
    with no duplicate per-platform VS hook. Future platforms use the same contract.

@@ -1,4 +1,5 @@
 #include "AudioRuntime.h"
+#include "SDLBufferedPCM.h"
 #include <SDL.h>
 #include <SDL_mixer.h>
 #include <atomic>
@@ -19,8 +20,51 @@ struct Capture {
     }
 };
 void check(bool ok,const char* name){if(!ok)throw std::runtime_error(name);}
+void testBuffered(int rate) {
+    SDL_InitSubSystem(SDL_INIT_AUDIO);
+    check(Mix_OpenAudioDevice(rate, AUDIO_S16SYS, 2, 1024, nullptr, 0) == 0, "device rate");
+    auto client = OFEAudio_Acquire();
+    check(client != 0, "shared pull device");
+    Capture capture;
+    Mix_SetPostMix(Capture::callback, &capture);
+    {
+        unsigned block = 0;
+        ofe::audio::SDLBufferedPCM stream(1024, 2, [&](uint8_t* data, size_t frames) {
+            // Only the last block carries a signal. Observe it after conversion.
+            std::memset(data, ++block == 2 ? 16 : 0, frames * 4);
+            return ofe::audio::PCMBuffer::FillResult{frames, 1. / 44100, block == 2};
+        });
+        auto clock = stream.outputClock();
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto first = capture.written.load();
+            stream.resume(1);
+            double previous = clock();
+            for (int budget = 200; stream.pending(1); --budget) {
+                check(budget > 0, "pull drain timeout");
+                SDL_Delay(5);
+                const auto current = clock();
+                check(current >= previous, "pull clock reversed");
+                previous = current;
+            }
+            const auto last = capture.written.load();
+            const auto signal = std::count_if(capture.samples.begin() + first,
+                capture.samples.begin() + last, [](int16_t sample) { return sample > 500; });
+            check(signal >= 1000, "last PCM block was truncated");
+            stream.reset(400);
+            check(clock() == .4, "pull reset did not freeze clock");
+            block = 0;
+        }
+    }
+    Mix_SetPostMix(nullptr, nullptr);
+    OFEAudio_Release(client);
+    Mix_CloseAudio();
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+}
+
 int main(){
     SDL_setenv("SDL_AUDIODRIVER","dummy",1);
+    testBuffered(44100);
+    testBuffered(48000);
     auto client=OFEAudio_Acquire();check(client!=0,"audio acquisition");
     void* pcm=OFEAudio_CreatePCM();Capture capture;Mix_SetPostMix(Capture::callback,&capture);
     std::vector<int16_t> wave(44100*2);

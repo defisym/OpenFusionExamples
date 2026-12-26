@@ -2,6 +2,7 @@ package ofe.sdlprobe;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.database.Cursor;
+import android.content.res.AssetFileDescriptor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import java.io.File;
@@ -13,6 +14,12 @@ public final class ProbeProvider extends ContentProvider {
         String name=uri.getLastPathSegment();
         if(!"声音 🎵.wav".equals(name)&&!"video.mp4".equals(name))throw new FileNotFoundException(name);
         return ParcelFileDescriptor.open(new File(getContext().getFilesDir(),name),ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+    @Override public AssetFileDescriptor openAssetFile(Uri uri,String mode)throws FileNotFoundException {
+        if (!"video-slice.mp4".equals(uri.getLastPathSegment())) return super.openAssetFile(uri,mode);
+        File file=new File(getContext().getFilesDir(),"video-slice.mp4");
+        return new AssetFileDescriptor(ParcelFileDescriptor.open(file,ParcelFileDescriptor.MODE_READ_ONLY),
+            4096,file.length()-8192);
     }
     public String getType(Uri uri){return "application/octet-stream";}
     public Cursor query(Uri uri,String[] projection,String selection,String[] args,String sort){return null;}

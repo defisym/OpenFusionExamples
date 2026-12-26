@@ -1,6 +1,10 @@
 # FFMpeg for Fusion iOS
 
-The iOS 17+ runtime links the same C++ player, two-slot decode worker, FFmpeg release and encryption core as the Windows and Android extensions. VideoToolbox decoding uses FFmpeg's hardware-frame transfer to produce RGBA for Fusion's CImage renderer. Frame upload and presentation run on the Fusion thread. AVAudioEngine pulls stereo PCM from the shared audio callback. A failed VideoToolbox opening is retried with software decoding. Opening waits for the first decoded frame even when autoplay is off.
+The iOS 17+ runtime links the same C++ player, two-slot decode worker, FFmpeg release and encryption core as the Windows and Android extensions. VideoToolbox decoding uses FFmpeg's hardware-frame transfer to produce RGBA for Fusion's CImage renderer. Frame upload and presentation run on the Fusion thread. A background worker fills two PCM blocks sized from the audio session I/O duration. AVAudioSourceNode converts staged samples to planar float stereo, and video follows the submitted audio clock. A failed VideoToolbox opening is retried with software decoding. Opening waits for the first decoded frame even when autoplay is off.
+
+Direct HTTPS MP4 input shares Android's `FFMpegMobileInput.h` policy. It sets
+`interleaved_read=0` to avoid repeated Range requests between distant tracks.
+Local files, cached media and decrypted inputs retain FFmpeg defaults.
 
 ## Try the viewer
 
@@ -16,9 +20,26 @@ ruby Fusion/install.rb /path/to/Export.xcodeproj OFEVideo.xcframework
 
 The installer copies the shared FusionFiles.h from Extensions/iOS/Files.
 When distributing only the Fusion folder, include that header alongside install.rb.
-Local sandbox files take precedence over packaged resources. Uncached encrypted
-video uses independent decryption cursors for playback and previews. For embedded
-or remote encrypted inputs the application may still buffer the ciphertext.
+Local sandbox files take precedence over packaged resources. Opening readable
+local files (including encrypted video) uses the existing native path reader,
+even with the Cache property enabled. File URLs and absolute File Provider
+Storage paths use the same reader after a coordinated open; security-scoped
+access obtained for the file remains held until the player is closed, including
+its preview/fallback reads. The file picker must supply a valid accessible URL
+or path; permission failures report the existing open-failure event instead of
+silently reading the entire movie into NSData. External file changes during
+playback are not supported. The OS may still need to download a cloud-backed
+file before opening it.
+
+The explicit Cache action and previously cached resources retain their behavior.
+Fusion embedded and some remote inputs can still be buffered; encrypted
+path-based input uses independent decryption cursors for playback and previews.
+
+For an exported application, verify an ordinary sandbox path, a Files picker
+file URL and provider path, with Cache enabled/disabled and a multi-GB local
+video. Seek to near the end, close and reopen it; check memory/disk use and
+the open-failure event for a revoked grant. The standalone viewer already
+opens selected files by path and is not a substitute for this Fusion ACE test.
 
 If the export has more than one application target, append its name. The installer registers CRunFFMpeg with the exporter's loader and embeds the framework in the application target. It can be rerun after an export. It sets a minimum deployment target of iOS 17. Conditions, actions and expressions follow the desktop IDs. The two Windows cSurface pointer expressions return zero. Copy-to-texture requests select VideoToolbox; this implementation transfers decoded images to the Fusion texture through RGBA. Resources embedded by Fusion use the application loader, and cached/decrypted data follows the lifetime of that application. Network access is subject to the protocols compiled into the SDK.
 
