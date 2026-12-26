@@ -11,9 +11,17 @@
 #include "NeoStrDefinitions.h"
 #include <memory>
 #include <ranges>
+#ifdef NEOSTR_HARFBUZZ_GPU
+#include <optional>
+#include "NeoStrD3D11Frame.h"
+#endif
 
 // All access to GDI+ pixel storage and Fusion surfaces stays on the Windows side.
-class NeoStrAdapterFusion final : public NeoStrAdapter, public NeoStrFrameSink<Bitmap> {
+class NeoStrAdapterFusion final : public NeoStrAdapter, public NeoStrFrameSink<Bitmap>
+#ifdef NEOSTR_HARFBUZZ_GPU
+    , public NeoStrFrameSink<NeoStrD3D11Frame>
+#endif
+{
 public:
     using ControlParams = std::vector<std::wstring_view>;
     using IConLib = std::map<DWORD, LPSURFACE>;
@@ -26,7 +34,7 @@ public:
         LPSURFACE pDefaultICon = nullptr;
         IConParamParser iconParamParser = nullptr;
 
-        using ResizeCacheKey = std::tuple<LPSURFACE, int, bool>;
+        using ResizeCacheKey = std::tuple<LPSURFACE, int, bool, bool>;
         std::map<ResizeCacheKey, LPSURFACE> resizeCache;
 
         IConData() {
@@ -140,6 +148,11 @@ private:
     IConData* icons;
     std::unique_ptr<cSurface> memory;
     std::unique_ptr<cSurface> hardware;
+#ifdef NEOSTR_HARFBUZZ_GPU
+    std::optional<RenderHelper> pass;
+    void* device = nullptr;
+#endif
+    bool direct = false;
     enum class FrameState { Empty, Staged, Uploaded };
     FrameState state = FrameState::Empty;
     int hotSpotX = 0;
@@ -195,10 +208,63 @@ public:
     }
 
 
+#ifdef NEOSTR_HARFBUZZ_GPU
+    bool EnableDirect(cSurface* screen) {
+        const auto previous = device;
+        device = nullptr;
+        if (!preMulAlpha || hwaDriver != SD_D3D11 || !screen || !screen->IsValid()
+            || screen->GetDriver() != SD_D3D11 || screen->GetType() != ST_HWA_SCREEN) return false;
+        const auto info = GetD3D11SurfaceInfo(screen);
+        if (!info.m_pD3D11Device || !info.m_pD3D11Context) return false;
+        device = info.m_pD3D11Device;
+        if (direct && previous != device) {
+            state = FrameState::Empty;
+            hardware.reset();
+            direct = false;
+        }
+        return true;
+    }
+
+    bool Submit(NeoStrD3D11Frame& frame) override {
+        if (!device) return false;
+        state = FrameState::Empty;
+        if (!direct || !hardware || hardware->GetWidth() != frame.width || hardware->GetHeight() != frame.height) {
+            LPSURFACE proto = nullptr;
+            if (!GetSurfacePrototype(&proto, 32, ST_HWA_RTTEXTURE, SD_D3D11) || !proto) return false;
+            auto surface = std::make_unique<cSurface>();
+            surface->Create(frame.width, frame.height, proto);
+            if (!surface->IsValid()) return false;
+            surface->CreateAlpha();
+            hardware = std::move(surface);
+            direct = true;
+        }
+        // An RTT exposes its render target view inside BeginRendering.
+        // Its texture field and the screen's render-target proxy are not interchangeable.
+        pass.emplace(hardware.get());
+        const auto info = GetD3D11SurfaceInfo(hardware.get());
+        auto** view = static_cast<ID3D11RenderTargetView**>(info.m_ppD3D11RenderTargetView);
+        if (info.m_pD3D11Device != device || !view || !frame.Render(static_cast<ID3D11Device*>(info.m_pD3D11Device),
+            static_cast<ID3D11DeviceContext*>(info.m_pD3D11Context), *view)) {
+            pass.reset();
+            return false;
+        }
+        memory.reset();
+        state = FrameState::Staged;
+        return true;
+    }
+#endif
+
     // The staging surface remains owned by this adapter until the next submission.
     cSurface* StagingSurface() const { return memory.get(); }
 
     bool Submit(Bitmap& bitmap) override {
+        if (direct) {
+#ifdef NEOSTR_HARFBUZZ_GPU
+            pass.reset();
+#endif
+            hardware.reset();
+            direct = false;
+        }
         state = FrameState::Empty;
         const int w = static_cast<int>(bitmap.GetWidth());
         const int h = static_cast<int>(bitmap.GetHeight());
@@ -248,7 +314,7 @@ public:
         if (size <= 0 || size > D3D11_TEXTURE_SIZE) return;
         const auto src = icons->GetICon(id);
         if (!src) return;
-        const auto key = IConData::ResizeCacheKey{src, size, resample};
+        const auto key = IConData::ResizeCacheKey{src, size, resample, direct};
         auto& scaled = icons->resizeCache[key];
         if (!scaled) {
             scaled = CreateSurface(32, size, size);
@@ -256,12 +322,26 @@ public:
             scaled->CreateAlpha();
             const auto flags = resample ? STRF_RESAMPLE | STRF_RESAMPLE_TRANSP : 0;
             src->Stretch(*scaled, flags | STRF_COPYALPHA);
+            if (direct) scaled->PremultiplyAlpha();
         }
+#ifdef NEOSTR_HARFBUZZ_GPU
+        if (direct) {
+            scaled->Blit(*hardware, x, y, BMODE_TRANSP, BOP_COPY, 0, resample ? BLTF_ANTIA : 0);
+            return;
+        }
+#endif
         scaled->Blit(*memory, x, y, BMODE_TRANSP, BOP_COPY, 0, resample ? BLTF_ANTIA : 0);
         MixAlpha(scaled, memory.get(), x, y);
     }
 
     void Finish() override {
+#ifdef NEOSTR_HARFBUZZ_GPU
+        if (direct) {
+            pass.reset();
+            state = FrameState::Uploaded;
+            return;
+        }
+#endif
         if (preMulAlpha) memory->PremultiplyAlpha();
 #if defined(REUSE_HWA) || defined(USE_RTT)
         if (!hardware)
@@ -319,8 +399,9 @@ public:
         if (state == FrameState::Empty) return;
         if (!opt.bNoBlit && (!pDst || state != FrameState::Uploaded)) return;
 
+        auto* source = direct ? hardware.get() : memory.get();
         if (!opt.bScroll) {
-            const auto pSf = opt.bNoBlit ? memory.get() : hardware.get();
+            const auto pSf = opt.bNoBlit ? source : hardware.get();
 
             const int xOffset = -borderOffsetX;
             const int yOffset = -borderOffsetY + layoutY;
@@ -343,7 +424,7 @@ public:
             opt.scrollCoefY = -1.0f * layoutY / pSf->GetHeight();
         }
         else {
-            const auto pSf = memory.get();
+            const auto pSf = source;
 
             auto sourceX = static_cast<int>(pSf->GetWidth() * opt.scrollCoefX) + borderOffsetX;
             auto sourceY = static_cast<int>(pSf->GetHeight() * opt.scrollCoefY) + borderOffsetY;
@@ -366,7 +447,7 @@ public:
             if (objectHeight <= 0) { return; }
 
             if (!opt.bNoBlit) {
-                // blit HWA version directly will mess the alpha channel
+                // Bitmap uploads still crop from the DIB to preserve alpha.
                 const auto bRet = pSf->BlitEx(*pDst, xPos, yPos,
                     this->xScale, this->yScale,
                     sourceX, sourceY, objectWidth, objectHeight,

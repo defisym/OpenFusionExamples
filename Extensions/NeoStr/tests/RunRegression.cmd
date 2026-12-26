@@ -13,8 +13,21 @@ if errorlevel 1 exit /b 1
 "%build%\core.exe"
 if not "%errorlevel%"=="0" exit /b 1
 
+set "gpuFlags="
+set "gpuLibs="
+if /I not "%NeoStrHarfBuzz%"=="true" goto Host
+cl /nologo /std:c++latest /EHsc /utf-8 /MD /I"%root%\_DeLib" /I"%HarfBuzzInclude%" ^
+    /Fo"%build%\batch.obj" /Fe"%build%\batch.exe" "%root%\NeoStr\tests\NeoStrHarfBuzzRegression.cpp" ^
+    /link /LIBPATH:"%HarfBuzzLib%" harfbuzz-gpu.lib harfbuzz.lib dwrite.lib gdi32.lib user32.lib
+if errorlevel 1 exit /b 1
+"%build%\batch.exe" "%WINDIR%\Fonts\arial.ttf"
+if not "%errorlevel%"=="0" exit /b 1
+set "gpuFlags=/DNEOSTR_HARFBUZZ_GPU"
+set "gpuLibs=/LIBPATH:"%HarfBuzzLib%" harfbuzz-gpu.lib harfbuzz.lib dwrite.lib"
+
+:Host
 rem Put the Unicode runtime directory containing mmfs2.dll on PATH.
-cl /nologo /std:c++latest /EHsc /O2 /Gy /Zc:wchar_t- /MD /DNDEBUG /DWIN32 /D_WINDOWS /DSTRICT /DUNICODE /D_UNICODE /DHWABETA ^
+cl /nologo /std:c++latest /EHsc /O2 /Gy /Zc:wchar_t- /MD /DNDEBUG /DWIN32 /D_WINDOWS /DSTRICT /DUNICODE /D_UNICODE /DHWABETA %gpuFlags% ^
     /I"%root%\NeoStr" ^
     /I"%root%\_3rdLib" ^
     /I"%root%\_DeLib" ^
@@ -23,7 +36,7 @@ cl /nologo /std:c++latest /EHsc /O2 /Gy /Zc:wchar_t- /MD /DNDEBUG /DWIN32 /D_WIN
     /I"%sdk%\Extensions\_3rdLib" ^
     /I"%sdk%\Extensions\_3rdLib\Encrypt-sdk\x86\include" ^
     /Fo"%build%\test.obj" /Fe"%build%\test.exe" "%root%\NeoStr\tests\NeoStrRegression.cpp" "%build%\NeoStr*.obj" ^
-    /link /OPT:REF /LTCG /LIBPATH:"%sdk%\Extensions\Lib" mmfs2.lib user32.lib gdi32.lib shell32.lib advapi32.lib comdlg32.lib ole32.lib
+    /link /OPT:REF /LTCG /LIBPATH:"%sdk%\Extensions\Lib" mmfs2.lib user32.lib gdi32.lib shell32.lib advapi32.lib comdlg32.lib ole32.lib %gpuLibs%
 if errorlevel 1 exit /b 1
 "%build%\test.exe" "%build%\NeoStr.mfx" > "%build%\results.txt"
 if not "%errorlevel%"=="0" exit /b 1

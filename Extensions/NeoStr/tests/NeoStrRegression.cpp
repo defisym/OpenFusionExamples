@@ -365,6 +365,10 @@ static void CheckUnicode(GlobalData& data) {
     plus.Release();
 }
 
+#ifdef NEOSTR_HARFBUZZ_GPU
+#include "NeoStrD3D11Regression.h"
+#endif
+
 int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     cSurface::InitializeSurfaces();
@@ -374,6 +378,9 @@ int wmain(int argc, wchar_t** argv) {
     CheckScrollCoordinates();
     context.Shutdown();
     CheckSubmission();
+#ifdef NEOSTR_HARFBUZZ_GPU
+    CheckGPU();
+#endif
     cSurface::FreeSurfaces();
     GlobalData data;
     Check(argc == 2);

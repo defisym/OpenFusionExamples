@@ -12,14 +12,25 @@
 #include <optional>
 #include "NeoStrRendererGDIPlus.h"
 #include "NeoStrAdapterFusion.h"
+#ifdef NEOSTR_HARFBUZZ_GPU
+#include "NeoStrRendererHarfBuzz.h"
+#endif
 
 struct NeoStrWindows {
     NeoStrAdapterFusion fusion;
+#ifdef NEOSTR_HARFBUZZ_GPU
+    NeoStrRendererHarfBuzz glyphs;
+#else
     NeoStrRendererGDIPlus glyphs;
+#endif
 
     NeoStrWindows(const LOGFONT& font, NeoStrContextGDIPlus* context,
         NeoStrFontCacheGDIPlus* cache, NeoStrAdapterFusion::IConData* icons)
-        : fusion(icons), glyphs(fusion, font, context, cache) {}
+        : fusion(icons), glyphs(fusion,
+#ifdef NEOSTR_HARFBUZZ_GPU
+            fusion,
+#endif
+            font, context, cache) {}
 };
 
 class NeoStr : private NeoStrWindows, public NeoStrCore {
@@ -60,6 +71,9 @@ public:
         const bool changed = rawUnits.offsets.empty() || text != nativeRaw;
         std::u32string decoded;
         if (changed) {
+#ifdef NEOSTR_HARFBUZZ_GPU
+            glyphs.ReleaseGeometry();
+#endif
             nativeRaw.assign(text);
             decoded = to_utf32_string(nativeRaw, &rawUnits);
         }
@@ -119,7 +133,12 @@ public:
     void LinkObject(LPRO object, const IConParamParser& parser) {
         fusion.LinkObject(object, parser);
     }
-    void SetHWA(int driver, bool premultiply) { fusion.SetHWA(driver, premultiply); }
+    void SetHWA(int driver, bool premultiply, cSurface* screen = nullptr) {
+        fusion.SetHWA(driver, premultiply);
+#ifdef NEOSTR_HARFBUZZ_GPU
+        glyphs.EnableGPU(fusion.EnableDirect(screen));
+#endif
+    }
     void SetHotSpot(int x = 0, int y = 0) { fusion.SetHotSpot(x, y); }
     void SetScale(float x = 1, float y = 1) { fusion.SetScale(x, y); }
     void SetAngle(float angle = 0) { fusion.SetAngle(angle); }
@@ -183,6 +202,9 @@ public:
         auto* target = options.graphicCallback ? options.graphicCallback() : nullptr;
         if (!target) {
             frameReady = NeoStrCore::RenderPerChar(&bounds, options);
+#ifdef NEOSTR_HARFBUZZ_GPU
+            if (!GetShakeUpdateState() && options.visibleRatio >= 1) glyphs.ReleaseGeometry();
+#endif
             return;
         }
         glyphs.SetExternalTarget(target);

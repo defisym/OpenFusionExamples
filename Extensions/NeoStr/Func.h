@@ -61,11 +61,6 @@ inline void HandleUpdate(LPRDATA rdPtr, RECT rc) {
             &rdPtr->pData->fontCache,
             GetIConData(rdPtr), rdPtr->pFormats);
 
-		LPSURFACE wSurf = WinGetSurface((int)rdPtr->rHo.hoAdRunHeader->rhIdEditWin);
-		int sfDrv = wSurf->GetDriver();
-
-		rdPtr->pNeoStr->SetHWA(sfDrv, PreMulAlpha(rdPtr));
-
 		rdPtr->reRender = true;
 	}
 
@@ -115,6 +110,9 @@ inline void HandleUpdate(LPRDATA rdPtr, RECT rc) {
 	}
 
 	if (rdPtr->reRender) {
+		const auto screen = WinGetSurface((int)rdPtr->rHo.hoAdRunHeader->rhIdEditWin);
+		if (!screen) return;
+		rdPtr->pNeoStr->SetHWA(screen->GetDriver(), PreMulAlpha(rdPtr), screen);
 		rdPtr->reRender = false;
 
 		////App Size

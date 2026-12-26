@@ -96,5 +96,61 @@ to the intermediate directory.
   raw-prefix check against the original `Common.h` and original Release objects.
   The renderer and adapter checks require the new interfaces.
 
-These tests do not start a Fusion display or exercise device GPU drivers.
-Check hardware upload, transforms and scrolling in a Fusion application.
+The standard tests use memory surfaces and need no Fusion display.
+
+## Optional Windows GPU backend
+
+The default build has no HarfBuzz dependency. To opt in, use an x86 v143
+developer prompt with CMake, Ninja and the Windows SDK shader tools. Build
+[HarfBuzz 15.2.0](https://github.com/harfbuzz/harfbuzz/tree/15.2.0)
+with DirectWrite and GPU support. Keep its source checkout outside the
+extension. Set `HB` to the absolute path of that checkout and run the following
+from `Extensions\NeoStr`.
+
+```bat
+set "NeoStrHarfBuzz=true"
+set "HarfBuzzInclude=%HB%\src"
+set "HarfBuzzLib=%HB%\build-x86"
+cmake -S "%HB%" -B "%HarfBuzzLib%" -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+  -DHB_HAVE_DIRECTWRITE=ON -DHB_BUILD_GPU=ON -DHB_BUILD_GPU_DEMO=OFF ^
+  -DHB_BUILD_RASTER=OFF -DHB_BUILD_VECTOR=OFF -DHB_BUILD_SUBSET=OFF ^
+  -DHB_BUILD_UTILS=OFF -DBUILD_SHARED_LIBS=OFF
+cmake --build "%HarfBuzzLib%"
+msbuild NeoStr.vcxproj /t:Rebuild /p:Platform=Win32 "/p:Configuration=Release Unicode" /p:PostBuildEventUseInBuild=false
+tests\RunRegression.cmd Obj\Unicode\Release
+```
+
+MSBuild imports these environment variables and defines `NEOSTR_HARFBUZZ_GPU`.
+Use matching x86 Debug libraries for Debug Unicode. Build Run_Only Unicode
+with the Release libraries. Use a clean intermediate directory when changing
+the switch. FxCompile reads HarfBuzz's HLSL from the same source tree as the
+encoder and writes bytecode headers into the intermediate directory. Include
+HarfBuzz's [license notice](https://github.com/harfbuzz/harfbuzz/blob/15.2.0/COPYING)
+when distributing a build that links it.
+
+The opt-in tests need a D3D11 desktop, the Unicode Fusion runtime, Arial,
+Noto Sans SC and Noto Sans JP. The portable fixture checks outline offsets,
+style changes, missing glyphs and prefix reuse. The host fixture uses a hidden
+screen and reads its pixels after EndRendering. It verifies the active path
+separately so a successful GDI+ fallback cannot conceal a failed GPU test.
+
+### Drawing and fallback
+
+- GDI continues to measure. DirectWrite opens the face selected in that DC.
+  HarfBuzz GPU encodes outlines for the code points positioned by NeoStr.
+  This preserves character indices and wrapping. It does not add run shaping,
+  ligatures or bidirectional layout.
+- The adapter lends the final Fusion RTT's render target view during its
+  active pass. A deferred D3D11 command list restores the immediate context
+  before native icon Blit and screen BlitEx. There is no CPU text readback.
+- Static text keeps its final surface. During shake or partial reveal, only
+  that object's active sequence can reuse geometry. Position and tint can
+  change independently. No font atlas is preloaded or shared across objects.
+- The direct path requires a D3D11 screen, feature level 11 and premultiplied
+  alpha. The editor, external Graphics targets and GDI+ measurement stay on
+  GDI+. Private or simulated faces, missing outlines, underline, strikeout,
+  debug rectangles, more than 32 MiB of encoded outlines or a rejected GPU
+  submission use GDI+. Replaying the draw list leaves callbacks untouched.
+- Still check exported applications, device resets, custom effects and
+  transformed RTT-to-RTT destinations separately. The automated fixture
+  presents to a Fusion screen.
