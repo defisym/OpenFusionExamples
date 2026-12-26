@@ -6,7 +6,7 @@
 #include "NeoStrFontCacheGDIPlus.h"
 
 // No Fusion headers, surfaces, objects or hardware driver dependencies.
-class NeoStrRendererGDIPlus final : public NeoStrRenderer {
+class NeoStrRendererGDIPlus : public NeoStrRenderer {
     NeoStrFrameSink<Bitmap>& sink;
     LOGFONT base;
     std::unique_ptr<NeoStrContextGDIPlus> ownedContext;
@@ -19,6 +19,8 @@ class NeoStrRendererGDIPlus final : public NeoStrRenderer {
     std::unique_ptr<SolidBrush> brush;
     Graphics* target = nullptr;
     Font* selected = nullptr;
+
+protected:
     LOGFONT NativeFont(const NeoStrFontStyle& style) const;
 
 public:
