@@ -294,6 +294,13 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
     <ClInclude Include="..\..\Inc\WinMacro.h" />
     <ClInclude Include="..\_3rdLib\RegexHelper.h" />
     <ClInclude Include="..\_DeLib\Animation.h" />
+    <ClInclude Include="..\_DeLib\NeoPicAnimation.h" />
+    <ClInclude Include="..\_DeLib\NeoPicNineSlice.h" />
+    <ClInclude Include="..\_DeLib\HotSpot.h" />
+    <ClInclude Include="..\_DeLib\RGB.h" />
+    <ClInclude Include="..\_3rdLib\JsonInterface.h" />
+    <ClInclude Include="..\_3rdLib\JsonUtilities.h" />
+    <ClInclude Include="..\_3rdLib\EasingFunctions.h" />
     <ClInclude Include="..\_DeLib\EffectUtilities.h" />
     <ClInclude Include="..\_DeLib\Encryption.h" />
     <ClInclude Include="..\_DeLib\Fusion.h" />
@@ -304,6 +311,12 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
     <ClInclude Include="AnimationInterface.h" />
     <ClInclude Include="Common.h" />
     <ClInclude Include="Definition.h" />
+    <ClInclude Include="..\_DeLib\NeoPicTexture.h" />
+    <ClInclude Include="..\_DeLib\NeoPicCache.h" />
+    <ClInclude Include="..\_DeLib\NeoPicRenderer.h" />
+    <ClInclude Include="NeoPicTextureFusion.h" />
+    <ClInclude Include="NeoPicImageIOFusion.h" />
+    <ClInclude Include="NeoPicRendererFusion.h" />
     <ClInclude Include="FrameCapture.h" />
     <ClInclude Include="Func.h" />
     <ClInclude Include="Macro.h" />

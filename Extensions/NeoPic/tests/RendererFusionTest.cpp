@@ -1,0 +1,184 @@
+// Win32 SDK regression using real software surfaces. No window or D3D device.
+#include "../Common.h"
+#include "../NeoPicRendererFusion.h"
+#include <cstdio>
+#include <stdexcept>
+
+static void Check(bool ok) {
+    if (!ok) throw std::runtime_error("NeoPic Fusion surface regression");
+}
+
+static void CheckLibraryBindings() {
+    GlobalData app;
+    EDITDATA settings{};
+    settings.memoryLimit = 1536;
+    settings.sizeLimit = 10;
+    RUNDATA display{}, first{}, peer{}, world{};
+    display.pData = &app;
+    BindNeoPicLibrary(&display, settings);
+    Check(!display.pLib);
+
+    objInfoList uiInfo{}, peerInfo{}, worldInfo{};
+    auto bind = [&](RUNDATA& object, objInfoList& info, const wchar_t* name) {
+        object.isLib = true;
+        object.pData = &app;
+        object.rHo.hoIdentifier = IDENTIFIER;
+        object.rHo.hoOiList = &info;
+        wcscpy_s(info.oilName, name);
+        BindNeoPicLibrary(&object, settings);
+    };
+    bind(first, uiInfo, L"UI");
+    settings.autoClean = true;
+    settings.memoryLimit = 2048;
+    bind(peer, peerInfo, L"UI");
+    bind(world, worldInfo, L"World");
+    Check(first.pLib == peer.pLib && world.pLib != first.pLib);
+    Check(!peer.pLib->autoClean && peer.pLib->memoryLimit == 1536);
+    Check(world.pLib->autoClean && world.pLib->memoryLimit == 2048);
+    Check(&first.pLib->preload == &peer.pLib->preload && &first.pLib->preload != &world.pLib->preload);
+
+    NeoPicLibrarySource source;
+    source.Set(&first);
+    NeoPicPicture picture;
+    std::unique_ptr<cSurface> input(CreateSurface(32, 4, 2));
+    LoadFromPointer(&first, L"hero", input.get(), LoadFromPointerFlags_NoFullPath);
+    Check(!world.pLib->entries.contains(L"hero"));
+    picture.Attach(peer.pLib->entries.at(L"hero"));
+    Check(first.pLib->Owns(picture.Entry()) && !world.pLib->Owns(picture.Entry()));
+    auto* originalLibrary = first.pLib;
+    UnbindNeoPicLibrary(&first);
+    Check(source.Object() == &peer && peer.pLib->preload.rdPtr == &peer);
+    UnbindNeoPicLibrary(&peer);
+    Check(!source.Object() && !originalLibrary->preload.rdPtr);
+
+    // Reusing a runtime address for another name cannot retarget the source.
+    bind(first, uiInfo, L"World");
+    Check(!source.Object() && first.pLib == world.pLib);
+    bind(peer, peerInfo, L"UI");
+    Check(source.Object() == &peer && peer.pLib == originalLibrary);
+    Check(picture.Entry() == &peer.pLib->entries.at(L"hero"));
+    UnbindNeoPicLibrary(&first);
+    UnbindNeoPicLibrary(&world);
+    UnbindNeoPicLibrary(&peer);
+
+    // The SDK provides a fixed-size name buffer. Do not read adjacent fields.
+    std::fill(std::begin(uiInfo.oilName), std::end(uiInfo.oilName), L'X');
+    Check(NeoPicLibraryName(&first) == std::wstring(std::size(uiInfo.oilName), L'X'));
+    first.rHo.hoOiList = nullptr;
+    Check(NeoPicLibraryName(&first).empty());
+    std::puts("PASS NeoPic Fusion object names, display-first creation, same-name handoff and cross-frame cache");
+}
+
+static void CheckPixels() {
+    GlobalData data;
+    auto& library = data.libraries.GetOrCreate(L"Images", data.processHandle.hProcess, false, 2048, 0);
+    RUNDATA object{};
+    object.pData = &data;
+    NeoPicRendererFusion renderer(&object);
+    object.pRenderer = &renderer;
+    std::unique_ptr<cSurface> tile(CreateSurface(32, 2, 2));
+    Check(tile && tile->IsValid());
+    tile->CreateAlpha();
+    const COLORREF colors[] = {RGB(11, 21, 31), RGB(44, 55, 66),
+                               RGB(77, 88, 99), RGB(120, 130, 140)};
+    const BYTE opacity[] = {0, 72, 160, 255};
+    for (int i = 0; i < 4; ++i) tile->SetPixel(i % 2, i / 2, colors[i]);
+    auto alpha = tile->LockAlpha();
+    Check(alpha != nullptr);
+    for (int i = 0; i < 4; ++i) alpha[(i / 2) * tile->GetAlphaPitch() + i % 2] = opacity[i];
+    tile->UnlockAlpha();
+
+    NeoPicPicture picture;
+    object.pPicture = &picture;
+    auto source = NeoPicTextureFusion::Adopt(std::move(tile));
+    auto result = object.pRenderer->Mosaic(*source, {5, 3});
+    auto image = NeoPicTextureFusion::Native(result);
+    Check(image && image->IsValid() && image->HasAlpha());
+    source.reset();
+    picture.SetLocal(std::move(result));
+    object.zoomScale = {-1.5f, 2.0f};
+    Check(GetOriginalWidth(&object) == 5 && GetOriginalHeight(&object) == 3);
+    Check(GetCurrentWidth(&object) == 7 && GetCurrentHeight(&object) == 6);
+    for (int y = 0; y < 3; ++y) {
+        for (int x = 0; x < 5; ++x) {
+            COLORREF pixel{};
+            Check(image->GetPixel(x, y, pixel));
+            Check(pixel == colors[(y % 2) * 2 + x % 2]);
+        }
+    }
+    alpha = image->LockAlpha();
+    Check(alpha != nullptr);
+    bool ok = true;
+    for (int y = 0; y < 3; ++y)
+        for (int x = 0; x < 5; ++x)
+            ok &= alpha[y * image->GetAlphaPitch() + x] == opacity[(y % 2) * 2 + x % 2];
+    image->UnlockAlpha();
+    Check(ok);
+
+    // Two displays of one library image may use different flip variants.
+    // The repeated pattern alone would be symmetric across both axes.
+    const COLORREF marker = RGB(213, 42, 55);
+    image->SetPixel(0, 0, marker);
+    picture.Publish(library, L"tile");
+    NeoPicPicture second;
+    second.Attach(*picture.Entry());
+    const auto base = picture.Source();
+    for (const bool dx11 : {false, true}) {
+        data.bDX11 = dx11;
+        library.UpdateLib(L"tile", L"test", base);
+        for (const auto flip : {2, 3, 1, 0}) {
+            const NeoPicRenderer::Transform pose{
+                flip & 1 ? -1.f : 1.f, flip & 2 ? -1.f : 1.f, 0, 0, 0, false};
+            Check(renderer.Select(picture, pose));
+            Check(renderer.Select(second, pose));
+            Check(picture.Source() == second.Source());
+            auto surface = NeoPicTextureFusion::Native(picture.Source());
+            for (int y = 0; y < 3; ++y) {
+                for (int x = 0; x < 5; ++x) {
+                    COLORREF pixel{};
+                    const int sx = flip & 1 ? 4 - x : x;
+                    const int sy = flip & 2 ? 2 - y : y;
+                    Check(surface->GetPixel(x, y, pixel));
+                    Check(pixel == (sx == 0 && sy == 0 ? marker : colors[(sy % 2) * 2 + sx % 2]));
+                }
+            }
+        }
+    }
+    Check(library.entries.size() == 1 && picture.Entry()->refCount.curRef == 2);
+
+    // Passing a native pointer into the legacy action must detach a clone,
+    // without adopting or releasing the other display's library resource.
+    std::wstring fileName, filePath, key;
+    object.FileName = &fileName;
+    object.FilePath = &filePath;
+    object.Key = &key;
+    object.hotSpotPos = HotSpotPos::LT;
+    LoadFromPointer(&object, L"copy", image, LoadFromPointerFlags_NoFullPath);
+    Check(!picture.Entry() && second.Entry()->refCount.curRef == 1);
+    Check(NeoPicTextureFusion::Native(picture.Source()) != image);
+    Check(NeoPicTextureFusion::Native(second.Source()) == image);
+    auto replacement = NeoPicTextureFusion::Adopt(CreateSurface(32, 8, 6));
+    library.UpdateLib(L"tile", L"replacement", replacement);
+    Check(second.Source() == replacement && second.Changed());
+    Check(GetOriginalWidth(&object) == 5 && GetOriginalHeight(&object) == 3);
+    object.pPicture = &second;
+    RefreshPicture(&object);
+    Check(!second.Changed() && object.rHo.hoImgWidth == 8 && object.rHo.hoImgHeight == 6);
+    second.SetLocal({});
+    library.ResetLib();
+    Check(library.entries.empty());
+}
+
+int main() {
+    cSurface::InitializeSurfaces();
+    try {
+        CheckLibraryBindings();
+        CheckPixels();
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "%s\n", e.what());
+        cSurface::FreeSurfaces();
+        return 1;
+    }
+    cSurface::FreeSurfaces();
+    std::puts("PASS NeoPic Fusion software mosaic RGB, alpha, shared flips, native clone, reload and release");
+}
