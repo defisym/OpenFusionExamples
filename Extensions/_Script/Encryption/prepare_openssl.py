@@ -67,7 +67,14 @@ def prepare(kind,output,work,ndk=None,abis=None,api=26,archive=None):
         def run(cmd,cwd,environment):
             command=list(map(str,cmd));print('+',' '.join(command),flush=True)
             log.write('+ '+' '.join(command)+'\n');log.flush()
-            subprocess.run(command,cwd=cwd,env=environment,stdout=log,stderr=subprocess.STDOUT,check=True)
+            try:
+                subprocess.run(command,cwd=cwd,env=environment,stdout=log,stderr=subprocess.STDOUT,check=True)
+            except subprocess.CalledProcessError:
+                # Hosted builds discard their working directory on failure.
+                from collections import deque
+                with (work/'openssl-build.log').open(errors='replace') as output_log:
+                    print(''.join(deque(output_log, maxlen=60)), flush=True)
+                raise
         for name in selected:
             prefix=output/name;environment=os.environ.copy();options=['no-shared','no-module','no-tests','no-apps','no-docs','-fPIC','--libdir=lib','--prefix='+str(prefix)]
             if kind=='android':
@@ -79,11 +86,13 @@ def prepare(kind,output,work,ndk=None,abis=None,api=26,archive=None):
                 identity=str(ndk)+'|'+str(api)
             else:
                 if platform.system()!='Darwin':raise RuntimeError('iOS OpenSSL preparation requires macOS/Xcode')
-                sdk,arch,target=IOS[name]
+                sdk,_,target=IOS[name]
                 sysroot=subprocess.check_output(['xcrun','--sdk',sdk,'--show-sdk-path'],text=True).strip()
-                compiler=subprocess.check_output(['xcrun','--sdk',sdk,'--find','clang'],text=True).strip()
-                environment.update({'CC':compiler,'CROSS_TOP':str(Path(sysroot).parent.parent),'CROSS_SDK':Path(sysroot).name,'SDKROOT':sysroot})
-                options+=['-isysroot',sysroot,'-arch',arch,'-mios-version-min=17.0' if sdk=='iphoneos' else '-mios-simulator-version-min=17.0']
+                # OpenSSL's *-xcrun targets already select the correct SDK and -arch.
+                # A bare architecture after -arch is parsed as a second target.
+                environment.pop('CC', None)
+                environment['SDKROOT'] = sysroot
+                options.append('-miphoneos-version-min=17.0' if sdk=='iphoneos' else '-mios-simulator-version-min=17.0')
                 identity=sysroot+'|17.0'
             signature=json.dumps({'source_sha512':SOURCE_SHA512,'target':target,'options':options,'toolchain':identity},sort_keys=True)
             marker=prefix/'fini-openssl.json'
