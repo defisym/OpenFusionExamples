@@ -81,31 +81,31 @@
       "version_file": "Extensions/_3rdLib/FFmpeg-build/FFmpegVersion.cmake"
     },
     "encryption-ios": {
+      "host": "macos",
       "inputs": [
+        "Extensions/iOS/Encryption/build.py",
+        "Extensions/iOS/Tools/apple_artifacts.py",
+        "Extensions/_Script/Encryption/prepare_openssl.py",
         "Extensions/_DeLib/Encryption",
         "Extensions/_DeLib/FileAccess.h",
-        "Extensions/_DeLib/UnicodeConversion.h",
-        "Extensions/_Script/Encryption/prepare_openssl.py",
-        "Extensions/iOS/Encryption/build.py",
-        "Extensions/iOS/Tools/apple_artifacts.py"
+        "Extensions/_DeLib/UnicodeConversion.h"
       ],
       "command": [
         "{python}",
         "Extensions/iOS/Encryption/build.py",
+        "--prepare-openssl",
         "--openssl",
         "{work}/openssl",
-        "--prepare-openssl",
         "--output",
-        "{work}/ios",
+        "{work}/build",
         "--handoff",
         "{output}"
       ],
       "required": [
-        "manifest.json",
-        "OFEEncryption.xcframework.zip"
+        "OFEEncryption.xcframework/Info.plist",
+        "OpenSSL-LICENSE.txt"
       ],
-      "host": "macos",
-      "label": "OFEEncryption ABI 1 OpenSSL 3.6.5 iOS 17 device simulator"
+      "label": "Shared Encryption iOS OpenSSL 3.6.5 device simulator"
     },
     "fini-android": {
       "inputs": [

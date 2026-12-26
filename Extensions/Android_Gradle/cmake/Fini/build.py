@@ -76,5 +76,6 @@ if __name__ == '__main__':
                     'Extensions/_3rdLib/simpleini', 'Extensions/_3rdLib/nlohmann'], cwd=REPO, check=True)
     clients, common, notices = compile_native(args)
     for abi, folder in clients.items():
-        shutil.copytree(folder, args.output/abi)
+        (args.output/abi).mkdir()
+        shutil.copyfile(folder/'libfini.so', args.output/abi/'libfini.so')
     encryption_runtime.publish(common, notices, args.output/'OFEEncryption.zip')
