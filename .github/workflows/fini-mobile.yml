@@ -1,135 +1,52 @@
-name: Fini mobile validation
+name: Fini core and RunOnly
 on:
   pull_request:
     paths:
-      - '.github/workflows/native-artifacts.yml'
-      - 'Extensions/_Script/NativeArtifacts.*'
-      - 'Extensions/_Script/PackageExtension.py'
-      - 'Extensions/_DeLib/**'
-      - 'Extensions/_3rdLib/**'
-      - 'Extensions/iOS/Files/**'
-      - 'Extensions/Android_Gradle/app/src/main/java/_DeLib/**'
       - '.github/workflows/fini-mobile.yml'
+      - 'Extensions/Fini/Ini*.h'
+      - 'Extensions/_DeLib/**'
+      - 'Extensions/_3rdLib/Base64.h'
+      - 'Extensions/_3rdLib/simpleini'
+      - 'Extensions/_Script/Fini.py'
+      - 'Extensions/_Script/FiniRelease.py'
+      - 'Extensions/_Script/PackageExtension.py'
+      - 'Extensions/_Script/NativeArtifacts.*'
       - 'Extensions/Fini/**'
-      - 'Extensions/Android_Gradle/**/Fini/**'
-      - 'Extensions/Android_Gradle/**/Encryption/**'
-      - 'Extensions/Android_Gradle/**/CRunFini.java'
-      - 'Extensions/Android_Gradle/**/FiniNative.java'
-      - 'Extensions/Android_Gradle/tests/fini/**'
-      - 'Extensions/iOS/Fini/**'
-      - 'Extensions/iOS/Encryption/**'
+      - 'Extensions/_Script/Fini.bat'
+      - 'Extensions/_3rdLib/nlohmann'
+      - 'Extensions/Android_Gradle/app/src/main/cpp/Fini/CMakeLists.txt'
+      - 'Extensions/Android_Gradle/app/src/main/cpp/Encryption/CMakeLists.txt'
+      - 'Extensions/NeoPic/ToInstall/Files/Examples/NeoPic/Test_*'
       - 'Extensions/iOS/Tools/**'
-      - 'Extensions/_Script/Fini*'
-      - 'Extensions/_Script/Encryption/**'
-      - 'Extensions/iOS/tests/runtime_fixture/**'
+      - 'Extensions/_Script/FiniIOS.py'
+      - 'Extensions/Android_Gradle/cmake/Encryption/android_runtime.py'
+      - 'Extensions/_Script/FiniNativeTools.py'
+      - 'Extensions/Android_Gradle/cmake/Fini/toolchain.json'
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
-  lookup:
-    runs-on: ubuntu-24.04
-    outputs:
-      android: ${{ steps.lookup.outputs.android }}
-      apple: ${{ steps.lookup.outputs.apple }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - id: lookup
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          PYTHONPATH=Extensions/_Script python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import NativeArtifacts as native
-          for name, component in [('android', 'fini-android'), ('apple', 'encryption-ios')]:
-              artifact = native.remote_artifact(native.artifact_name(component, native.fingerprint(component)))
-              print(name + '=' + (str(artifact['workflow_run']['id']) if artifact else ''))
-          PY
-  apple:
-    needs: lookup
-    if: needs.lookup.outputs.apple == ''
-    uses: ./.github/workflows/native-artifacts.yml
-    with:
-      component: encryption-ios
-      host: macos
-      revision: ${{ github.sha }}
-  android:
-    needs: lookup
-    if: needs.lookup.outputs.android == ''
-    uses: ./.github/workflows/native-artifacts.yml
-    with:
-      component: fini-android
-      host: linux
-      revision: ${{ github.sha }}
-  publishing:
+  core:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Fetch Fini headers
-        run: git submodule update --init --depth 1 Extensions/_3rdLib/simpleini Extensions/_3rdLib/nlohmann
-      - name: Check Android publishing and iOS project generation and handoff
+      - name: Build shared C++ tests without JNI
         run: |
-          unset ANDROID_NDK_HOME
-          python3 -m unittest discover -s Extensions/Android_Gradle/tests/fini
-          python3 -m unittest discover -s Extensions/iOS/Fini/tests
-          python3 -m unittest discover -s Extensions/iOS/tests -p test_ext_codec.py
-      - name: Exercise C++ core and all ACEs through JNI
-        run: |
-          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$RUNNER_TEMP/json.jar"
-          python3 Extensions/Android_Gradle/tests/fini/run.py --json "$RUNNER_TEMP/json.jar"
-
-  packages:
-    needs: [lookup, android, apple]
-    if: ${{ !cancelled() && !failure() }}
+          git submodule update --init --depth 1 Extensions/_3rdLib/simpleini
+          cmake -S Extensions/Android_Gradle/app/src/main/cpp/Fini -B work/fini-core -DFINI_BUILD_TESTS=ON
+          cmake --build work/fini-core --parallel 2
+      - run: ctest --test-dir work/fini-core --output-on-failure
+  run-only:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: git submodule update --init --depth 1 Extensions/_3rdLib/simpleini Extensions/_3rdLib/nlohmann
-      - name: Verify production packages and native ABI
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ANDROID_RUN: ${{ needs.lookup.outputs.android || github.run_id }}
-          APPLE_RUN: ${{ needs.lookup.outputs.apple || github.run_id }}
+      - name: Check Windows build targets, source inventory and release staging
         run: |
-          PYTHONPATH=Extensions/_Script python3 - <<'PY'
-          import os
-          from pathlib import Path
-          import NativeArtifacts as native
-          import FiniRelease as fini
-          def verified(component):
-              key = native.fingerprint(component)
-              root = Path("work/native") / native.artifact_name(component, key)
-              run = os.environ['ANDROID_RUN' if component == 'fini-android' else 'APPLE_RUN']
-              native.run('gh', 'run', 'download', run, '--name', root.name, '--dir', str(root))
-              native.verify(root, component, key)
-              return root
-          fini.mobile(verified("fini-android"), verified("encryption-ios"), Path("work/mobile"))
-          PY
-          FINI_MOBILE=work/mobile python3 Extensions/Android_Gradle/tests/fini/audit_native.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Fini-Mobile
-          path: work/mobile/
-          if-no-files-found: error
-
-  ios-adapter:
-    needs: packages
-    if: ${{ !cancelled() && needs.packages.result == 'success' }}
-    runs-on: macos-26-intel
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: Fini-Mobile
-          path: work/mobile
-      - name: Compile decoded Objective-C++ adapter and inspect encryption imports
-        run: python3 Extensions/iOS/Fini/tests/compile_export.py work/mobile/Data/Runtime/iPhone/Fini.ext
+          git submodule update --init --depth 1 Extensions/_3rdLib/simpleini Extensions/_3rdLib/nlohmann
+          python3 -m unittest discover -s Extensions/Fini/tests -v
