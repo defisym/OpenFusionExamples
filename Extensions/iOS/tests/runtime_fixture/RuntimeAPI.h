@@ -34,8 +34,9 @@ typedef struct FixtureEvent {unsigned char evtFlags,evtFlags2;char rest[14];} *L
 -(CValue*)getTempValue:(int)value;
 -(CValue*)getTempString:(NSString*)value;
 @end
+@class CRunExtension;
 @interface CExtension : NSObject {
-@public CObjInfo* hoOiList; NSArray* parameters; NSUInteger nextParameter;
+@public CRunExtension* ext; CObjInfo* hoOiList; NSArray* parameters; NSUInteger nextParameter;
     void (*event)(void*,int); void* context;
 }
 -(CValue*)getExpParam;
