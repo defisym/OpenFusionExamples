@@ -2,7 +2,9 @@
 #import "RuntimeAPI.h"
 #include <cassert>
 
+#ifdef __APPLE__
 #include <TargetConditionals.h>
+#endif
 #if !TARGET_OS_IPHONE
 extern "C" void ofe_func_message(NSString*) {}
 #endif

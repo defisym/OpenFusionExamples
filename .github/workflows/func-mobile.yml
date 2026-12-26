@@ -53,8 +53,27 @@ jobs:
           CXX=g++-14 cmake -S Extensions/Android_Gradle/cmake/Func -B "$RUNNER_TEMP/jni" -G Ninja
           cmake --build "$RUNNER_TEMP/jni"
           python3 Extensions/Android_Gradle/tests/func/run.py "$RUNNER_TEMP/jni" "$RUNNER_TEMP/Func.zip"
+  objc-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise Objective-C++ callbacks independently of the Apple queue
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libgnustep-base-dev
+          g++-14 -std=c++20 -IExtensions/_DeLib -c Extensions/Func/FuncABI.cpp -o "$RUNNER_TEMP/core.o"
+          fixture=Extensions/iOS/tests/runtime_fixture
+          clang++ -std=c++11 $(gnustep-config --objc-flags) -UNDEBUG -I"$(gcc -print-file-name=include)" \
+            -I"$fixture" -IExtensions/Func -IExtensions/iOS/Func/Runtime "$fixture/RuntimeModel.mm" \
+            Extensions/iOS/Func/Runtime/FuncRuntime.mm Extensions/iOS/Func/tests/RuntimeTest.mm \
+            "$RUNNER_TEMP/core.o" $(gnustep-config --base-libs) -o "$RUNNER_TEMP/func"
+          "$RUNNER_TEMP/func"
   apple:
-    runs-on: macos-26
+    # The host architecture is independent of the two arm64 SDK targets.
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
