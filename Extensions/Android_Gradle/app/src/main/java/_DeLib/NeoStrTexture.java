@@ -60,6 +60,11 @@ public final class NeoStrTexture implements AutoCloseable {
     /** Release before switching contexts. Fusion may already have destroyed the image. */
     @Override public void close() {
         if (image != null && !image.isEmpty()) image.destroy();
+        contextLost();
+    }
+
+    /** Names from a destroyed EGL context must never be deleted in its replacement. */
+    public void contextLost() {
         image = null;
         context = null;
         width = height = 0;
