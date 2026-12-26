@@ -22,7 +22,7 @@ struct NeoStrTextureSink {
 // Icons are Fusion resources. Composite them after the text has been copied
 // and before uploading the completed frame to the runtime.
 struct NeoStrAdapter : NeoStrTextureSink {
-    using ControlParams = std::vector<std::wstring_view>;
+    using ControlParams = std::vector<std::u32string_view>;
     virtual std::uint32_t ResolveIcon(ControlParams& params) = 0;
     virtual void DrawIcon(std::uint32_t id, int x, int y, int size, bool resample) = 0;
     virtual void Finish() = 0;

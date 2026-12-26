@@ -8,23 +8,35 @@
 
 // A command owns no text. Views are valid only during this parse.
 struct NeoStrCommand {
-    using View = std::wstring_view;
+    using View = std::u32string_view;
     View name;
     View param;
     bool closing = false;
 
-    static View Trim(View value) { return GetTrimmedStr(value); }
+    static View Trim(View value) {
+        while (!value.empty() && value.front() == U' ') value.remove_prefix(1);
+        while (!value.empty() && value.back() == U' ') value.remove_suffix(1);
+        return value;
+    }
+
+    // StrNum accepts ASCII numeric tokens. Never truncate a non-ASCII
+    // code point to a digit or read past the argument.
+    static std::string NumericToken(View value) {
+        std::string token;
+        for (auto ch : value) token.push_back(ch <= 0x7f ? static_cast<char>(ch) : '?');
+        return token;
+    }
 
     // Brackets inside a remark belong to its payload. An escaped '['
     // does not open a nested command.
     static size_t FindEnd(View text) {
         size_t depth = 0;
         for (size_t i = 1; i < text.size(); ++i) {
-            if (text[i] == L'\\' && i + 1 < text.size() && text[i + 1] == L'[') {
+            if (text[i] == U'\\' && i + 1 < text.size() && text[i + 1] == U'[') {
                 ++i;
-            } else if (text[i] == L'[') {
+            } else if (text[i] == U'[') {
                 ++depth;
-            } else if (text[i] == L']') {
+            } else if (text[i] == U']') {
                 if (!depth) return i;
                 --depth;
             }
@@ -35,21 +47,21 @@ struct NeoStrCommand {
     NeoStrCommand(View name, View param) : name(name), param(param) {}
 
     explicit NeoStrCommand(View body) {
-        closing = body.starts_with(L'/');
+        closing = body.starts_with(U'/');
         if (closing) body.remove_prefix(1);
-        const auto equal = body.find(L'=');
+        const auto equal = body.find(U'=');
         name = Trim(body.substr(0, equal));
         if (closing) param = name;
         else if (equal != View::npos) param = Trim(body.substr(equal + 1));
         if (param.empty()) param = DEFAULT_PARAM;
     }
 
-    bool Is(View key) const { return StringViewIEqu(name, key); }
+    bool Is(View key) const { return NeoStrFormats::NameEquals(name, key); }
 
     static void Split(View text, NeoStrFormats::ControlParams& result) {
         result.clear();
         for (;;) {
-            const auto comma = text.find(L',');
+            const auto comma = text.find(U',');
             result.push_back(Trim(text.substr(0, comma)));
             if (comma == View::npos) return;
             text.remove_prefix(comma + 1);
@@ -105,7 +117,7 @@ class NeoStrFormatDefinitions;
 class NeoStrFormatParser {
     friend class NeoStrFormatDefinitions;
     using F = NeoStrFormats;
-    using View = std::wstring_view;
+    using View = std::u32string_view;
     using Command = NeoStrCommand;
     using IconLookup = std::function<std::uint32_t(F::ControlParams&)>;
     using FontHeight = std::function<int(int)>;
@@ -129,9 +141,9 @@ class NeoStrFormatParser {
         View digits;
         int sign = 0;
         explicit Number(View value) : digits(value) {
-            if (value.starts_with(L'+')) sign = 1;
-            if (value.starts_with(L'-')) sign = -1;
-            if (sign || value.starts_with(L'\\')) digits.remove_prefix(1);
+            if (value.starts_with(U'+')) sign = 1;
+            if (value.starts_with(U'-')) sign = -1;
+            if (sign || value.starts_with(U'\\')) digits.remove_prefix(1);
         }
         template<class T>
         T Resolve(T current, T value) const {
@@ -146,8 +158,8 @@ class NeoStrFormatParser {
         auto value = stack.Current();
         if (!cmd.closing) {
             const Number n(cmd.param);
-            value.*Field = cmd.param == L"!" ? stack.Default().*Field
-                : n.Resolve(value.*Field, _stof(n.digits));
+            value.*Field = cmd.param == U"!" ? stack.Default().*Field
+                : n.Resolve(value.*Field, _stof(Command::NumericToken(n.digits)));
         }
         stack.Apply(at, cmd.closing, value);
     }
@@ -162,10 +174,10 @@ class NeoStrFormatParser {
     template<int NeoStrFontStyle::*Field, bool points = false>
     void FontNumber(const Command& cmd) {
         auto value = font.Current();
-        if (cmd.param == L"!") value.*Field = font.Default().*Field;
+        if (cmd.param == U"!") value.*Field = font.Default().*Field;
         else if (!cmd.closing) {
             const Number n(cmd.param);
-            const int amount = _stoi(n.digits);
+            const int amount = _stoi(Command::NumericToken(n.digits));
             value.*Field = n.Resolve(value.*Field, points ? fontHeight(amount) : amount);
         }
         font.Apply(at, cmd.closing, value);
@@ -173,41 +185,41 @@ class NeoStrFormatParser {
 
     void Face(const Command& cmd) {
         auto value = font.Current();
-        if (!cmd.closing) value.face = cmd.param == L"!" ? View(font.Default().face) : cmd.param;
+        if (!cmd.closing) value.face = cmd.param == U"!" ? View(font.Default().face) : cmd.param;
         font.Apply(at, cmd.closing, value);
     }
 
     void Resample(const Command& cmd) {
         auto value = icon.Current();
-        value.iConResample = cmd.param == L"!" ? icon.Default().iConResample : _stoi(cmd.param) != 0;
+        value.iConResample = cmd.param == U"!" ? icon.Default().iConResample : _stoi(Command::NumericToken(cmd.param)) != 0;
         icon.Apply(at, cmd.closing, value);
     }
 
     void Align(const Command& cmd) {
-        const auto value = cmd.param == L"!" ? align.Default()
-            : (align.Current() & ~(NeoStrAlign::Center | NeoStrAlign::Right)) | _stoi(cmd.param);
+        const auto value = cmd.param == U"!" ? align.Default()
+            : (align.Current() & ~(NeoStrAlign::Center | NeoStrAlign::Right)) | _stoi(Command::NumericToken(cmd.param));
         align.Apply(at, cmd.closing, value);
     }
 
     void Color(const Command& cmd) {
         out.hasColorCommands = true;
         const Number n(cmd.param);
-        const auto value = cmd.closing || cmd.param == L"!" ? color.Default()
+        const auto value = cmd.closing || cmd.param == U"!" ? color.Default()
             : n.Resolve(color.Current(), ParseColor(n.digits));
         color.Apply(at, cmd.closing, value);
     }
 
     std::uint32_t ParseColor(View value) {
-        if (value.starts_with(L'#') || value.starts_with(L"0x") || value.starts_with(L"0X"))
-            return _h2d(value.data(), value.size());
+        if (value.starts_with(U'#') || value.starts_with(U"0x") || value.starts_with(U"0X"))
+            return _h2d<std::string>(Command::NumericToken(value).c_str(), value.size());
 
         Command::Split(value, params);
         const size_t first = params.size() == 4 ? 1 : 0;
-        const std::uint32_t alpha = first ? _stoi(params.front()) : 255;
+        const std::uint32_t alpha = first ? _stoi(Command::NumericToken(params.front())) : 255;
         std::uint32_t rgb = 0;
         for (size_t i = first; i < first + 3; ++i) {
             rgb <<= 8;
-            if (i < params.size()) rgb |= _stoi(params[i]);
+            if (i < params.size()) rgb |= _stoi(Command::NumericToken(params[i]));
         }
         return (alpha << 24) | rgb;
     }
@@ -217,9 +229,9 @@ class NeoStrFormatParser {
         if (!cmd.closing) {
             Command::Split(cmd.param, params);
             value.shakeType = F::GetShakeTypeByName(params[0]);
-            if (params.size() > 1) value.amplitude = _stod(params[1]);
-            if (params.size() > 2) value.timerCoef = _stod(params[2]);
-            if (params.size() > 3) value.charOffset = _stod(params[3]);
+            if (params.size() > 1) value.amplitude = _stod(Command::NumericToken(params[1]));
+            if (params.size() > 2) value.timerCoef = _stod(Command::NumericToken(params[2]));
+            if (params.size() > 3) value.charOffset = _stod(Command::NumericToken(params[3]));
             value.charOffset *= 360;
             out.bShake |= value.shakeType != F::ShakeType::ShakeType_None;
         }
@@ -238,32 +250,32 @@ class NeoStrFormatParser {
         using P = NeoStrFormatParser;
         using FontStyle = NeoStrFontStyle;
         static constexpr Rule rules[] = {
-            {L"Font", L"F", &P::Face},
-            {L"Size", L"S", &P::FontNumber<&FontStyle::height, true>},
-            {L"Weight", L"W", &P::FontNumber<&FontStyle::weight>},
-            {L"Bold", L"B", &P::SetFont<&FontStyle::weight, 700>},
-            {L"!Bold", L"!B", &P::SetFont<&FontStyle::weight, 400>},
-            {L"Italic", L"I", &P::SetFont<&FontStyle::italic, true>},
-            {L"!Italic", L"!I", &P::SetFont<&FontStyle::italic, false>},
-            {L"Underline", L"U", &P::SetFont<&FontStyle::underline, true>},
-            {L"!Underline", L"!U", &P::SetFont<&FontStyle::underline, false>},
-            {L"StrikeOut", {}, &P::SetFont<&FontStyle::strikeOut, true>},
-            {L"!StrikeOut", L"!S", &P::SetFont<&FontStyle::strikeOut, false>},
-            {L"Color", L"C", &P::Color},
-            {L"Shake", {}, &P::Shake},
-            {L"Align", {}, &P::Align},
-            {L"CharOffsetX", {}, &P::Offset<&P::offset, &F::CharOffsetDisplay::charOffsetX>},
-            {L"CharOffsetY", {}, &P::Offset<&P::offset, &F::CharOffsetDisplay::charOffsetY>},
-            {L"RemarkOffsetX", {}, &P::Offset<&P::remark, &F::RemarkDisplay::remarkOffsetX>},
-            {L"RemarkOffsetY", {}, &P::Offset<&P::remark, &F::RemarkDisplay::remarkOffsetY>},
-            {L"IConOffsetX", {}, &P::Offset<&P::icon, &F::IConDisplay::iConOffsetX>},
-            {L"IConOffsetY", {}, &P::Offset<&P::icon, &F::IConDisplay::iConOffsetY>},
-            {L"IConScale", {}, &P::Offset<&P::icon, &F::IConDisplay::iConScale>},
-            {L"IConResample", {}, &P::Resample},
+            {U"Font", U"F", &P::Face},
+            {U"Size", U"S", &P::FontNumber<&FontStyle::height, true>},
+            {U"Weight", U"W", &P::FontNumber<&FontStyle::weight>},
+            {U"Bold", U"B", &P::SetFont<&FontStyle::weight, 700>},
+            {U"!Bold", U"!B", &P::SetFont<&FontStyle::weight, 400>},
+            {U"Italic", U"I", &P::SetFont<&FontStyle::italic, true>},
+            {U"!Italic", U"!I", &P::SetFont<&FontStyle::italic, false>},
+            {U"Underline", U"U", &P::SetFont<&FontStyle::underline, true>},
+            {U"!Underline", U"!U", &P::SetFont<&FontStyle::underline, false>},
+            {U"StrikeOut", {}, &P::SetFont<&FontStyle::strikeOut, true>},
+            {U"!StrikeOut", U"!S", &P::SetFont<&FontStyle::strikeOut, false>},
+            {U"Color", U"C", &P::Color},
+            {U"Shake", {}, &P::Shake},
+            {U"Align", {}, &P::Align},
+            {U"CharOffsetX", {}, &P::Offset<&P::offset, &F::CharOffsetDisplay::charOffsetX>},
+            {U"CharOffsetY", {}, &P::Offset<&P::offset, &F::CharOffsetDisplay::charOffsetY>},
+            {U"RemarkOffsetX", {}, &P::Offset<&P::remark, &F::RemarkDisplay::remarkOffsetX>},
+            {U"RemarkOffsetY", {}, &P::Offset<&P::remark, &F::RemarkDisplay::remarkOffsetY>},
+            {U"IConOffsetX", {}, &P::Offset<&P::icon, &F::IConDisplay::iConOffsetX>},
+            {U"IConOffsetY", {}, &P::Offset<&P::icon, &F::IConDisplay::iConOffsetY>},
+            {U"IConScale", {}, &P::Offset<&P::icon, &F::IConDisplay::iConScale>},
+            {U"IConResample", {}, &P::Resample},
         };
         if (name.empty()) return nullptr;
         for (const auto& rule : rules) {
-            if (StringViewIEqu(name, rule.name) || StringViewIEqu(name, rule.alias)) return &rule;
+            if (NeoStrFormats::NameEquals(name, rule.name) || NeoStrFormats::NameEquals(name, rule.alias)) return &rule;
         }
         return nullptr;
     }
@@ -307,34 +319,34 @@ class NeoStrFormatParser {
             }
             return;
         }
-        const auto comma = cmd.param.find(L',');
+        const auto comma = cmd.param.find(U',');
         auto& item = out.triggerFormat.emplace_back(at.start, at.startWithNewLine,
-            std::wstring(Command::Trim(cmd.param.substr(0, comma))));
+            std::u32string(Command::Trim(cmd.param.substr(0, comma))));
         if (comma != View::npos) item.content = Command::Trim(cmd.param.substr(comma + 1));
     }
 
     void Remark(View param) {
-        const auto comma = param.find(L',');
+        const auto comma = param.find(U',');
         if (comma == View::npos) return;
-        const int length = _stoi(param.substr(0, comma));
+        const int length = _stoi(Command::NumericToken(param.substr(0, comma)));
         if (length) out.remarkFormat.emplace_back(at.start, at.startWithNewLine,
-            static_cast<size_t>(length), std::wstring(Command::Trim(param.substr(comma + 1))));
+            static_cast<size_t>(length), std::u32string(Command::Trim(param.substr(comma + 1))));
     }
 
-    bool Handle(const Command& cmd, size_t rawStart, wchar_t*& dest) {
-        if (cmd.Is(L"^")) {
+    bool Handle(const Command& cmd, size_t rawStart, std::u32string& filtered) {
+        if (cmd.Is(U"^")) {
             ignoring = true;
             Command::Split(cmd.param, exceptions);
-        } else if (cmd.Is(L"!^")) {
+        } else if (cmd.Is(U"!^")) {
             ignoring = false;
-        } else if (cmd.Is(L"Trigger")) {
+        } else if (cmd.Is(U"Trigger")) {
             Trigger(cmd);
             // Legacy literal mode also copies a matched closing trigger.
             return !cmd.closing || out.triggerFormat.empty();
-        } else if (cmd.Is(L"Tag")) {
+        } else if (cmd.Is(U"Tag")) {
             Command::Split(cmd.param, params);
             out.tagFormat.emplace_back(at.start, at.startWithNewLine, rawStart, params);
-        } else if (cmd.Is(L"!")) {
+        } else if (cmd.Is(U"!")) {
             while (!scopes.empty()) LeaveScope();
             // Icon and remark display settings have independent scopes.
             offset.Reset(at);
@@ -342,14 +354,14 @@ class NeoStrFormatParser {
             shake.Reset(at);
             color.Reset(at);
             font.Reset(at);
-        } else if (cmd.Is(L"Remark")) {
+        } else if (cmd.Is(U"Remark")) {
             if (!Ignored(cmd)) Remark(cmd.param);
-        } else if (cmd.Is(L"ICon")) {
+        } else if (cmd.Is(U"ICon")) {
             if (!Ignored(cmd)) {
                 Command::Split(cmd.param, params);
                 std::ranges::reverse(params);
                 out.iConFormat.push_back({at, lookup(params)});
-                *dest++ = DEFAULT_CHARACTER;
+                filtered.push_back(DEFAULT_CHARACTER);
             }
         } else return ApplyStyle(cmd);
         return true;
@@ -372,45 +384,44 @@ public:
         out.hasColorCommands = false;
     }
 
-    // Raw and filtered text use separate buffers of at least length + 1.
-    // The raw-prefix operation terminates the raw buffer at the matching boundary.
-    void Parse(wchar_t* raw, size_t length, wchar_t* filtered, size_t flags,
-        size_t operation, size_t limit) {
-        auto* src = raw;
-        auto* dest = filtered;
+    void Parse(View raw, std::u32string& filtered, size_t flags) {
+        filtered.clear();
+        filtered.reserve(raw.size());
+        out.source.clear();
+        out.source.reserve(raw.size());
         size_t newlines = 0;
-        while (src != raw + length) {
-            if (*src == L'\\' && src[1] == L'[') {
-                *dest++ = L'[';
-                src += 2;
+        for (size_t pos = 0; pos < raw.size();) {
+            const auto rest = raw.substr(pos);
+            if (rest.starts_with(U"\\[")) {
+                filtered.push_back(U'[');
+                out.source.push_back({pos, pos + 2});
+                pos += 2;
                 continue;
             }
-            const View remaining(src, raw + length - src);
-            const auto end = *src == L'[' ? Command::FindEnd(remaining) : View::npos;
+
+            const auto end = rest.front() == U'[' ? Command::FindEnd(rest) : View::npos;
             if (end != View::npos) {
-                const auto saved = static_cast<size_t>(dest - filtered);
+                const auto saved = filtered.size();
                 at = {saved - newlines, saved};
-                if (!Handle(Command(remaining.substr(1, end - 1)), src - raw, dest)
-                    && !(flags & FORMAT_IGNORE_UNKNOWN)) {
-                    dest = std::copy_n(src, end + 1, dest);
+                const bool known = Handle(Command(rest.substr(1, end - 1)), pos, filtered);
+                if (!known && !(flags & FORMAT_IGNORE_UNKNOWN)) {
+                    filtered.append(rest.substr(0, end + 1));
+                    for (size_t i = 0; i <= end; ++i) out.source.push_back({pos + i, pos + i + 1});
+                } else if (filtered.size() != saved) {
+                    out.source.push_back({pos, pos + end + 1});
                 }
-                src += end + 1;
+                pos += end + 1;
             } else {
-                if (*src == L'[' && (flags & FORMAT_IGNORE_INCOMPLETE)) break;
-                if (*src == L'\n' || (*src == L'\r' && src[1] == L'\n')) ++newlines;
-                *dest++ = *src++;
-            }
-            if ((operation & FORMAT_OPERATION_GetRawStringByFilteredStringLength)
-                && static_cast<size_t>(dest - filtered) >= limit) {
-                *src = L'\0';
-                throw NeoStrFormatException("Get Raw String By Filtered String Length",
-                    FORMAT_OPERATION_GetRawStringByFilteredStringLength);
+                if (rest.front() == U'[' && (flags & FORMAT_IGNORE_INCOMPLETE)) break;
+                if (rest.front() == U'\n' || rest.starts_with(U"\r\n")) ++newlines;
+                filtered.push_back(rest.front());
+                out.source.push_back({pos, pos + 1});
+                ++pos;
             }
         }
-        *dest = L'\0';
         if (!out.triggerFormat.empty() && !out.triggerFormat.back().triggerLength) {
             auto& last = out.triggerFormat.back();
-            last.triggerLength = dest - filtered - last.startWithNewLine;
+            last.triggerLength = filtered.size() - last.startWithNewLine;
         }
     }
 };
@@ -418,16 +429,16 @@ public:
 // A definition owns its arguments. Resolve handlers once, but evaluate relative
 // values against the active font, color and offsets each time the tag opens.
 class NeoStrFormatDefinitions {
-    using View = std::wstring_view;
+    using View = std::u32string_view;
     using Command = NeoStrCommand;
     using Parser = NeoStrFormatParser;
 
     struct Step {
         const Parser::Rule* rule;
-        std::wstring param;
+        std::u32string param;
     };
     struct Definition {
-        std::wstring name;
+        std::u32string name;
         std::vector<Step> steps;
     };
     std::vector<Definition> entries;
@@ -435,7 +446,7 @@ class NeoStrFormatDefinitions {
 
     static auto Find(auto& items, View name) {
         return std::ranges::find_if(items, [name](const Definition& entry) {
-            return StringViewIEqu(name, entry.name);
+            return NeoStrFormats::NameEquals(name, entry.name);
         });
     }
 
@@ -448,14 +459,14 @@ public:
     }
 
     bool DefineFormat(View expression) {
-        const auto equal = expression.find(L'=');
+        const auto equal = expression.find(U'=');
         if (equal == View::npos) return false;
         const auto name = Command::Trim(expression.substr(0, equal));
         auto text = Command::Trim(expression.substr(equal + 1));
-        if (name.empty() || name.find_first_of(L"[]/,\r\n") != View::npos
+        if (name.empty() || name.find_first_of(U"[]/,\r\n") != View::npos
             || Parser::FindStyle(name)) return false;
-        for (auto reserved : {L"^", L"!^", L"!", L"Trigger", L"Tag", L"Remark", L"ICon"}) {
-            if (StringViewIEqu(name, reserved)) return false;
+        for (auto reserved : {U"^", U"!^", U"!", U"Trigger", U"Tag", U"Remark", U"ICon"}) {
+            if (NeoStrFormats::NameEquals(name, reserved)) return false;
         }
 
         const auto it = Find(entries, name);
@@ -468,17 +479,17 @@ public:
 
         // Compile into a temporary so a bad replacement keeps the old definition.
         // Only opening built-in styles are reversible. No callbacks or recursion.
-        Definition next{std::wstring(name), {}};
+        Definition next{std::u32string(name), {}};
         while (!text.empty()) {
-            if (!text.starts_with(L'[')) return false;
+            if (!text.starts_with(U'[')) return false;
             const auto end = Command::FindEnd(text);
             if (end == View::npos) return false;
             const auto body = text.substr(1, end - 1);
-            if (body.find(L'[') != View::npos) return false;
+            if (body.find(U'[') != View::npos) return false;
             const Command cmd(body);
             const auto* rule = Parser::FindStyle(cmd.name);
             if (cmd.closing || !rule) return false;
-            next.steps.push_back({rule, std::wstring(cmd.param)});
+            next.steps.push_back({rule, std::u32string(cmd.param)});
             text = Command::Trim(text.substr(end + 1));
         }
         if (it == entries.end()) entries.push_back(std::move(next));

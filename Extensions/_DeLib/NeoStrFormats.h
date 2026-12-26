@@ -2,14 +2,24 @@
 
 #include "NeoStrDefinitions.h"
 #include "NeoStrLayout.h"
-#include "StringUtilities.h"
 #include <string>
 #include <string_view>
 #include <vector>
 
 // Only parsed runs and display defaults survive a parse.
 struct NeoStrFormats {
-    using ControlParams = std::vector<std::wstring_view>;
+    using ControlParams = std::vector<std::u32string_view>;
+    // Escapes and inline icons can occupy several raw code points.
+    struct SourceSpan { size_t begin, end; };
+    std::vector<SourceSpan> source;
+
+    static constexpr bool NameEquals(std::u32string_view a, std::u32string_view b) {
+        if (a.size() != b.size()) return false;
+        const auto fold = [](char32_t ch) { return ch >= U'A' && ch <= U'Z' ? ch + 32 : ch; };
+        for (size_t i = 0; i < a.size(); ++i) if (fold(a[i]) != fold(b[i])) return false;
+        return true;
+    }
+
     bool bShake = false;
 
     enum class ShakeType {
@@ -30,10 +40,10 @@ struct NeoStrFormats {
         double charOffset = 1.0 / 6.0;
     };
 
-    static ShakeType GetShakeTypeByName(std::wstring_view name) {
-        if (StringViewIEqu(name, L"X")) return ShakeType::ShakeType_X;
-        if (StringViewIEqu(name, L"Y")) return ShakeType::ShakeType_Y;
-        if (StringViewIEqu(name, L"Random") || StringViewIEqu(name, L"R"))
+    static ShakeType GetShakeTypeByName(std::u32string_view name) {
+        if (NameEquals(name, U"X")) return ShakeType::ShakeType_X;
+        if (NameEquals(name, U"Y")) return ShakeType::ShakeType_Y;
+        if (NameEquals(name, U"Random") || NameEquals(name, U"R"))
             return ShakeType::ShakeType_Random;
         return ShakeType::ShakeType_None;
     }
@@ -49,8 +59,8 @@ struct NeoStrFormats {
         // updated during parsing
         // ------
         size_t triggerLength = 0;
-        std::wstring triggerName;
-        std::wstring content;
+        std::u32string triggerName;
+        std::u32string content;
 
         // ------
         // updated during rendering
@@ -59,11 +69,11 @@ struct NeoStrFormats {
         CharPos* pCharPosArr = nullptr;
 
         FormatTrigger(size_t start, size_t startWithNewLine,
-            const std::wstring& trigger) :FormatBasic{ start, startWithNewLine } {
+            const std::u32string& trigger) :FormatBasic{ start, startWithNewLine } {
             this->triggerName = trigger;
         }
         FormatTrigger(size_t start, size_t startWithNewLine,
-            const std::wstring& trigger, const std::wstring& content)
+            const std::u32string& trigger, const std::u32string& content)
         :FormatTrigger{ start, startWithNewLine,trigger } {
             this->content = content;
         }
@@ -77,8 +87,8 @@ struct NeoStrFormats {
         // updated during parsing
         // ------
         size_t rawStart;
-        std::wstring callbackName;
-        std::vector<std::wstring> callbackParams;
+        std::u32string callbackName;
+        std::vector<std::u32string> callbackParams;
 
         FormatTag(size_t start, size_t startWithNewLine,
             size_t rawStart, const ControlParams& controlParams) :FormatBasic{ start, startWithNewLine } {
@@ -104,7 +114,7 @@ struct NeoStrFormats {
 
         // remark length
         size_t baseLength = 0;
-        std::wstring remark;
+        std::u32string remark;
 
         // ------
         // updated during rendering
@@ -115,7 +125,7 @@ struct NeoStrFormats {
         size_t validLength = 0;
 
         FormatRemark(size_t start, size_t startWithNewLine,
-            size_t baseLength, const std::wstring& remark) :FormatBasic{ start, startWithNewLine } {
+            size_t baseLength, const std::u32string& remark) :FormatBasic{ start, startWithNewLine } {
             this->baseLength = baseLength;
             this->remark = remark;
         }

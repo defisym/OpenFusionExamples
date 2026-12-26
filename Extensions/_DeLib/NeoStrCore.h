@@ -53,8 +53,7 @@ class NeoStrCore : private NeoStrFormats {
     size_t pTextLen = 0;
     size_t previousFlag = -1;
 
-    wchar_t* pRawText = nullptr;
-    wchar_t* pText = nullptr;
+    std::u32string rawText, filteredText;
 
     std::vector<StrPos> strPos;
 
@@ -78,8 +77,8 @@ class NeoStrCore : private NeoStrFormats {
 
     long startY = 0;
 
-    std::wstring notAtStart = L"!%),.:;>?]}¢¨°·ˇˉ―‖’”…‰′″›℃∶、。〃〉》」』】〕〗〞︶︺︾﹀﹄﹚﹜﹞！＂％＇），．：；？］｀｜｝～￠";
-    std::wstring notAtEnd = L"$([{£¥·‘“〈《「『【〔〖〝﹙﹛﹝＄（．［｛￡￥";
+    std::u32string notAtStart = U"!%),.:;>?]}¢¨°·ˇˉ―‖’”…‰′″›℃∶、。〃〉》」』】〕〗〞︶︺︾﹀﹄﹚﹜﹞！＂％＇），．：；？］｀｜｝～￠";
+    std::u32string notAtEnd = U"$([{£¥·‘“〈《「『【〔〖〝﹙﹛﹝＄（．［｛￡￥";
 
     CharSize defaultCharSz;
 
@@ -87,7 +86,7 @@ class NeoStrCore : private NeoStrFormats {
     // format zone
     //------------
 public:
-    using ControlParams = std::vector<std::wstring_view>;
+    using ControlParams = std::vector<std::u32string_view>;
 
 private:
     using TriggerRect = std::pair<size_t, NeoStrRect>;
@@ -103,10 +102,10 @@ public:
             validIndex.clear();
 
             auto GetChar = [&] (size_t index) {
-                return pText[trigger.startWithNewLine + index];
+                return filteredText[trigger.startWithNewLine + index];
                 };
-            auto ChangeLine = [] (wchar_t curChar) {
-                return curChar == L'\r' || curChar == L'\n';
+            auto ChangeLine = [] (char32_t curChar) {
+                return curChar == U'\r' || curChar == U'\n';
                 };
 
             const auto available = pTextLen - static_cast<size_t>(trigger.pCharPosArr - pCharPosArr);
@@ -173,13 +172,13 @@ public:
         }
     }
 
-    inline size_t OverlapTrigger(int x, int y, const wchar_t* pTriggerName = nullptr) {
+    inline size_t OverlapTrigger(int x, int y, const char32_t* pTriggerName = nullptr) {
         const auto it = std::ranges::find_if(triggerRect, [&] (const TriggerRect& triggerRect) {
             const auto& [triggerIdx, rect] = triggerRect;
             const bool bInside = x > rect.left && x< rect.right
                 && y>rect.top && y < rect.bottom;
             const bool bNameMatch = pTriggerName != nullptr
-                ? StrEqu(pTriggerName, triggerFormat[triggerIdx].triggerName.c_str())
+                ? triggerFormat[triggerIdx].triggerName == pTriggerName
                 : true;
 
             return bInside && bNameMatch;
@@ -196,7 +195,7 @@ public:
     }
 
 private:
-    static inline bool CheckMatch(const wchar_t wChar, const std::wstring& data) {
+    static inline bool CheckMatch(const char32_t wChar, const std::u32string& data) {
         for (auto& wChartoCheck : data) {
             if (wChartoCheck == wChar) {
                 return true;
@@ -206,19 +205,19 @@ private:
         return false;
     }
 
-    inline bool NotAtStart(const wchar_t wChar) const {
+    inline bool NotAtStart(const char32_t wChar) const {
         return CheckMatch(wChar, notAtStart);
     }
 
-    inline bool NotAtEnd(const wchar_t wChar) const {
+    inline bool NotAtEnd(const char32_t wChar) const {
         return CheckMatch(wChar, notAtEnd);
     }
 
     // return the number of char should escape for new line
     // 0 if not new line
-    inline size_t IsNewLine(const wchar_t& cur, const wchar_t& next) const {
-        if (cur == L'\r' && next == L'\n') { return NEWLINE_CRLF; }
-        if (cur == L'\n') { return NEWLINE_LF; }
+    inline size_t IsNewLine(const char32_t& cur, const char32_t& next) const {
+        if (cur == U'\r' && next == U'\n') { return NEWLINE_CRLF; }
+        if (cur == U'\n') { return NEWLINE_LF; }
 
         return NEWLINE_NON;
     }
@@ -261,8 +260,6 @@ public:
     NeoStrCore& operator=(const NeoStrCore&) = delete;
 
     ~NeoStrCore() {
-        delete[] pRawText;
-        delete[] pText;
         delete[] pCharSizeArr;
         delete[] pCharPosArr;
     }
@@ -361,7 +358,7 @@ public:
         // An explicit style at offset zero can coalesce with the default run.
         // Re-evaluate relative colors and closing tags against the new base.
         if (hasColorCommands) {
-            GetFormat(pRawText, previousFlag, true);
+            GetFormat(rawText, previousFlag, true);
         } else {
             for (auto& run : colorFormat) run.color = color;
         }
@@ -392,13 +389,13 @@ private:
     struct TabContext {
         // settings
         int tabSize = 4;
-        wchar_t spaceChar = CHAR_SPACE;
+        char32_t spaceChar = CHAR_SPACE;
 
         // context
         int curWidth = 0;
         CharSize spaceCharSize = {};
 
-        inline void UpdateSpaceChar(wchar_t spaceChar) {
+        inline void UpdateSpaceChar(char32_t spaceChar) {
             this->spaceChar = spaceChar;
         }
 
@@ -444,75 +441,34 @@ public:
         return tabContext.spaceChar == CHAR_EMSPACE;
     }
 
-    inline const wchar_t* GetRawText() const {
-        return this->pRawText;
+    std::u32string_view GetRawText() const { return rawText; }
+    std::u32string_view GetText() const { return filteredText; }
+
+    // The end sentinel maps to the full raw length. A prefix ends immediately
+    // after its final character, before any trailing formatting commands.
+    size_t RawIndex(size_t filteredIndex) const {
+        if (filteredIndex == source.size()) return rawText.size();
+        return filteredIndex < source.size() ? source[filteredIndex].begin : std::u32string_view::npos;
+    }
+    size_t RawPrefixEnd(size_t count) const {
+        if (!count) return 0;
+        return count <= source.size() ? source[count - 1].end : std::u32string_view::npos;
     }
 
-    inline const wchar_t* GetText() const {
-        return this->pText;
-    }
-
-private:
-    bool TextValid(const wchar_t* str, size_t* length, bool allowEmpty = false) const {
-        *length = str ? wcslen(str) : 0;
-        return *length && (allowEmpty || words.NotEmpty(str));
-    }
-
-public:
-    bool DefineFormat(std::wstring_view expression) {
+    bool DefineFormat(std::u32string_view expression) {
         return formats.DefineFormat(expression);
     }
 
-    inline void GetFormat(const wchar_t* pStr
-        , const size_t flags = FORMAT_IGNORE_DEFAULTFLAG
-        , bool bForced = false      // force refresh
-        , const size_t operation = 0
-        , const size_t operationParam = 0) {
-        // ------------
-        // check validity & skip
-        // ------------
-
-        this->bTextValid = true;
-        this->bPreviousForced = bForced;
-        this->bFormatUpdated = false;
-
-        size_t pInputLen = 0;
-
-        if (!TextValid(pStr, &pInputLen)) {
-            this->bTextValid = false;
-
-            return;
-        }
-
-        if (operation != 0) {
-            bForced = true;
-        }
-
-        if (!bForced
-            && this->pRawText != nullptr && StrEqu(pStr, this->pRawText)
-            && flags == previousFlag && previousFormatRevision == formats.Revision()) {
-            return;
-        }
+    bool GetFormat(std::u32string_view text, size_t flags = FORMAT_IGNORE_DEFAULTFLAG,
+        bool bForced = false) {
+        bPreviousForced = bForced;
+        bFormatUpdated = bForced || flags != previousFlag || previousFormatRevision != formats.Revision()
+            || text != rawText;
+        if (!bFormatUpdated) return false;
 
         previousFlag = flags;
         previousFormatRevision = formats.Revision();
-        bFormatUpdated = true;
-
-        // won't copy if this->pRawText is input
-        if (this->pRawText != pStr) {
-            delete[] this->pRawText;
-            this->pRawText = nullptr;
-
-            this->pRawText = new wchar_t[pInputLen + 1];
-            // if valid, len = wcslen(pStr), copy directly without memset to '\0'
-            memcpy(pRawText, pStr, sizeof(wchar_t) * (pInputLen + 1));
-        }
-
-        delete[] this->pText;
-        this->pText = nullptr;
-
-        this->pText = new wchar_t[pInputLen + 1];
-        memset(pText, 0, sizeof(wchar_t) * (pInputLen + 1));
+        if (text.data() != rawText.data() || text.size() != rawText.size()) rawText.assign(text);
 
         delete[] pCharPosArr;
         pCharPosArr = nullptr;
@@ -522,9 +478,12 @@ public:
         NeoStrFormatParser parser(*this, initialFont, dwTextColor, dwDTFlags,
             [this](int points) { return GetFontSize(points); },
             [this](ControlParams& params) { return adapter.ResolveIcon(params); }, formats);
-        parser.Parse(pRawText, pInputLen, pText, flags, operation, operationParam);
+        parser.Parse(rawText, filteredText, flags);
         remarks.resize(remarkFormat.size());
-        bTextValid = TextValid(pText, &pTextLen, flags & FORMAT_IGNORE_AllowEmptyCharStringAfterFormatParsing);
+        pTextLen = filteredText.size();
+        bTextValid = pTextLen && ((flags & FORMAT_IGNORE_AllowEmptyCharStringAfterFormatParsing)
+            || words.NotEmpty(filteredText));
+        return true;
     }
 
 private:
@@ -638,13 +597,9 @@ public:
 
             // ignore all empty contents followed in the end of line
             auto EscapeEmpty = [&]() {
-                while (true) {
-                    auto curChar = (pText + pChar)[0];
-                    auto nextChar = (pText + pChar)[1];
-
-                    if (curChar == L'\0') {
-                        break;
-                    }
+                while (pChar < pTextLen) {
+                    auto curChar = filteredText[pChar];
+                    auto nextChar = filteredText[pChar + 1];
 
                     if (words.NotEmpty(curChar)) {
                         break;
@@ -660,8 +615,8 @@ public:
                 }
             };
 
-            while (true) {
-                auto pCurChar = pText + pChar;
+            while (pChar < pTextLen) {
+                auto pCurChar = filteredText.data() + pChar;
 
                 auto curChar = pCurChar[0];
                 auto nextChar = pCurChar[1];
@@ -769,7 +724,7 @@ public:
                     }
 
                     // punctuation
-                    auto pPreviousChar = pText + pChar - 1;
+                    auto pPreviousChar = filteredText.data() + pChar - 1;
                     auto PreviousChar = pPreviousChar[0];
 
                     auto previousCharSz = &pCharSizeArr[pChar - 1];
@@ -836,11 +791,7 @@ public:
 
                 pChar++;
 
-                if ((pText + pChar)[0] == L'\0') {
-                    break;
-                }
-
-                if (pChar > pTextLen) {
+                if (pChar >= pTextLen) {
                     break;
                 }
 
@@ -849,7 +800,7 @@ public:
 
             if (!skipLine) {
 #ifdef _DEBUG
-                std::wstring strLeft(pText + pChar);
+                std::u32string strLeft(filteredText.data() + pChar);
 #endif // _DEBUG
 
                 if (!bNewLineHandled) {
@@ -857,7 +808,7 @@ public:
                 }
 
 #ifdef _DEBUG
-                std::wstring strEscaped(pText + pChar);
+                std::u32string strEscaped(filteredText.data() + pChar);
 #endif // _DEBUG
 
                 auto end = (std::min)(pChar, pTextLen) - newLineChrCount;
@@ -880,7 +831,7 @@ public:
                     });
 
 #ifdef _DEBUG
-                std::wstring strLine(pText + pCharStart, end - pCharStart);
+                std::u32string strLine(filteredText.data() + pCharStart, end - pCharStart);
 #endif // _DEBUG
 
                 maxWidth = curWidth != 0
@@ -1019,7 +970,7 @@ public:
         // ------------
     private:
         // trigger custom tag callback when rendering
-        using TagCallback = std::function<void(const std::wstring&, const std::vector<std::wstring>&)>;
+        using TagCallback = std::function<void(const std::u32string&, const std::vector<std::u32string>&)>;
 
     public:
         // only index lager than this will be triggered
@@ -1034,17 +985,8 @@ public:
         inline bool UpdateTagCallbackIndex(const NeoStrCore* pNeoStr) {
             if (pNeoStr == nullptr) { return false; }
 
-            const auto rawTextLen = [&] ()->size_t {
-                const auto pRawText = pNeoStr->GetRawText();
-
-                if (pRawText == nullptr) { return 0; }
-
-                // index start from 0
-                const auto len = wcslen(pRawText) - 1;
-
-                return len;
-            }();
-
+            const auto length = pNeoStr->GetRawText().size();
+            const size_t rawTextLen = length ? length - 1 : 0;
             const bool bChanged = this->tagCallbackIndex != rawTextLen;
             this->tagCallbackIndex = rawTextLen;
 
@@ -1126,7 +1068,7 @@ private:
         // ------------
         for (auto& curStrPos : this->strPos) {
 #ifdef _DEBUG
-            std::wstring str(pText + curStrPos.start, curStrPos.length);
+            std::u32string str(filteredText.data() + curStrPos.start, curStrPos.length);
 #endif // _DEBUG
 
             CharSize* charSz = nullptr;
@@ -1149,7 +1091,7 @@ private:
                 }
 
                 // get char size
-                auto pCurChar = pText + offset;
+                auto pCurChar = filteredText.data() + offset;
                 charSz = &pCharSizeArr[offset];
 
                 // ---------
@@ -1275,7 +1217,7 @@ private:
             pRemarkNeoStr->SetArgb(colorItHandler.it->color);
             pRemarkNeoStr->SetBorderOffset(this->borderOffsetX, this->borderOffsetY);
 
-            pRemarkNeoStr->GetFormat(it.remark.c_str(),
+            pRemarkNeoStr->GetFormat(it.remark,
                 this->previousFlag | FORMAT_IGNORE_AllowEmptyCharStringAfterFormatParsing,
                 // if parent is forced, then child is forced (original, operation is not handled)
                 this->bPreviousForced);
@@ -1449,8 +1391,6 @@ public:
         if (pCharPosArr == nullptr) {
             return invalid;
         }
-
-        const size_t pTextLen = wcslen(pText);
 
         if (pTextLen == 0) {
             return invalid;

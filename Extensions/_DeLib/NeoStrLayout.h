@@ -19,7 +19,7 @@ namespace NeoStrAlign {
 // Only attributes changed by text commands. Device-specific font settings
 // stay with the renderer that supplied the initial style.
 struct NeoStrFontStyle {
-    std::wstring face;
+    std::u32string face;
     int height = 0;
     int weight = 400;
     bool italic = false;

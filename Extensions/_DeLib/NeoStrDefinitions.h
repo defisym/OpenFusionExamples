@@ -5,9 +5,9 @@
 // ------------
 // Char Defaults
 // ------------
-constexpr auto CHAR_SPACE = L' ';
-constexpr auto CHAR_EMSPACE = L'\x3000';
-constexpr auto CHAR_TAB = L'\t';
+constexpr auto CHAR_SPACE = U' ';
+constexpr auto CHAR_EMSPACE = U'\x3000';
+constexpr auto CHAR_TAB = U'\t';
 
 constexpr auto DEFAULT_EBORDER_OFFSET = 20;
 constexpr auto DEFAULT_FORMAT_RESERVE = 10;
@@ -15,7 +15,7 @@ constexpr auto DEFAULT_FORMAT_RESERVE = 10;
 constexpr auto DEFAULT_CHARACTER = CHAR_EMSPACE;
 constexpr auto EMPTY_CHAR = CHAR_SPACE;
 
-constexpr auto DEFAULT_PARAM = L" ";
+constexpr auto DEFAULT_PARAM = U" ";
 
 // ------------
 // New Line Char Count
