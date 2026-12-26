@@ -15,8 +15,18 @@ struct NeoStrFontInfoGDIPlus :public NeoStrFontInfo {
 };
 
 struct NeoStrFontCacheGDIPlus :public NeoStrFontCache {
+    // Keep the original Windows metrics by default. Each cache has one
+    // measurement policy so a font key cannot mix results from both engines.
+    enum class Measurement { GDI, GDIPlus };
+    const Measurement measurement;
+    NeoStrFontCacheGDIPlus(Measurement mode = Measurement::GDI) : measurement(mode) {}
+
     using LogFontHash = size_t;
-    using FontCache = std::map<LogFontHash, Font*>;
+    struct CachedFont {
+        std::unique_ptr<Font> font;
+        TEXTMETRIC metrics{};
+    };
+    using FontCache = std::map<LogFontHash, CachedFont>;
 
     using CharSizeCacheWithFont = std::map<LogFontHash, CharSizeCacheItem>;
 
@@ -33,17 +43,23 @@ struct NeoStrFontCacheGDIPlus :public NeoStrFontCache {
 
     bool HasFont(const NeoStrFontInfo& fontInfo) const override;
     NeoStrFont GetFont(const NeoStrFontInfo& fontInfo) const override;
-    CharSize GetCharSize(const wchar_t wChar, const NeoStrFontInfo& fontInfo) override;
+    CharSize GetCharSize(const char32_t wChar, const NeoStrFontInfo& fontInfo) override;
 
-    Font* GetFontPointer(const LOGFONT& logFont) const;
     Font* GetFontPointerWithCache(const LOGFONT& logFont) const;
-    CharSize GetCharSizeWithCache(const wchar_t wChar,
+    CharSize GetCharSizeWithCache(const char32_t wChar,
          const LOGFONT& logFont);
     const CharSizeCacheItem& GetCharSizeCacheItem(const LOGFONT& logFont);
 
+    static CharSize MeasureGDIPlus(char32_t ch, Font& font, CharSizeCacheItem& item);
     static int GetFontStyle(const LOGFONT& logFont);
-    static CharSize GetCharSizeRaw(const wchar_t wChar, const HDC hdc);
+    static CharSize GetCharSizeRaw(const char32_t wChar, const HDC hdc);
     static size_t LogFontHasher(const LOGFONT& logFont);
+
+private:
+    std::vector<std::filesystem::path> privateFiles;
+    std::vector<std::pair<HANDLE, std::vector<char>>> memoryFonts;
+    const CachedFont& Resolve(const LOGFONT& logFont) const;
+    bool Register(const std::filesystem::path& path, const char* data, size_t size);
 };
 
 struct CharSizeCacheItem {
@@ -52,6 +68,9 @@ struct CharSizeCacheItem {
     HFONT hFont = nullptr;
     TEXTMETRIC tm = { 0 };
 
+    // GDI+ needs a graphics context, but no screen DC or GDI font.
+    std::unique_ptr<Bitmap> measureBitmap;
+    std::unique_ptr<Graphics> measureGraphics;
     NeoStrFontCache::CharSizeCache cache;
 
     CharSizeCacheItem() {};
@@ -68,7 +87,9 @@ struct CharSizeCacheItem {
         GetTextMetrics(hdc, &tm);
     }
 
+    explicit CharSizeCacheItem(const TEXTMETRIC& metrics);
     ~CharSizeCacheItem() {
+        if (!hdc) return;
         SelectObject(hdc, hOldObj);
         ReleaseDC(nullptr, hdc);
         DeleteObject(hFont);

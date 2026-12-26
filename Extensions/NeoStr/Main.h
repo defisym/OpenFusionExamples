@@ -67,7 +67,9 @@
 #define	ACT_ACTION_SCROLL_D			    32
 #define	ACT_ACTION_SCROLL_SSC		    33
 
-#define	ACT_LAST						34
+#define ACT_ACTION_DEFINEFORMAT         34
+
+#define	ACT_LAST						35
 
 // -------------------------------
 // DEFINITION OF EXPRESSIONS CODES
@@ -343,6 +345,7 @@ typedef struct tagRDATA
 	size_t currentTriggerIndex = 0;
 
 	std::wstring* pExpRet;
+	NeoStrFormatDefinitions* pFormats;
 
 } RUNDATA;
 typedef	RUNDATA	*			LPRDATA;

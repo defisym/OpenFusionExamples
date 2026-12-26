@@ -8,6 +8,8 @@
 
 // Common Include
 #include	"common.h"
+#include "NeoStrString.h"
+#include "NeoStrFontFiles.h"
 
 // Quick memo: content of the eventInformations arrays
 // ---------------------------------------------------
@@ -48,7 +50,7 @@ short actionsInfos[]=
 		IDMN_ACTION_S, M_ACTION_S, ACT_ACTION_S,	0, 2, PARAM_EXPRESSION, PARAM_EXPRESSION, M_WIDTH, M_HEIGHT,
 		IDMN_ACTION_R, M_ACTION_R, ACT_ACTION_R,	0, 1, PARAM_EXPRESSION, M_ANGLE,
 
-		IDMN_ACTION_EF, M_ACTION_EF, ACT_ACTION_EF,	0, 2, PARAM_EXPSTRING, PARAM_EXPSTRING, M_FONTNAME, M_KEY,
+		IDMN_ACTION_EF, M_ACTION_EF, ACT_ACTION_EF,	0, 2, PARAM_EXPSTRING, PARAM_EXPSTRING, M_FONT_SOURCE, M_KEY,
 
 		IDMN_ACTION_LA, M_ACTION_LA, ACT_ACTION_LA,	0, 1, PARAM_OBJECT, M_ACTIVE,
 		
@@ -83,6 +85,8 @@ short actionsInfos[]=
 
 		IDMN_ACTION_SCROLL_D, M_ACTION_SCROLL_D, ACT_ACTION_SCROLL_D, 0, 0,
 		IDMN_ACTION_SCROLL_SSC, M_ACTION_SCROLL_SSC, ACT_ACTION_SCROLL_SSC, 0, 2, PARAM_EXPRESSION, PARAM_EXPRESSION, M_SCROLLCOEFX, M_SCROLLCOEFY,
+
+		IDMN_ACTION_DEFINEFORMAT, M_ACTION_DEFINEFORMAT, ACT_ACTION_DEFINEFORMAT, 0, 1, PARAM_EXPSTRING, M_FORMAT_DEFINITION,
 
 		};
 
@@ -393,137 +397,40 @@ short WINAPI DLLExport Action_Rotate(LPRDATA rdPtr, long param1, long param2) {
 	return 0;
 }
 
-// https://docs.microsoft.com/zh-cn/windows/win32/gdi/font-installation-and-deletion
-// https://docs.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-addfontresourceexa
 short WINAPI DLLExport Action_EmbedFont(LPRDATA rdPtr, long param1, long param2) {
-	std::wstring FilePath = GetFullPathNameStr((LPCTSTR)CNC_GetStringParameter(rdPtr));
-	LPCTSTR Key = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+    const std::filesystem::path path = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+    const std::wstring key = (LPCTSTR)CNC_GetStringParameter(rdPtr);
+    if (path.empty()) return 0;
 
-	bool bFromMem = !StrEmpty(Key);	
-
-	std::unique_ptr<Encryption> pE = nullptr;
-	
-	if (bFromMem) {
-		pE = std::make_unique<Encryption>();		
-		pE->GenerateKey(Key);
-
-		pE->OpenFile(FilePath.c_str());
-		pE->Decrypt();
-	}
-
-    auto fontName = bFromMem
-        ? NeoStrFontCache::GetFontNamesFromMemory(reinterpret_cast<char*>(pE->GetOutputData()),
-                                                pE->GetOutputDataLength())
-        : NeoStrFontCache::GetFontNamesFromFile(FilePath.c_str());
-
-    // already embedded
-    if (rdPtr->pData->fontCache.FontEmbed(fontName)) {
-        return 0;
+    auto& cache = rdPtr->pData->fontCache;
+    const auto first = cache.embedFontList.size();
+    for (const auto& file : NeoStrFontFiles(path, !key.empty())) {
+        if (key.empty()) {
+            cache.EmbedFontFromFile(file);
+            continue;
+        }
+        Encryption font;
+        font.GenerateKey(key.c_str());
+        if (!font.OpenFile(file.c_str()) || !font.Decrypt()) continue;
+        cache.EmbedFontFromMemory(reinterpret_cast<const char*>(font.GetOutputData()), font.GetOutputDataLength());
     }
+    if (first == cache.embedFontList.size()) return 0;
 
-	struct GDIEmbedHelper {
-		HANDLE hMem = nullptr;
-		DWORD fontNum = 0;
-
-		DWORD flags = FR_PRIVATE;
-
-		bool EmbedFontFromMemory(PVOID pFileView, DWORD cjSizes){
-			hMem = AddFontMemResourceEx(pFileView, cjSizes, 0, &fontNum);
-			return hMem != nullptr;
-		}
-        bool RemoveFontFromMemory() const {
-			return RemoveFontMemResourceEx(hMem);
-		}
-
-		bool EmbedFontFromFile(LPCWSTR pName){
-			fontNum = AddFontResourceEx(pName, flags, 0) != 0;
-			return fontNum != 0;
-		}
-        bool RemoveFontFromFile(LPCWSTR pName) const {
-			return RemoveFontResourceEx(pName, flags, 0);
-		}
-	};
-
-	GDIEmbedHelper gdiEmbedHelper = {};
-
-	// GDI embed, compatible with Fusion built-in string under D3D9
-	// aka replace the old font embed object
-    auto bGDIEmbed = bFromMem
-        ? gdiEmbedHelper.EmbedFontFromMemory(pE->GetOutputData(),
-            pE->GetOutputDataLength())
-        : gdiEmbedHelper.EmbedFontFromFile(FilePath.c_str());
-
-	if (!bGDIEmbed) { return 0;	}
-
-	// NeoStr embed
-    auto bNeoStrEmbed = bFromMem
-        ? rdPtr->pData->fontCache.EmbedFontFromMemory((const char*)pE->GetOutputData(),
-            (size_t)pE->GetOutputDataLength())
-        : rdPtr->pData->fontCache.EmbedFontFromFile(FilePath);
-
-//#define _FONTEMBEDDEBUG
-#ifdef _FONTEMBEDDEBUG
-	MSGBOX((std::wstring)L"Embed " + FilePath +
-		(std::wstring)(bNeoStrEmbed ? L" Not OK" : L" OK"));
-
-    for (const auto& font : fc.embedFontList) {
-        OutputDebugStringW(L"NewFont\n");
-
-        OutputDebugStringW(L"FamilyNames\n");
-        for (const auto& it : font.FamilyNames) {
-            OutputDebugStringW(it.c_str());
-            OutputDebugStringW(L"\n");
-        }
-        OutputDebugStringW(L"SubFamilyNames\n");
-        for (const auto& it : font.SubFamilyNames) {
-            OutputDebugStringW(it.c_str());
-            OutputDebugStringW(L"\n");
-        }
-
-        OutputDebugStringW(L"FullNames\n");
-        for (const auto& it : font.FullNames) {
-            OutputDebugStringW(it.c_str());
-            OutputDebugStringW(L"\n");
-        }
-
-        OutputDebugStringW(L"PreferredFamilyNames\n");
-        for (const auto& it : font.PreferredFamilyNames) {
-            OutputDebugStringW(it.c_str());
-            OutputDebugStringW(L"\n");
-        }
-
-        OutputDebugStringW(L"PreferredSubFamilyNames\n");
-        for (const auto& it : font.PreferredSubFamilyNames) {
-            OutputDebugStringW(it.c_str());
-            OutputDebugStringW(L"\n");
-        }
-
-        OutputDebugStringW(L"\n");
-    }	
-#endif // _FONTEMBEDDEBUG
-
-	// rollback if NeoStr embed failed
-	if (!bNeoStrEmbed) {
-		auto bGDIRemove = bFromMem
-			? gdiEmbedHelper.RemoveFontFromMemory()
-			: gdiEmbedHelper.RemoveFontFromFile(FilePath.c_str());
-
-		return 0;
-	}
-
-	// embed success, add to embed list
-    rdPtr->pData->fontCache.AddEmbedFont(fontName);
-
-	//refresh objects
-	ObjectSelection Oc(rdPtr->rHo.hoAdRunHeader);
-	Oc.IterateObjectWithIdentifier(rdPtr, rdPtr->rHo.hoIdentifier, [fontName](LPRO pObject) {
-		LPRDATA pObj = (LPRDATA)pObject;
-        if (fontName.HasName(pObj->logFont.lfFaceName)) {
-            SetRunObjectFont(pObj, &pObj->logFont, nullptr);
-        }
-		});
-
-	return 0;
+    // Refresh each affected object once, including inline fonts and remarks.
+    auto imported = [&](const std::wstring& name) {
+        for (auto i = first; i < cache.embedFontList.size(); ++i)
+            if (cache.embedFontList[i].HasName(name)) return true;
+        return false;
+    };
+    ObjectSelection objects(rdPtr->rHo.hoAdRunHeader);
+    objects.IterateObjectWithIdentifier(rdPtr, rdPtr->rHo.hoIdentifier, [&](LPRO object) {
+        auto* text = reinterpret_cast<LPRDATA>(object);
+        if (text->pData != rdPtr->pData || text->bFontChanged) return;
+        text->bFontChanged = text->pNeoStr
+            ? text->pNeoStr->UsesFont([&](const auto& face) { return imported(utf32_to_wide(face)); })
+            : imported(text->logFont.lfFaceName);
+    });
+    return 0;
 }
 
 short WINAPI DLLExport Action_LinkActive(LPRDATA rdPtr, long param1, long param2) {
@@ -858,6 +765,14 @@ short WINAPI DLLExport Action_SetRenderOption_TagCallbackIndexManaged(LPRDATA rd
 }
 
 
+short WINAPI DLLExport Action_DefineFormat(LPRDATA rdPtr, long param1, long param2) {
+	const auto definition = reinterpret_cast<LPCWSTR>(CNC_GetStringParameter(rdPtr));
+	if (definition && rdPtr->pFormats->DefineFormat(to_utf32_string(definition))) {
+		ReDisplay(rdPtr);
+	}
+	return 0;
+}
+
 short WINAPI DLLExport Action_Format_NewFormat(LPRDATA rdPtr, long param1, long param2) {
 	LPCWSTR pStr = (LPCWSTR)CNC_GetStringParameter(rdPtr);
 
@@ -1013,40 +928,30 @@ long WINAPI DLLExport Expression_GetAngle(LPRDATA rdPtr, long param1) {
 
 long WINAPI DLLExport Expression_GetFontFamilyName(LPRDATA rdPtr, long param1) {
 	std::wstring filePath = (LPCTSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-	LPCTSTR Key = (LPCTSTR)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_STRING);
+	const std::wstring key = (LPCTSTR)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_STRING);
 
 	size_t pos = (size_t)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_INT);
 
-	bool bFromMem = !StrEmpty(Key);
-	Encryption* pE = nullptr;
-
-	if (bFromMem) {
-		pE = new Encryption;
-		pE->GenerateKey(Key);
-
-		pE->OpenFile(filePath.c_str());
-		pE->Decrypt();
-	}
-
-    auto fontName = bFromMem
-        ? NeoStrFontCache::GetFontNamesFromMemory(reinterpret_cast<char*>(pE->GetOutputData()),
-                                                pE->GetOutputDataLength())
-        : NeoStrFontCache::GetFontNamesFromFile(filePath.c_str());
-
-
-	delete pE;
-
-	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	try{
-		auto& name = fontName.FamilyNames.at(pos);
-		NewStr(*rdPtr->pExpRet, name);
-
-		return (long)rdPtr->pExpRet->c_str();
-
-	}catch(...) {
-		return (long)Empty_Str;
-	}
+    rdPtr->rHo.hoFlags |= HOF_STRING;
+    NeoStrFontCache::FontNames faces;
+    if (key.empty()) {
+        faces = NeoStrFontCache::GetFontNamesFromFile(filePath);
+    }
+    else {
+        Encryption font;
+        font.GenerateKey(key.c_str());
+        if (!font.OpenFile(filePath.c_str()) || !font.Decrypt()) return (long)Empty_Str;
+        faces = NeoStrFontCache::GetFontNamesFromMemory(
+            reinterpret_cast<const char*>(font.GetOutputData()), font.GetOutputDataLength());
+    }
+    for (const auto& face : faces) {
+        if (pos < face.FamilyNames.size()) {
+            NewStr(*rdPtr->pExpRet, face.FamilyNames[pos]);
+            return (long)rdPtr->pExpRet->c_str();
+        }
+        pos -= face.FamilyNames.size();
+    }
+    return (long)Empty_Str;
 }
 
 long WINAPI DLLExport Expression_GetCharX(LPRDATA rdPtr, long param1) {
@@ -1111,7 +1016,7 @@ long WINAPI DLLExport Expression_GetFilteredString(LPRDATA rdPtr, long param1) {
     NeoStr filter(rdPtr->logFont, 0, 0,
         &rdPtr->pData->ctx,
         &rdPtr->pData->fontCache,
-        &rdPtr->pData->iconData);
+        &rdPtr->pData->iconData, rdPtr->pFormats);
 
 	filter.GetFormat(pStr,
 		flags == static_cast<size_t>(-1)
@@ -1130,129 +1035,15 @@ long WINAPI DLLExport Expression_GetFilteredString(LPRDATA rdPtr, long param1) {
 long WINAPI DLLExport Expression_GetPaddingString(LPRDATA rdPtr, long param1) {
 	const LPCWSTR pStr = (LPCWSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
 
-	const auto len = wcslen(pStr);
-
-	if (len == 0) {
-		//Setting the HOF_STRING flag lets MMF know that you are a string.
-		rdPtr->rHo.hoFlags |= HOF_STRING;
-
-		//This returns a pointer to the string for MMF.
-		return (long)(Empty_Str);
-	}
-
-	*rdPtr->pExpRet = pStr;
-	const auto pStart = rdPtr->pExpRet->data();
-	
-	bool bInCommand = false;
-	size_t nestCount = 0;
-
-	//https://zh.wikipedia.org/wiki/%E8%99%9A%E7%BC%BA%E5%8F%B7
-	//const auto replaceChar = L'�';
-	const auto replaceChar = L'□';
-
-	for (size_t i = 0; i < len; i++) {
-		const auto pCur = pStart + i;
-
-		const auto curChar = pCur[0];
-		const auto nextChar = pCur[1];
-
-		// Escape
-		if (curChar == L'\\' && nextChar == L'[') {
-			i++;
-
-			continue;
-		}
-
-		// Parse Format
-		if (curChar == L'[') {
-			if (bInCommand) { nestCount++; }
-			else { bInCommand = true; }
-		}
-
-		if (bInCommand) {
-			pCur[0] = replaceChar;
-		}
-
-		if (bInCommand && curChar == L']') {
-			if (nestCount != 0) { nestCount--; }
-			else { bInCommand = false; }
-		}
-	}
-
-	//Setting the HOF_STRING flag lets MMF know that you are a string.
+	*rdPtr->pExpRet = NeoStrString::Padding(std::wstring_view(pStr));
 	rdPtr->rHo.hoFlags |= HOF_STRING;
-
-	//This returns a pointer to the string for MMF.
-	return (long)(rdPtr->pExpRet->c_str());
+	return (long)rdPtr->pExpRet->c_str();
 }
 
 long WINAPI DLLExport Expression_GetNonCommandOffset(LPRDATA rdPtr, long param1) {
-	const auto pStrSrc = (LPCWSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
-	size_t start = (size_t)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_LONG);
-
-	const auto srcLen = wcslen(pStrSrc);
-
-	auto GetNonCommandOffset = [] (LPCWSTR pSrc, size_t pSrcLen, size_t start)->size_t {
-		if (start >= pSrcLen) { return 0; }
-
-		const auto pStr = pSrc + start;
-		const auto len = wcslen(pStr);
-
-		if (len == 0) { return 0; }
-
-		const auto curChar = pStr[0];
-		const auto nextChar = pStr[1];
-
-		if (curChar == L'\\' && nextChar == L'[') {
-			return 1;
-		}
-
-		if (curChar == L'[') {
-			size_t end = 0;
-			size_t nestCount = 0;
-
-			while ((pStr + end)[0] != L']' || nestCount != 0) {
-				// protect for end
-				if (end == len) {
-					return len;
-				}
-
-				const auto pTest = pStr + end;
-
-				// handle nest format contorl for params
-				if ((pTest)[0] == L'\\' && (pTest + 1)[0] == L'[') {
-					end += 2;
-					continue;
-				}
-
-				if (end != 0 && (pTest)[0] == L'[') { nestCount++; }
-				if (nestCount != 0 && (pTest)[0] == L']') { nestCount--; }
-
-				end++;
-			}			
-
-			return end + 1;
-		}
-
-		// normal
-		return 0;
-	};
-
-	size_t totalOffset = 0;
-
-	for (;;) {
-		const auto curOffset = GetNonCommandOffset(pStrSrc, srcLen, start);
-		totalOffset += curOffset;
-
-		if (curOffset != 0) {
-			start += curOffset;
-		}
-		else {
-			break;
-		}
-	}
-	
-	return (long)totalOffset;
+	const LPCWSTR text = (LPCWSTR)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_STRING);
+	const size_t start = CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_LONG);
+	return (long)NeoStrString::NonCommandOffset(std::wstring_view(text), start);
 }
 
 long WINAPI DLLExport Expression_GetHashedString(LPRDATA rdPtr, long param1) {
@@ -1303,25 +1094,10 @@ long WINAPI DLLExport Expression_GetRawStringByFilteredStringLength(LPRDATA rdPt
     NeoStr filter(rdPtr->logFont, 0, 0,
         &rdPtr->pData->ctx,
         &rdPtr->pData->fontCache,
-		&rdPtr->pData->iconData);
+        &rdPtr->pData->iconData, rdPtr->pFormats);
 
-	try {		
-		filter.GetFormat(pStr
-			, flags == static_cast<size_t>(-1) ? rdPtr->filterFlags : flags
-			, true
-			, FORMAT_OPERATION_GetRawStringByFilteredStringLength
-			, filteredLength);		
-	}
-	catch ([[maybe_unused]] NeoStrFormatException& e) {
-		// not the flag we want, may hide other errors
-		if (e.GetFlag() != FORMAT_OPERATION_GetRawStringByFilteredStringLength) {
-			throw;
-		}
-
-		*rdPtr->pExpRet = filter.GetRawText() != nullptr
-			? filter.GetRawText()
-			: Default_Str;
-	}
+	filter.GetFormat(pStr, flags == static_cast<size_t>(-1) ? rdPtr->filterFlags : flags);
+	*rdPtr->pExpRet = filter.RawPrefix(filteredLength);
 
 	//Setting the HOF_STRING flag lets MMF know that you are a string.
 	rdPtr->rHo.hoFlags |= HOF_STRING;
@@ -1405,9 +1181,9 @@ long WINAPI DLLExport Expression_GetCurrentOverlapTriggerName(LPRDATA rdPtr, lon
 	rdPtr->rHo.hoFlags |= HOF_STRING;
 
 	//This returns a pointer to the string for MMF.
-	return (long)(rdPtr->currentTriggerIndex != static_cast<size_t>(-1)
-	? rdPtr->pNeoStr->GetCurrentTrigger(rdPtr->currentTriggerIndex).triggerName.c_str()
-	: Empty_Str);
+	if (rdPtr->currentTriggerIndex == static_cast<size_t>(-1)) return (long)Empty_Str;
+	*rdPtr->pExpRet = utf32_to_wide(rdPtr->pNeoStr->GetCurrentTrigger(rdPtr->currentTriggerIndex).triggerName);
+	return (long)rdPtr->pExpRet->c_str();
 }
 
 long WINAPI DLLExport Expression_GetCurrentOverlapTriggerContent(LPRDATA rdPtr, long param1) {
@@ -1415,9 +1191,9 @@ long WINAPI DLLExport Expression_GetCurrentOverlapTriggerContent(LPRDATA rdPtr, 
 	rdPtr->rHo.hoFlags |= HOF_STRING;
 
 	//This returns a pointer to the string for MMF.
-	return (long)(rdPtr->currentTriggerIndex != static_cast<size_t>(-1)
-	? rdPtr->pNeoStr->GetCurrentTrigger(rdPtr->currentTriggerIndex).content.c_str()
-	: Empty_Str);
+	if (rdPtr->currentTriggerIndex == static_cast<size_t>(-1)) return (long)Empty_Str;
+	*rdPtr->pExpRet = utf32_to_wide(rdPtr->pNeoStr->GetCurrentTrigger(rdPtr->currentTriggerIndex).content);
+	return (long)rdPtr->pExpRet->c_str();
 }
 
 // ----------------------------------------------------------
@@ -1490,6 +1266,8 @@ short (WINAPI * ActionJumps[])(LPRDATA rdPtr, long param1, long param2) =
 
 			Action_Scroll_Disable,
 			Action_Scroll_SetScrollCoef,
+
+			Action_DefineFormat,
 
 			0
 			};

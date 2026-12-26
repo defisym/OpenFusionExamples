@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.22)
+project(NeoStr LANGUAGES CXX)
+get_filename_component(EXT "../../.." ABSOLUTE)
+set(COMMON "${EXT}/_DeLib")
+set(MAIN "${EXT}/Android_Gradle/app/src/main")
+add_library(ofe_encryption SHARED IMPORTED)
+set_target_properties(ofe_encryption PROPERTIES IMPORTED_LOCATION "${ENCRYPTION_DIR}/libofe_encryption.so")
+add_library(ofe_neostr SHARED "${MAIN}/cpp/NeoStr/NeoStrJNI.cpp"
+    "${COMMON}/NeoStrRuntime.cpp" "${COMMON}/NeoStrGLES3.cpp")
+target_compile_features(ofe_neostr PRIVATE cxx_std_23)
+target_include_directories(ofe_neostr PRIVATE "${COMMON}" "${EXT}/_3rdLib" "${HB_SOURCE}/src")
+target_compile_options(ofe_neostr PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
+target_link_options(ofe_neostr PRIVATE -Wl,--no-undefined,-z,max-page-size=16384,--exclude-libs,ALL)
+target_link_libraries(ofe_neostr PRIVATE "${HB_BUILD}/libharfbuzz-gpu.a" "${HB_BUILD}/libharfbuzz.a"
+    ofe_encryption GLESv3 m)

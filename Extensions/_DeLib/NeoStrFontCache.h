@@ -1,6 +1,8 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
+#include <vector>
 
 #include "NeoStrContext.h"
 #include "NeoStrLayout.h"
@@ -10,7 +12,7 @@ using NeoStrFont = void*;
 struct NeoStrFontInfo {};
 
 struct NeoStrFontCache {
-    using CharSizeCache = std::map<wchar_t, CharSize>;
+    using CharSizeCache = std::map<char32_t, CharSize>;
     WordBreakHandler* pWordBreakCache = nullptr;
 
     enum class FontNameID :std::uint16_t {
@@ -64,13 +66,12 @@ struct NeoStrFontCache {
     virtual void Release();
     
     // read font names from file
-    static FontName GetFontNamesFromFile(const std::filesystem::path& filePath);
-    static FontName GetFontNamesFromMemory(const char* pData, const size_t sz);
+    static FontNames GetFontNamesFromFile(const std::filesystem::path& filePath);
+    static FontNames GetFontNamesFromMemory(const char* pData, const size_t sz);
 
     // return true if font names are added, do not call embed
     bool FontEmbed(const std::wstring& fontName) const;
     bool FontEmbed(const FontName& fontName) const;
-    void AddEmbedFont(const FontName& fontName);
 
     const FontName* GetEmbedFontName(const std::wstring& fontName) const;
 
@@ -79,5 +80,5 @@ struct NeoStrFontCache {
 
     virtual bool HasFont(const NeoStrFontInfo& fontInfo) const = 0;
     virtual NeoStrFont GetFont(const NeoStrFontInfo& fontInfo) const = 0;
-    virtual CharSize GetCharSize(const wchar_t wChar, const NeoStrFontInfo& fontInfo) = 0;
+    virtual CharSize GetCharSize(const char32_t wChar, const NeoStrFontInfo& fontInfo) = 0;
 };

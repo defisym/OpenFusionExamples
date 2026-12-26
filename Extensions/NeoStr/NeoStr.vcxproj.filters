@@ -61,6 +61,15 @@
     <ClCompile Include="..\_DeLib\NeoStrContextFreeType.cpp">
       <Filter>NeoStr\Backends</Filter>
     </ClCompile>
+    <ClCompile Include="..\_DeLib\NeoStrRendererGDIPlus.cpp">
+      <Filter>NeoStr\Backends</Filter>
+    </ClCompile>
+    <ClCompile Include="..\_DeLib\NeoStrD3D11Frame.cpp">
+      <Filter>NeoStr\Backends</Filter>
+    </ClCompile>
+    <ClCompile Include="..\_DeLib\NeoStrRendererHarfBuzz.cpp">
+      <Filter>NeoStr\Backends</Filter>
+    </ClCompile>
     <ClCompile Include="..\_DeLib\NeoStrFactory.cpp">
       <Filter>NeoStr</Filter>
     </ClCompile>
@@ -190,6 +199,39 @@
     <ClInclude Include="..\_DeLib\FormatByVector.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrFormats.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrFormatParser.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrRenderer.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrRendererGDIPlus.h">
+      <Filter>NeoStr\Backends</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrAdapter.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrAdapterFusion.h">
+      <Filter>NeoStr\Backends</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrCore.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrHarfBuzzBatch.h">
+      <Filter>NeoStr\Backends</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrD3D11Frame.h">
+      <Filter>NeoStr\Backends</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrRendererHarfBuzz.h">
+      <Filter>NeoStr\Backends</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoStrFontFiles.h">
+      <Filter>NeoStr</Filter>
+    </ClInclude>
     <ClInclude Include="..\_DeLib\NeoStr.h">
       <Filter>NeoStr</Filter>
     </ClInclude>
@@ -242,5 +284,16 @@
     <CustomBuild Include="..\Help\ExtSdk.chm">
       <Filter>Information</Filter>
     </CustomBuild>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shader\NeoStrFragment.hlsli">
+      <Filter>NeoStr\Backends</Filter>
+    </None>
+    <FxCompile Include="Shader\NeoStrVertex.hlsl">
+      <Filter>NeoStr\Backends</Filter>
+    </FxCompile>
+    <FxCompile Include="Shader\NeoStrPixel.hlsl">
+      <Filter>NeoStr\Backends</Filter>
+    </FxCompile>
   </ItemGroup>
 </Project>

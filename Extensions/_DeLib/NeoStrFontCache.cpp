@@ -1,4 +1,7 @@
 ﻿#include "NeoStrFontCache.h"
+#include <climits>
+#include <fstream>
+#include <span>
 
 bool NeoStrFontCache::FontName::NameIDValid(const std::uint16_t id) {
     do {
@@ -27,18 +30,15 @@ bool NeoStrFontCache::FontName::HasName(const std::wstring& fontName) const {
 }
 
 bool NeoStrFontCache::FontName::HasName(const FontName& fontName) const {
-    for (const auto& familyName : fontName.FamilyNames) {
-        if (std::ranges::contains(FamilyNames, familyName)) {
-            return true;
-        }
+    // Regular and bold often share the family name.
+    if (!FullNames.empty() && !fontName.FullNames.empty()) {
+        for (const auto& full : fontName.FullNames)
+            if (std::ranges::contains(FullNames, full)) return true;
+        return false;
     }
-    for (const auto& fullName : fontName.FullNames) {
-        if (std::ranges::contains(FullNames, fullName)) {
-            return true;
-        }
-    }
-
-    return false;
+    return FamilyNames == fontName.FamilyNames && SubFamilyNames == fontName.SubFamilyNames
+        && PreferredFamilyNames == fontName.PreferredFamilyNames
+        && PreferredSubFamilyNames == fontName.PreferredSubFamilyNames;
 }
 
 // Ref: https://learn.microsoft.com/typography/opentype/spec/name
@@ -86,202 +86,97 @@ void NeoStrFontCache::Alloc() {
 }
 
 void NeoStrFontCache::Release() {
+    embedFontList.clear();
     delete pWordBreakCache;
     pWordBreakCache = nullptr;
 }
 
-static constexpr std::uint16_t Swap16(std::uint16_t v) {
-    return (v >> 8) | (v << 8);
-}
+namespace {
+    using Bytes = std::span<const unsigned char>;
 
-static constexpr std::uint32_t Swap32(std::uint32_t v) {
-    return
-        ((v & 0x000000FF) << 24) |
-        ((v & 0x0000FF00) << 8) |
-        ((v & 0x00FF0000) >> 8) |
-        ((v & 0xFF000000) >> 24);
-}
-
-NeoStrFontCache::FontName NeoStrFontCache::GetFontNamesFromFile(const std::filesystem::path& filePath) {
-    FILE* fp = nullptr;
-
-    _wfopen_s(&fp, filePath.wstring().c_str(), L"rb");
-    if (fp == nullptr) { return FontName{}; }
-
-    fseek(fp, 0, SEEK_END);
-    const auto sz = ftell(fp);
-    rewind(fp);
-
-    auto pData = std::make_unique<char[]>(sz);
-    fread(pData.get(), sz, 1, fp);
-
-    fclose(fp);
-
-    return GetFontNamesFromMemory(pData.get(), sz);
-}
-
-NeoStrFontCache::FontName NeoStrFontCache::GetFontNamesFromMemory(const char* pData, const size_t sz) {
-    struct TT_OFFSET_TABLE {
-        std::uint16_t uMajorVersion;
-        std::uint16_t uMinorVersion;
-        std::uint16_t uNumOfTables;
-        std::uint16_t uSearchRange;
-        std::uint16_t uEntrySelector;
-        std::uint16_t uRangeShift;
-    };
-
-    struct TT_TABLE_DIRECTORY {
-        char szTag[4];			        //table name
-        std::uint32_t uCheckSum;		//Check sum
-        std::uint32_t uOffset;			//Offset from beginning of file
-        std::uint32_t uLength;			//length of the table in bytes
-    };
-
-    struct TT_NAME_TABLE_HEADER {
-       std::uint16_t uFSelector;		//format selector. Always 0
-       std::uint16_t uNRCount;			//Name Records count
-       std::uint16_t uStorageOffset;	//Offset for strings storage, from start of the table
-    };
-
-    struct TT_NAME_RECORD {
-       std::uint16_t uPlatformID;
-       std::uint16_t uEncodingID;
-       std::uint16_t uLanguageID;
-       std::uint16_t uNameID;
-       std::uint16_t uStringLength;
-       std::uint16_t uStringOffset;     //from start of storage area
-    };
-
-    struct MemoryReader {
-        MemoryReader(const char* data, const size_t size)
-            : m_data(data), m_size(size), m_pos(0) { }
-
-        bool Read(void* dst, const size_t sz) {
-            if (m_pos + sz > m_size) { return false; }
-            memcpy(dst, m_data + m_pos, sz);
-            m_pos += sz;
-
-            return true;
-        }
-
-        bool Seek(const size_t pos) {
-            if (pos > m_size) { return false; }
-            m_pos = pos;
-            
-            return true;
-        }
-
-        size_t Tell() const {
-            return m_pos;
-        }
-
-    private:
-        const char* m_data;
-        size_t m_size;
-        size_t m_pos;
-    };
-
-    auto fontName = FontName{};
-    auto reader = MemoryReader{ pData, sz };
-
-    TT_OFFSET_TABLE ttOffsetTable = {};
-    reader.Read(&ttOffsetTable, sizeof(TT_OFFSET_TABLE));
-
-    ttOffsetTable.uNumOfTables = Swap16(ttOffsetTable.uNumOfTables);
-    ttOffsetTable.uMajorVersion = Swap16(ttOffsetTable.uMajorVersion);
-    ttOffsetTable.uMinorVersion = Swap16(ttOffsetTable.uMinorVersion);
-
-    //check is this is a true type font and the version is 1.0
-    if (ttOffsetTable.uMajorVersion != 1 || ttOffsetTable.uMinorVersion != 0) {
-        return fontName;
+    std::uint16_t U16(Bytes data, size_t at) {
+        return (data[at] << 8) | data[at + 1];
     }
 
-    TT_TABLE_DIRECTORY tblDir = {};
-    bool bFound = false;
-
-    std::string szTag = {};
-
-    for (int i = 0; i < ttOffsetTable.uNumOfTables; i++) {
-        reader.Read(&tblDir, sizeof(TT_TABLE_DIRECTORY));
-        if (_stricmp(std::string(tblDir.szTag, 4).c_str(), "name") == 0) {
-            bFound = true;
-            tblDir.uLength = Swap32(tblDir.uLength);
-            tblDir.uOffset = Swap32(tblDir.uOffset);
-            break;
-        }
+    std::uint32_t U32(Bytes data, size_t at) {
+        return (std::uint32_t(U16(data, at)) << 16) | U16(data, at + 2);
     }
 
-    if (!bFound) { return fontName; }
+    // In a collection, offsets in the table directory still refer to the
+    // beginning of the entire file. String offsets refer to name storage.
+    Bytes NameTable(Bytes file, size_t offset) {
+        if (offset > file.size() || file.size() - offset < 12) return {};
+        const auto face = file.subspan(offset);
+        const auto type = U32(face, 0);
+        if (type != 0x00010000 && type != 0x4f54544f && type != 0x74727565) return {}; // TrueType, OTTO, true
+        const auto count = U16(face, 4);
+        if (count > (face.size() - 12) / 16) return {};
+        for (size_t i = 0; i < count; ++i) {
+            const auto record = face.subspan(12 + 16 * i, 16);
+            if (U32(record, 0) != 0x6e616d65) continue; // name
+            const auto start = U32(record, 8), length = U32(record, 12);
+            if (start > file.size() || length > file.size() - start) return {};
+            return file.subspan(start, length);
+        }
+        return {};
+    }
 
-    reader.Seek(tblDir.uOffset);
-
-    TT_NAME_TABLE_HEADER ttNTHeader = {};
-    reader.Read(&ttNTHeader, sizeof(TT_NAME_TABLE_HEADER));
-
-    ttNTHeader.uNRCount = Swap16(ttNTHeader.uNRCount);
-    ttNTHeader.uStorageOffset = Swap16(ttNTHeader.uStorageOffset);
-
-    TT_NAME_RECORD ttRecord = {};
-    for (int i = 0; i < ttNTHeader.uNRCount; i++) {
-        reader.Read(&ttRecord, sizeof(TT_NAME_RECORD));
-
-        ttRecord.uNameID = Swap16(ttRecord.uNameID);
-        if (!FontName::NameIDValid(ttRecord.uNameID)) { continue; }
-
-        ttRecord.uPlatformID = Swap16(ttRecord.uPlatformID);
-        ttRecord.uEncodingID = Swap16(ttRecord.uEncodingID);
-        ttRecord.uLanguageID = Swap16(ttRecord.uLanguageID);
-        ttRecord.uStringLength = Swap16(ttRecord.uStringLength);
-        ttRecord.uStringOffset = Swap16(ttRecord.uStringOffset);
-
-        auto nPos = reader.Tell();
-        reader.Seek(tblDir.uOffset + ttRecord.uStringOffset + ttNTHeader.uStorageOffset);
-
-        // bug fix: see the post by SimonSays to read more about it
-        auto sz = ttRecord.uStringLength + 1;
-        auto lpszNameBuf = new char[2 * sz];
-        memset(lpszNameBuf, 0, 2 * sz);
-
-        reader.Read(lpszNameBuf, ttRecord.uStringLength);
-
-        // 用 uint16_t 是因为 Linux 的 wchar_t 为4字节
-        // 而 TTF 文件中的信息是以2字节 wchar_t 记录的
-        if (ttRecord.uPlatformID == 3) {
-            // 将 pbuf 转换为固定2字节 wchar_t 的字符串指针
-            uint16_t* pwch = (uint16_t*)lpszNameBuf;
-
-            // 计算2字节 wchar_t 的字符个数（原因同上）
-            uint16_t cwch = ttRecord.uStringLength / sizeof(uint16_t);
-            uint16_t wSz = cwch + 1;
-
-            // 为与平台相关的目标 wchar_t 指针分配空间
-            wchar_t* pwstr = new wchar_t[wSz];
-            memset(pwstr, 0, wSz * sizeof(wchar_t));
-
-            // 将固定2字节的 wchar_t 转换字节序后
-            // 赋值给与平台相关的 wchar_t 字符数组
-            for (uint32_t iwch = 0; iwch < cwch; iwch++) {
-                pwstr[iwch] = Swap16(*pwch);
-                pwch++;
+    NeoStrFontCache::FontName ReadNames(Bytes table) {
+        using ID = NeoStrFontCache::FontNameID;
+        NeoStrFontCache::FontName result;
+        if (table.size() < 6 || U16(table, 0) > 1) return {};
+        const auto count = U16(table, 2), storage = U16(table, 4);
+        if (storage > table.size() || storage < 6u + 12u * count) return {};
+        // Preserve Windows ordering for the indexed family-name expression.
+        // Fall back to Unicode records for fonts without Windows names.
+        for (const int platform : {3, 0}) {
+            for (size_t i = 0; i < count; ++i) {
+                const auto record = table.subspan(6 + i * 12, 12);
+                const auto id = U16(record, 6);
+                if (U16(record, 0) != platform || !result.NameIDValid(id)) continue;
+                const auto length = U16(record, 8);
+                const size_t start = storage + U16(record, 10);
+                if (!length || length % 2 || start > table.size() || length > table.size() - start) continue;
+                std::wstring text;
+                text.reserve(length / 2);
+                for (size_t j = 0; j < length; j += 2) text += wchar_t(U16(table, start + j));
+                if (text.find(L'\0') != std::wstring::npos) continue;
+                switch (static_cast<ID>(id)) {
+                case ID::Family: result.FamilyNames.push_back(std::move(text)); break;
+                case ID::Subfamily: result.SubFamilyNames.push_back(std::move(text)); break;
+                case ID::FullName: result.FullNames.push_back(std::move(text)); break;
+                case ID::PreferredFamily: result.PreferredFamilyNames.push_back(std::move(text)); break;
+                case ID::PreferredSubfamily: result.PreferredSubFamilyNames.push_back(std::move(text)); break;
+                }
             }
-
-            const auto type = static_cast<FontNameID>(ttRecord.uNameID);
-            switch (type) {
-            case FontNameID::Family: fontName.FamilyNames.emplace_back(pwstr); break;
-            case FontNameID::Subfamily: fontName.SubFamilyNames.emplace_back(pwstr); break;
-            case FontNameID::FullName: fontName.FullNames.emplace_back(pwstr); break;
-            case FontNameID::PreferredFamily: fontName.PreferredFamilyNames.emplace_back(pwstr); break;
-            case FontNameID::PreferredSubfamily: fontName.PreferredSubFamilyNames.emplace_back(pwstr); break;
-            }
-
-            delete[] pwstr;
+            if (!result.FamilyNames.empty() || !result.PreferredFamilyNames.empty()) return result;
         }
-
-        delete[] lpszNameBuf;
-        reader.Seek(nPos);
+        return {};
     }
+}
 
-    return fontName;
+NeoStrFontCache::FontNames NeoStrFontCache::GetFontNamesFromFile(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const std::streamoff length = file.tellg();
+    if (length < 12 || length > INT_MAX) return {};
+    auto data = std::make_unique_for_overwrite<char[]>(size_t(length));
+    if (!file.seekg(0).read(data.get(), length)) return {};
+    return GetFontNamesFromMemory(data.get(), size_t(length));
+}
+
+NeoStrFontCache::FontNames NeoStrFontCache::GetFontNamesFromMemory(const char* data, size_t size) {
+    if (!data || size < 12) return {};
+    const Bytes file(reinterpret_cast<const unsigned char*>(data), size);
+    const bool collection = U32(file, 0) == 0x74746366; // ttcf
+    const auto count = collection ? U32(file, 8) : 1u;
+    if (collection && (count > (size - 12) / 4 || count > 65535)) return {};
+    FontNames faces;
+    for (size_t i = 0; i < count; ++i) {
+        auto names = ReadNames(NameTable(file, collection ? U32(file, 12 + 4 * i) : 0));
+        if (!names.FamilyNames.empty() || !names.PreferredFamilyNames.empty())
+            faces.push_back(std::move(names));
+    }
+    return faces;
 }
 
 bool NeoStrFontCache::FontEmbed(const std::wstring& fontName) const {
@@ -298,10 +193,6 @@ bool NeoStrFontCache::FontEmbed(const FontName& fontName) const {
     }
 
     return false;
-}
-
-void NeoStrFontCache::AddEmbedFont(const FontName& fontName) {
-    embedFontList.push_back(fontName);
 }
 
 const NeoStrFontCache::FontName* NeoStrFontCache::GetEmbedFontName(const std::wstring& fontName) const {
