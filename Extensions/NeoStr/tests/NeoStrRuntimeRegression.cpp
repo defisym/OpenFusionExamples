@@ -5,6 +5,13 @@
 #include <cstring>
 #include <string>
 #include <cstdio>
+#include <vector>
+#define EGL_NO_PLATFORM_SPECIFIC_TYPES
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#ifdef NDEBUG
+#error Tests require assertions
+#endif
 
 static NeoStrString16 str(std::u16string_view value) {
     return {reinterpret_cast<const uint16_t*>(value.data()), uint32_t(value.size())};
@@ -13,7 +20,42 @@ struct Test {
     NeoStrInstance* object = nullptr;
     std::u16string output;
     int events[3]{};
-    NeoStrHost host{this, event, nullptr, nullptr, nullptr, string};
+    bool destroyOnEvent = false;
+    int submitted = 0, blits = 0, icons = 0;
+    GLuint glyphs = 0;
+    NeoStrHost host{this, event, nullptr, prepare, blit, string};
+
+    static uint32_t prepare(void* data, int32_t w, int32_t h) {
+        auto& t = *static_cast<Test*>(data);
+        ++t.submitted;
+        if (!t.glyphs) glGenTextures(1, &t.glyphs);
+        glBindTexture(GL_TEXTURE_2D, t.glyphs);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        return t.glyphs;
+    }
+    static void blit(void* data, int32_t id, int32_t, int32_t, int32_t w, int32_t h, int32_t) {
+        auto& t = *static_cast<Test*>(data);
+        if (id >= 0) {
+            assert(id == 32 && w == h && w > 0 && t.blits > t.icons);
+            ++t.icons;
+            return;
+        }
+        ++t.blits;
+        GLuint fbo = 0;
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.glyphs, 0);
+        assert(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
+        std::vector<uint8_t> pixels(size_t(w) * h * 4);
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        int covered = 0, edge = 0;
+        for (size_t i = 3; i < pixels.size(); i += 4) {
+            if (pixels[i]) ++covered;
+            if (pixels[i] && pixels[i] < 255) ++edge;
+        }
+        assert(covered > 30 && edge > 0 && glGetError() == GL_NO_ERROR);
+        glDeleteFramebuffers(1, &fbo);
+    }
     static void string(void* data, NeoStrString16 text) {
         auto& out = static_cast<Test*>(data)->output;
         out.resize(text.size);
@@ -22,6 +64,11 @@ struct Test {
     static void event(void* data, int32_t code) {
         auto& test = *static_cast<Test*>(data);
         ++test.events[code];
+        if (test.destroyOnEvent) {
+            NeoStr_Destroy(test.object);
+            test.object = nullptr;
+            return;
+        }
         if (!code) {
             assert(test.call(NS_EXPRESSION,28)==1);
             test.call(NS_ACTION,19,7,32,1);
@@ -63,6 +110,31 @@ int main(int argc,char** argv) {
     assert(t.call(NS_EXPRESSION,28)==-1 && t.call(NS_EXPRESSION,38)==-1);
     assert(t.call(NS_EXPRESSION,5)>30);
     assert(t.call(NS_EXPRESSION,17,1)==t.call(NS_EXPRESSION,17,2));
+    auto display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    assert(eglInitialize(display, nullptr, nullptr));
+    const EGLint attributes[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
+        EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
+    EGLConfig config{};
+    EGLint count = 0;
+    assert(eglChooseConfig(display, attributes, &config, 1, &count) && count);
+    const EGLint size[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
+    const EGLint version[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    auto surface = eglCreatePbufferSurface(display, config, size);
+    auto context = eglCreateContext(display, config, EGL_NO_CONTEXT, version);
+    assert(eglMakeCurrent(display, surface, surface, context));
+    assert(t.submitted == 0);
+    t.call(NS_DISPLAY,0);
+    t.call(NS_DISPLAY,0);
+    assert(t.submitted == 1 && t.blits == 2 && t.icons == 2);
+    t.call(NS_RELEASE,0);
+    t.call(NS_DISPLAY,1);
+    assert(t.submitted == 2 && t.blits == 3 && t.icons == 3);
+    t.call(NS_RELEASE,0);
+    glDeleteTextures(1, &t.glyphs);
+    assert(eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT));
+    eglDestroyContext(display, context);
+    eglDestroySurface(display, surface);
+    eglTerminate(display);
     const double x=t.call(NS_EXPRESSION,17,3);
     t.call(NS_ACTION,33,0.125,0);
     assert(t.call(NS_EXPRESSION,17,3)==x-97 && t.events[1]==1);
@@ -71,7 +143,33 @@ int main(int argc,char** argv) {
     t.call(NS_ACTION,29,1.25,0,0,u"{:.2f}");
     t.call(NS_EXPRESSION,37);
     assert(t.output==u"値 1.25");
-    NeoStr_Destroy(t.object);
+    // Rotated/scaled trigger coordinates are relative to the object hotspot.
+    t.call(NS_ACTION,32);
+    t.call(NS_ACTION,8,9,5,6);
+    t.call(NS_ACTION,9,2,3);
+    t.call(NS_ACTION,11,90);
+    t.call(NS_ACTION,1,0,0,0,u"[Trigger=go,\U00020000]AB[/Trigger]");
+    const auto px=t.call(NS_EXPRESSION,17,0)+3-5;
+    const auto py=t.call(NS_EXPRESSION,18,0)+3-6;
+    assert(t.call(NS_CONDITION,3,3*py,-2*px,0,u"go"));
+    t.call(NS_EXPRESSION,43);
+    assert(t.output==u"go");
+    t.call(NS_EXPRESSION,44);
+    assert(t.output==u"\U00020000");
+    assert(!t.call(NS_CONDITION,3,3*py,-2*px,0,u"wrong"));
+    t.call(NS_EXPRESSION,44);
+    assert(t.output.empty());
+    t.call(NS_SET_FONT,0,-35,700,7,u"test");
+    t.call(NS_SET_COLOR,0x102030);
+    assert(NeoStr_View(t.object,&v) && v.fontHeight==-35 && v.weight==700
+        && v.decoration==7 && v.rgb==0x102030);
+    t.call(NS_FACE,0);
+    assert(t.output==u"test");
+    // A generated Fusion event is allowed to destroy its own runtime object.
+    t.destroyOnEvent=true;
+    t.call(NS_ACTION,1,0,0,0,u"[Tag=name,ok]x");
+    t.call(NS_ACTION,23);
+    assert(!t.object && t.events[2]==1);
     t.object=NeoStr_Create(app,data,228,str(u"reuse"));
     NeoStr_DestroyApp(app);
     assert(t.call(NS_EXPRESSION,5)>0);

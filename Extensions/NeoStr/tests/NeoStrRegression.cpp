@@ -4,6 +4,36 @@
 #include <cstdio>
 #include <cstdlib>
 
+// Both mobile adapters decode the Win32 Unicode EDITDATA v1 payload.
+static_assert(KCX_CURRENT_VERSION == 1);
+static_assert(offsetof(EDITDATA, swidth) - sizeof(extHeader) == 0);
+static_assert(offsetof(EDITDATA, sheight) - sizeof(extHeader) == 2);
+static_assert(offsetof(EDITDATA, dwColor) - sizeof(extHeader) == 4);
+static_assert(offsetof(EDITDATA, dwAlignFlags) - sizeof(extHeader) == 8);
+static_assert(offsetof(EDITDATA, logFont) - sizeof(extHeader) == 12);
+static_assert(offsetof(EDITDATA, nRowSpace) - sizeof(extHeader) == 120);
+static_assert(offsetof(EDITDATA, nColSpace) - sizeof(extHeader) == 124);
+static_assert(offsetof(EDITDATA, bClip) - sizeof(extHeader) == 131);
+static_assert(offsetof(EDITDATA, borderOffsetX) - sizeof(extHeader) == 132);
+static_assert(offsetof(EDITDATA, borderOffsetY) - sizeof(extHeader) == 134);
+static_assert(offsetof(EDITDATA, bVerticalAlignOffset) - sizeof(extHeader) == 136);
+static_assert(offsetof(EDITDATA, hotSpotPos) - sizeof(extHeader) == 140);
+static_assert(offsetof(EDITDATA, hotSpotX) - sizeof(extHeader) == 144);
+static_assert(offsetof(EDITDATA, hotSpotY) - sizeof(extHeader) == 148);
+static_assert(offsetof(EDITDATA, iConOffsetX) - sizeof(extHeader) == 152);
+static_assert(offsetof(EDITDATA, iConOffsetY) - sizeof(extHeader) == 156);
+static_assert(offsetof(EDITDATA, iConScale) - sizeof(extHeader) == 160);
+static_assert(offsetof(EDITDATA, bIConResample) - sizeof(extHeader) == 164);
+static_assert(offsetof(EDITDATA, filterFlags) - sizeof(extHeader) == 168);
+static_assert(offsetof(EDITDATA, bIConGlobal) - sizeof(extHeader) == 172);
+static_assert(offsetof(EDITDATA, bIConForceUpdate) - sizeof(extHeader) == 173);
+static_assert(offsetof(EDITDATA, tabSize) - sizeof(extHeader) == 174);
+static_assert(offsetof(EDITDATA, bTabEM) - sizeof(extHeader) == 175);
+static_assert(offsetof(EDITDATA, remarkOffsetX) - sizeof(extHeader) == 176);
+static_assert(offsetof(EDITDATA, remarkOffsetY) - sizeof(extHeader) == 180);
+static_assert(offsetof(EDITDATA, bClipToObject) - sizeof(extHeader) == 184);
+static_assert(offsetof(EDITDATA, pText) - sizeof(extHeader) == 228);
+
 #define Check(condition) do { if (!(condition)) { \
     fprintf(stderr, "Check failed at line %d, %s\n", __LINE__, #condition); \
     std::exit(1); \
