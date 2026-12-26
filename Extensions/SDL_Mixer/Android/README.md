@@ -29,11 +29,10 @@ priority so explicit SDL hints/environment settings can override it. The older
 API-23 emulator image's default OpenSL ES fast-track path crashed its system
 mediaserver; the stock `android` path passed the same playback checks.
 
-The native mixer owns the Windows object's channel policy: exclusive replacement
+The unmodified Windows GlobalData owns the channel policy: exclusive replacement
 with optional crossfade, overlapping streams in a mixing channel, per-channel and
 master volume, panning/position/distance, AB loops and repeated-note score pitch.
-Paused outgoing exclusive streams are halted before replacement so they cannot
-remain indefinitely paused while waiting for a fade to finish. Both channel types
+Both channel types
 use Mixer X's **music-stream** API; they do not compete for SDL
 chunk-channel indices. Fusion instances acquire application data through the native
 `CRun.getStorage/addStorage` API (`SDLMixerStorage extends CExtStorage`, ID SMIX).
@@ -105,7 +104,7 @@ Actual playback checks exposed two upstream issues:
 - PCM WAV seeking aligns offsets to a whole second instead of a sample frame.
   `cpp/MixerXFixes.cmake` compiles an explicitly marked corrected source copy with
   that one-line alignment change. The original source tree remains untouched;
-  both the original archive and correction recipe accompany binary packages.
+  the pinned archive and correction recipe remain build inputs.
 
 On the API-23 x86_64 software emulator, Clang's automatically vectorized
 SoundTouch coefficient setup faulted when its allocation ended at a page boundary.
@@ -133,10 +132,9 @@ stb_vorbis; Android Clang does not need that definition.
 - Negative/oversized channel IDs and invalid memory ranges are rejected. Channels
   are bounded to 0..4095. Failed exclusive opens stop/fade the prior stream, as
   Windows does.
-- Two Windows condition mistakes are corrected here: All Channels Paused tests
-  all active streams (true when none are active); mixing-channel No Output tests
-  playing state and pause state separately. Stored channel effects/master volume
-  apply to newly opened streams. These intentional differences are regression tested.
+- Conditions 4 and 5 reproduce the Windows jump table, including its quirks.
+  Condition 4 negates any paused channel. Mixing condition 5 queries pause twice
+  and always reports true. Effects follow the original core's timing.
 - The master volume remains scoped to this extension's managed streams. It does
   not silently become an application-wide gain for other Mixer X clients.
 - File opening, decryption and cache loading are synchronous. SoundTouch pitch
@@ -160,18 +158,17 @@ python3 Extensions/_Script/SDL_Mixer.py \
 
 SDK discovery follows FTW (`ANDROID_HOME` / `ANDROID_SDK_ROOT`). The publisher emits
 `SDL_Mixer/ToInstall/Files/Data/Runtime/Android/SDL_Mixer.zip`. `--abi` selects a
-subset for development; omit it for release. The ZIP contains seven owned Java
-sources, the matching SDL Java bindings, five native libraries per ABI, JNI/R8
-rules, dependency archives, correction/build recipes and license notices.
+subset for development; omit it for release. The ZIP contains the owned Java
+sources, matching SDL bindings, six libraries per ABI including libc++_shared,
+JNI/R8 rules and license notices. Source archives stay in the build cache.
 It checks ELF machines, dynamic dependency closure and 64-bit 16 KB ELF alignment.
 NDK 32-bit libraries retain their supported 4 KB alignment. Failed publishing
 leaves the previous ZIP intact. Fusion runtime classes, manifests and Gradle
 application templates are not replaced.
 
-On Windows, `Extensions/_Script/SDL_Mixer_Android.bat` is the Android entry point.
-`Run_Only Unicode` invokes it after the existing Windows build. Set
-`/p:SDLMixerPackageAndroid=false` to build the Windows runtime alone. The existing
-`SDL_Mixer.bat` release-archive workflow is retained.
+For Android-only development use `Extensions/_Script/SDL_Mixer_Android.bat`.
+For a complete release see [Windows RunOnly](../ReadMe.md#mobile-release).
+The full build also prepares the editor, Windows DLLs and iOS runtime.
 
 For the repository's development Gradle application, prepare sources first:
 
@@ -190,7 +187,7 @@ python3 Extensions/SDL_Mixer/Android/build_android.py --host \
 python3 Extensions/Android_Gradle/tests/sdl_mixer/run.py \
   --build /path/to/builds/host --sdl-source /path/to/source-cache/SDL2-5d249570393f7a37e037abf22cd6012a4cc56a71 \
   --android-jar /path/to/android.jar
-python3 Extensions/Android_Gradle/tests/sdl_mixer/compile_android.py --android-jar /path/to/android.jar
+python3 Extensions/Android_Gradle/tests/sdl_mixer/compile_android.py --android-jar /path/to/android.jar --crypto-library-dir /path/to/builds/host/lib
 python3 Extensions/Android_Gradle/tests/object_helpers/run.py
 ```
 

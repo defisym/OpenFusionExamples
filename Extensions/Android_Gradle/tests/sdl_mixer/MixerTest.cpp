@@ -35,12 +35,12 @@ int main(int argc, char** argv) {
         check(mixer.liveVoices().size() == 2, "crossfade retains outgoing stream");
         SDL_Delay(180); mixer.update(); check(mixer.liveVoices().size() == 1, "crossfade cleanup");
         check(mixer.channelName(0) == "new", "exclusive replacement");
-        mixer.action(4,0,true); mixer.update(); check(mixer.condition(4,0,true), "all paused");
+        mixer.action(4,0,true); mixer.update(); check(!mixer.condition(4,0,true), "Windows condition 4 negates any paused channel");
         auto position = mixer.number(2,0,true); SDL_Delay(40);
         check(mixer.number(2,0,true) == position, "user pause preserves playhead");
         OFEAudio_SetSuspended(second,1); OFEAudio_SetSuspended(second,0);
         check(mixer.condition(3,0,true), "app resume preserves user pause");
-        mixer.play("resume replacement",argv[1],0,true,0,100);mixer.update();
+        mixer.play("resume replacement",argv[1],0,true,0,-1);mixer.update();
         check(mixer.liveVoices().size()==1, "paused outgoing stream reclaimed on replacement");
         mixer.action(5,0,true); mixer.action(6,0,true,.4); check(mixer.number(2,0,true) >= .35, "stream seek");
         mixer.action(8,0,true,.05,.1); SDL_Delay(140); mixer.update(); check(mixer.number(2,0,true) < .15, "AB loop");
@@ -56,17 +56,18 @@ int main(int argc, char** argv) {
         check(mixer.memoryName("gone","bank",0,size).empty(), "unreferenced binary release");
         mixer.play("partial",argv[1],4,false,0,-1); mixer.action(4,4,false);
         mixer.play("partial",argv[1],4,false,0,-1);
-        check(!mixer.condition(5,4,false), "mixed paused and audible voices still have output");
+        check(mixer.condition(5,4,false), "Windows condition 5 uses MixingChannelPaused twice");
         mixer.action(3,4,false,-1); mixer.update();
         mixer.action(13,0,true,100);
         mixer.action(2,1,false,0); mixer.play("tone",argv[1],1,false,0,-1);
         mixer.action(9,2,false,1,0,"{0,12}"); mixer.action(14,2,false,255,0);
         check(mixer.number(10,2,false)==255 && mixer.number(11,2,false)==0, "panning ACE order");
         mixer.play("tone",argv[1],2,false,0,-1);
+        mixer.action(14,2,false,255,0); // Windows applies panning to already playing streams.
         SDL_Delay(200); left=right=crossings=0; SDL_Delay(300);
-        check(left.load()>0 && right.load()<left.load()/20, "panning applied to new stream");
+        check(left.load()>0 && right.load()<left.load()/20, "panning applied to active stream");
         check(crossings.load()>190 && crossings.load()<400, "SoundTouch octave pitch through real mixer");
-        check(!mixer.condition(4,0,true) && !mixer.condition(5,2,false), "aggregate pause and mixing output conditions");
+        check(mixer.condition(4,0,true) && mixer.condition(5,2,false), "Windows aggregate pause and mixing output conditions");
         mixer.action(7,0,true,-1); mixer.update(); check(mixer.liveVoices().empty(), "all voices released");
     }
     Mix_SetPostMix(nullptr,nullptr); OFEAudio_Release(second);

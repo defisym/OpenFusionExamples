@@ -50,3 +50,39 @@ jobs:
         run: |
           python Extensions/Android_Gradle/tests/sdl_mixer/ci.py android
 
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile packaged Fusion adapter and link device and simulator probes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.0.1.app
+          python Extensions/iOS/SDL_Mixer/tests/verify.py
+  playback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36'
+      - name: Exercise real JNI calls and Mixer X with SDL dummy audio
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          port=Extensions/SDL_Mixer/Android
+          python "$port/build_android.py" --host --jobs 4
+          python Extensions/Android_Gradle/tests/sdl_mixer/run.py --build "$port/out/build/host" --sdl-source "$port"/out/sources/SDL2-*/. --android-jar "$ANDROID_HOME/platforms/android-36/android.jar"
