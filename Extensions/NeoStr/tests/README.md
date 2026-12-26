@@ -168,11 +168,19 @@ clears color attachment 0, draws premultiplied text and restores host state.
 Composite icons in the platform adapter afterwards. Call `Release()` while
 the context is current or `ContextLost()` after it disappears.
 
+When the host lends a 2D texture directly, call `SubmitToTexture(batch, id,
+premultiplied)` with a level-zero RGBA target matching the frame. The sink
+restores the draw framebuffer and leaves the read framebuffer alone. A
+premultiplied texture receives glyphs directly. Straight-alpha output uses
+one reusable RGBA8 intermediate texture (four bytes per pixel) and a GPU
+pass that divides by the final alpha after blending. Neither path reads
+pixels back to the CPU.
+
 Build `tests/NeoStrGLES3Regression.cpp` and `../_DeLib/NeoStrGLES3.cpp`
 with the same C++ and include settings as the OpenType test. Link HarfBuzz
 GPU, HarfBuzz, EGL and GLES 3. Pass a Noto Sans JP font file as the first
 argument. The standalone EGL test checks translucent edges, inherited GL
-state, repeat draws, release and recreation, and an empty reveal. It does
+state, both alpha modes, repeat draws, release and recreation, and an empty reveal. It does
 not require a Fusion mobile runtime.
 
 ## Optional Windows GPU backend

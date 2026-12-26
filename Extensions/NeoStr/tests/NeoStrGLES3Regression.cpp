@@ -16,6 +16,7 @@ struct Surface : NeoStrAdapter, NeoStrFrameSink<NeoStrHarfBuzzBatch> {
     GLuint texture = 0, fbo = 0;
     int width = 0, height = 0;
     bool changed = false;
+    bool direct = false, premultiplied = true;
     std::uint32_t ResolveIcon(ControlParams&) override { return 0; }
     void DrawIcon(std::uint32_t, int, int, int, bool) override {}
     void Finish() override {}
@@ -45,10 +46,15 @@ struct Surface : NeoStrAdapter, NeoStrFrameSink<NeoStrHarfBuzzBatch> {
         glScissor(0, 0, 1, 1);
         glColorMask(GL_FALSE, GL_FALSE, GL_TRUE, GL_FALSE);
         glPixelStorei(GL_UNPACK_SKIP_ROWS, 3);
-        if (!gl.Submit(frame)) {
+        if (direct) glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        if (!(direct ? gl.SubmitToTexture(frame, texture, premultiplied) : gl.Submit(frame))) {
             std::fprintf(stderr, "%s\n", gl.Error().c_str());
             return false;
         }
+        GLint read = 0, draw = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+        Check(GLuint(read) == fbo && GLuint(draw) == (direct ? 0 : fbo));
         GLint viewport[4]{}, unit = 0, skip = 0;
         GLboolean mask[4]{};
         glGetIntegerv(GL_VIEWPORT, viewport);
@@ -68,7 +74,8 @@ struct Surface : NeoStrAdapter, NeoStrFrameSink<NeoStrHarfBuzzBatch> {
         int ink = 0, edges = 0, peak = 0;
         for (size_t i = 0; i < pixels.size(); i += 4) {
             int a = pixels[i + 3];
-            Check(pixels[i] == a && pixels[i + 1] == a && pixels[i + 2] == a);
+            const auto rgb = premultiplied || !a ? a : 255;
+            Check(pixels[i] == rgb && pixels[i + 1] == rgb && pixels[i + 2] == rgb);
             peak = (std::max)(peak, a);
             ink += a != 0;
             edges += a > 0 && a < alpha;
@@ -95,6 +102,10 @@ static void Run(const char* path) {
     const auto initial = surface.Ink(128);
     Check(initial > 500 && text.RenderPerChar(&rect, options) && !surface.changed);
     Check(surface.Ink(128) == initial);
+    surface.direct = true;
+    Check(text.RenderPerChar(&rect, options) && surface.Ink(128) == initial);
+    surface.premultiplied = false;
+    Check(text.RenderPerChar(&rect, options) && surface.Ink(128) == initial);
     surface.gl.Release();
     Check(text.RenderPerChar(&rect, options) && surface.Ink(128) == initial);
     options.visibleRatio = 0;
@@ -106,10 +117,13 @@ static void Run(const char* path) {
     text.GetFormat(U"春夏秋冬花鳥風月東西南北天地人星空海山河空水火木金土日月");
     text.CalculateRange(&rect);
     Check(text.RenderPerChar(&rect, options) && surface.Ink(128) > initial);
+    surface.premultiplied = true;
+    Check(text.RenderPerChar(&rect, options) && surface.Ink(128) > initial);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     NeoStrHarfBuzzBatch empty;
     empty.Begin(8, 8);
     Check(!surface.gl.Submit(empty));
+    Check(!surface.gl.SubmitToTexture(empty, 0, true));
 }
 
 int main(int argc, char** argv) {

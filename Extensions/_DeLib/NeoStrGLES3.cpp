@@ -46,6 +46,23 @@ void main() {
 }
 )";
 
+    // A straight-alpha host multiplies by alpha while presenting. Resolve
+    // only after all overlapping glyphs have been composited source-over.
+    constexpr char resolveVertex[] = R"(
+void main() {
+    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(p * 2. - 1., 0., 1.);
+}
+)";
+    constexpr char resolveFragment[] = R"(
+uniform highp sampler2D sourceImage;
+out vec4 result;
+void main() {
+    vec4 p = texelFetch(sourceImage, ivec2(gl_FragCoord.xy), 0);
+    result = p.a > 0. ? vec4(p.rgb / p.a, p.a) : vec4(0.);
+}
+)";
+
     GLint Integer(GLenum name) {
         GLint value = 0;
         glGetIntegerv(name, &value);
@@ -118,27 +135,39 @@ NeoStrGLES3::~NeoStrGLES3() { Release(); }
 
 void NeoStrGLES3::ContextLost() {
     program = vao = buffer = texture = 0;
+    framebuffer = resolveProgram = intermediate = 0;
+    scratchWidth = scratchHeight = 0;
     curveWidth = 0;
 }
 
 void NeoStrGLES3::Release() {
+    if (framebuffer) glDeleteFramebuffers(1, &framebuffer);
+    if (intermediate) glDeleteTextures(1, &intermediate);
+    if (resolveProgram) glDeleteProgram(resolveProgram);
+    ReleaseGeometry();
+    ContextLost();
+}
+
+void NeoStrGLES3::ReleaseGeometry() {
     if (program) glDeleteProgram(program);
     if (vao) glDeleteVertexArrays(1, &vao);
     if (buffer) glDeleteBuffers(1, &buffer);
     if (texture) glDeleteTextures(1, &texture);
-    ContextLost();
+    program = vao = buffer = texture = 0;
+    curveWidth = 0;
 }
 
-unsigned NeoStrGLES3::Compile(unsigned stage) {
+unsigned NeoStrGLES3::Compile(unsigned stage, bool resolve) {
     const bool vs = stage == GL_VERTEX_SHADER;
     const auto kind = vs ? HB_GPU_SHADER_STAGE_VERTEX : HB_GPU_SHADER_STAGE_FRAGMENT;
-    const char* common = hb_gpu_shader_source(kind, HB_GPU_SHADER_LANG_GLSL);
-    const char* draw = hb_gpu_draw_shader_source(kind, HB_GPU_SHADER_LANG_GLSL);
+    const char* common = resolve ? "" : hb_gpu_shader_source(kind, HB_GPU_SHADER_LANG_GLSL);
+    const char* draw = resolve ? "" : hb_gpu_draw_shader_source(kind, HB_GPU_SHADER_LANG_GLSL);
     if (!common || (!vs && !draw)) {
         error = "HarfBuzz GLSL sources unavailable";
         return 0;
     }
-    const char* parts[] = {preamble, common, "\n", draw ? draw : "", vs ? vertex : fragment};
+    const char* source = resolve ? (vs ? resolveVertex : resolveFragment) : (vs ? vertex : fragment);
+    const char* parts[] = {preamble, common, "\n", draw ? draw : "", source};
     const GLuint shader = glCreateShader(stage);
     if (!shader) return 0;
     glShaderSource(shader, GLsizei(std::size(parts)), parts, nullptr);
@@ -153,24 +182,32 @@ unsigned NeoStrGLES3::Compile(unsigned stage) {
     return 0;
 }
 
-bool NeoStrGLES3::Initialize() {
-    program = glCreateProgram();
-    if (!program) return false;
+unsigned NeoStrGLES3::Link(bool resolve) {
+    const auto id = glCreateProgram();
+    if (!id) return 0;
     for (auto stage : {GL_VERTEX_SHADER, GL_FRAGMENT_SHADER}) {
-        const auto shader = Compile(stage);
-        if (!shader) return false;
-        glAttachShader(program, shader);
+        const auto shader = Compile(stage, resolve);
+        if (!shader) {
+            glDeleteProgram(id);
+            return 0;
+        }
+        glAttachShader(id, shader);
         glDeleteShader(shader);
     }
-    glLinkProgram(program);
+    glLinkProgram(id);
     GLint ok = 0;
-    glGetProgramiv(program, GL_LINK_STATUS, &ok);
-    if (!ok) {
-        char log[2048]{};
-        glGetProgramInfoLog(program, sizeof(log), nullptr, log);
-        error = log;
-        return false;
-    }
+    glGetProgramiv(id, GL_LINK_STATUS, &ok);
+    if (ok) return id;
+    char log[2048]{};
+    glGetProgramInfoLog(id, sizeof(log), nullptr, log);
+    error = log;
+    glDeleteProgram(id);
+    return 0;
+}
+
+bool NeoStrGLES3::Initialize() {
+    program = Link(false);
+    if (!program) return false;
     glUseProgram(program);
     sizeLocation = glGetUniformLocation(program, "viewport");
     widthLocation = glGetUniformLocation(program, "hb_gpu_atlas_width");
@@ -231,10 +268,14 @@ bool NeoStrGLES3::Submit(NeoStrHarfBuzzBatch& batch) {
         return false;
     }
     State restore;
+    return Draw(batch);
+}
+
+bool NeoStrGLES3::Draw(const NeoStrHarfBuzzBatch& batch) {
     const bool draw = !batch.vertices.empty();
     if (draw) {
         if (!program && !Initialize()) {
-            Release();
+            ReleaseGeometry();
             return false;
         }
         glUseProgram(program);
@@ -262,5 +303,59 @@ bool NeoStrGLES3::Submit(NeoStrHarfBuzzBatch& batch) {
     if (draw) glDrawArrays(GL_TRIANGLES, 0, GLsizei(batch.vertices.size()));
     if (glGetError() == GL_NO_ERROR) return true;
     error = "Could not draw into the current framebuffer";
+    return false;
+}
+
+bool NeoStrGLES3::SubmitToTexture(NeoStrHarfBuzzBatch& batch, unsigned target, bool premultiplied) {
+    error.clear();
+    if (!glIsTexture(target) || batch.width <= 0 || batch.height <= 0) {
+        error = "Expected a valid color texture and positive dimensions";
+        return false;
+    }
+    State restore;
+    if (!framebuffer) glGenFramebuffers(1, &framebuffer);
+    if (!framebuffer) return false;
+    struct Binding {
+        GLint previous = Integer(GL_DRAW_FRAMEBUFFER_BINDING);
+        ~Binding() {
+            // Do not retain a Fusion texture after its owner destroys it.
+            glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previous);
+        }
+    } binding;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+    auto attach = [&](GLuint id) {
+        glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, id, 0);
+        if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE
+            && glGetError() == GL_NO_ERROR) return true;
+        error = "Texture is not a complete color target";
+        return false;
+    };
+    if (premultiplied || batch.vertices.empty()) return attach(target) && Draw(batch);
+
+    if (!resolveProgram) resolveProgram = Link(true);
+    if (!resolveProgram) return false;
+    if (!intermediate) glGenTextures(1, &intermediate);
+    if (!intermediate) return false;
+    if (scratchWidth != batch.width || scratchHeight != batch.height) {
+        glBindTexture(GL_TEXTURE_2D, intermediate);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, batch.width, batch.height, 0,
+            GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        if (glGetError() != GL_NO_ERROR) {
+            error = "Could not allocate the straight-alpha conversion buffer";
+            return false;
+        }
+        scratchWidth = batch.width;
+        scratchHeight = batch.height;
+    }
+    if (!attach(intermediate) || !Draw(batch) || !attach(target)) return false;
+    glDisable(GL_BLEND);
+    glUseProgram(resolveProgram);
+    glBindTexture(GL_TEXTURE_2D, intermediate);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (glGetError() == GL_NO_ERROR) return true;
+    error = "Could not convert text to straight alpha";
     return false;
 }
