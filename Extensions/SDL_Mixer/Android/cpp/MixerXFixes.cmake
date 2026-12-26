@@ -1,3 +1,6 @@
+if(NOT DEFINED ofe_mixer_target)
+    set(ofe_mixer_target SDL2_mixer_ext)
+endif()
 # OFE's explicit, reproducible overlay for pinned Mixer X 72139aa.
 # The PCM WAV seek path aligns offsets to one second instead of one sample frame.
 # Keep the upstream checkout untouched and compile an identified corrected copy.
@@ -18,8 +21,8 @@ endif()
 if(NOT existing STREQUAL wav_code)
     file(WRITE "${corrected}" "${wav_code}")
 endif()
-get_target_property(mixer_sources SDL2_mixer_ext SOURCES)
-get_target_property(mixer_source_dir SDL2_mixer_ext SOURCE_DIR)
+get_target_property(mixer_sources ${ofe_mixer_target} SOURCES)
+get_target_property(mixer_source_dir ${ofe_mixer_target} SOURCE_DIR)
 file(TO_CMAKE_PATH "${wav_source}" wav_source)
 set(replaced_sources)
 set(replacements 0)
@@ -37,4 +40,4 @@ if(NOT replacements EQUAL 1)
     message(FATAL_ERROR "Expected one Mixer X WAV source, found ${replacements}")
 endif()
 set(mixer_sources "${replaced_sources}")
-set_property(TARGET SDL2_mixer_ext PROPERTY SOURCES "${mixer_sources}")
+set_property(TARGET ${ofe_mixer_target} PROPERTY SOURCES "${mixer_sources}")

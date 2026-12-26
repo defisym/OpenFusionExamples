@@ -15,6 +15,7 @@ def main():
     p.add_argument('--openssl',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--prepare-openssl',action='store_true')
+    p.add_argument('--handoff',type=Path)
     a=p.parse_args();root=Path(__file__).resolve().parent;extensions=root.parents[1];out=a.output.resolve()
     sys.path.insert(0,str(extensions/'_Script/Encryption'))
     sys.path.insert(0,str(root.parent/'Tools'))
@@ -53,6 +54,10 @@ def main():
         if final.exists():shutil.rmtree(final)
         pending.rename(final)
         if (a.openssl/'LICENSE.txt').is_file():shutil.copy2(a.openssl/'LICENSE.txt',out/'OpenSSL-LICENSE.txt')
+        if a.handoff:
+            shutil.copytree(final,a.handoff/final.name)
+            shutil.copy2(out/'OpenSSL-LICENSE.txt',a.handoff)
+            return
         from apple_artifacts import stage,REPO
         sources=['Extensions/_DeLib/Encryption/'+name for name in ('CAPI.h','CAPI.cpp','Core.h','KeyGen.h')]+['Extensions/_DeLib/FileAccess.h','Extensions/_DeLib/UnicodeConversion.h','Extensions/iOS/Encryption/build.py','Extensions/_Script/Encryption/prepare_openssl.py']
         licenses={'OpenSSL-LICENSE.txt':a.openssl/'LICENSE.txt'} if (a.openssl/'LICENSE.txt').is_file() else {}
