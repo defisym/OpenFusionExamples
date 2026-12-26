@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Single-entry Fini Android publisher. Fusion exports use default Gradle templates."""
-import argparse,hashlib,io,json,os,shutil,subprocess,tempfile,zipfile,sys,traceback
+"""Windows RunOnly and standalone development builds for Fini."""
+import argparse,hashlib,io,json,os,tempfile,zipfile,sys
 from pathlib import Path
 REPO=Path(__file__).resolve().parents[2]
 EXT=REPO/'Extensions';JAVA=EXT/'Android_Gradle/app/src/main/java'
@@ -89,35 +89,16 @@ def prepare_apple(fusion=None):
     return outputs
 
 
-def publish_release(outputs):
-    # Build the archive from this run's validated packages, before replacing installed files.
-    files = EXT / 'Fini/ToInstall/Files'
-    archive = EXT / 'Fini_Release.zip'
-    entries = {path for path in files.rglob('*') if path.is_file()}
-    entries.update(path for path in outputs if files in path.parents)
-    apple = files / 'Data/Runtime/iPhone'
-    pending = io.BytesIO()
-    with zipfile.ZipFile(pending, 'w', zipfile.ZIP_DEFLATED) as zipped:
-        for path in sorted(entries):
-            if path in (apple / 'Fini.ext', apple / 'Fini-iOS.zip') and path not in outputs:
-                continue
-
-            name = path.relative_to(files).as_posix()
-            if path in outputs:
-                zipped.writestr(name, outputs[path])
-            else:
-                zipped.write(path, name)
-
+def stage_development(outputs):
+    # Subset and manual handoff builds must never replace the RunOnly archive.
     for path, data in outputs.items():
         apple_artifacts.atomic_write(path, data)
-    apple_artifacts.atomic_write(archive, pending.getvalue())
-    print('Release archive:', archive)
 
 
 def sync_apple(fusion=None):
     outputs = prepare_apple(fusion)
     if outputs:
-        publish_release(outputs)
+        stage_development(outputs)
 
 
 def publish_android(abi_dirs, common_stages, licenses, fusion, project):
@@ -128,15 +109,14 @@ def publish_android(abi_dirs, common_stages, licenses, fusion, project):
         package(plugin, abi_dirs)
         runtime = encryption_runtime.publish(common_stages, licenses, Path(temp) / common.name)
 
-        outputs = prepare_apple(fusion)
-        outputs[destination] = plugin.read_bytes()
+        outputs = {destination: plugin.read_bytes()}
         outputs[common] = runtime.read_bytes()
         if fusion:
             outputs[fusion / 'Data/Runtime/Android/Fini.zip'] = outputs[destination]
         if project:
             encryption_runtime.install_once(runtime, project)
 
-        publish_release(outputs)
+        stage_development(outputs)
     print('Published:', destination, common)
 
 
@@ -147,8 +127,10 @@ def main():
     p.add_argument('--openssl-license',type=Path,help='OpenSSL distribution license if not stored under its prefix')
     p.add_argument('--cmake');p.add_argument('--ninja');p.add_argument('--abis',nargs='+',choices=ABIS,default=list(ABIS));p.add_argument('--fusion',type=Path)
     p.add_argument('--source-bundle',type=Path,help='Write a review source bundle; not an installable runtime')
+    p.add_argument('--editor', type=Path)
+    p.add_argument('--runtime', type=Path)
     p.add_argument('--run-only',action='store_true',help='Resolve all hosted components and publish the full release')
-    p.add_argument('--ios-only',action='store_true',help='Package pulled Mac artifacts and archive/install without Android tools or Xcode')
+    p.add_argument('--ios-only',action='store_true',help='Stage a legacy precompiled adapter without modifying the release ZIP')
     p.add_argument('--prepare-only',action='store_true',help='Discover/prepare SDK, NDK, CMake and Ninja without compiling or packaging')
     p.add_argument('--no-install-tools',action='store_true',help='Only use installed Android tools')
     p.add_argument('--build',type=Path,default=REPO/'work/fini-android');a=p.parse_args()
@@ -161,7 +143,9 @@ def main():
         if list(a.abis) != list(ABIS) or a.ios_only or a.prepare_only:
             raise ValueError('RunOnly requires both platforms and all release ABIs')
         from FiniRelease import release
-        release(fusion)
+        if not a.editor or not a.runtime:
+            raise ValueError('Use the Run_Only Unicode project target to build both MFX inputs')
+        release(fusion, a.editor, a.runtime)
         return
     if not fusion.is_dir():fusion=None
     if a.ios_only:

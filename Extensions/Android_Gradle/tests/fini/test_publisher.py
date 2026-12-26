@@ -107,18 +107,23 @@ class PublisherTest(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), b'previous')
             self.assertFalse(installed.with_name('libofe_encryption.so').exists())
 
-    def test_release_excludes_unverified_apple_packages(self):
+    def test_development_subset_preserves_complete_release(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             runtime = root / 'Fini/ToInstall/Files/Data/Runtime'
             (runtime / 'iPhone').mkdir(parents=True)
             stale = runtime / 'iPhone/Fini.ext'
             stale.write_bytes(b'old')
-            with patch.object(publisher, 'EXT', root):
-                publisher.publish_release({runtime / 'Android/Fini.zip': b'new'})
-            with zipfile.ZipFile(root / 'Fini_Release.zip') as archive:
-                self.assertEqual(archive.namelist(), ['Data/Runtime/Android/Fini.zip'])
-                self.assertEqual(archive.read('Data/Runtime/Android/Fini.zip'), b'new')
+            release = root/'Fini_Release.zip'
+            release.write_bytes(b'complete')
+            publisher.stage_development({runtime / 'Android/Fini.zip': b'new'})
+            self.assertEqual(release.read_bytes(), b'complete')
+            self.assertEqual((runtime/'Android/Fini.zip').read_bytes(), b'new')
             self.assertEqual(stale.read_bytes(), b'old')
+
+    def test_run_only_rejects_development_subset(self):
+        with patch.object(sys, 'argv', ['Fini.py', '--run-only', '--abis', 'x86']):
+            with self.assertRaisesRegex(ValueError, 'all release ABIs'):
+                publisher.main()
 
 if __name__=='__main__':unittest.main()

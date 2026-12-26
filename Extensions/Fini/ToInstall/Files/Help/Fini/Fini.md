@@ -1,5 +1,18 @@
 # Fini
 
+## Mobile export
+
+Android uses API 26 or later. After exporting, run the following from the Fusion
+installation folder to check and install the shared runtime once per Gradle project.
+
+```bat
+python Help/Fini/install_android_runtime.py --archive Data/Runtime/Android/OFEEncryption.zip --project C:\path\to\export
+```
+
+For iOS 17 or later, close Xcode and run `python3 configure_fini_export.py .`
+from the exported project folder before building. Select the app signing team.
+Use relative names for writable files in the app sandbox. Bundled assets are read-only.
+
 ## Description
 
 Fini, based on brofield's brilliant work simpleini, is a faster ini ext for fusion.

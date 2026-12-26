@@ -106,13 +106,17 @@ public class CRunFini extends CRunExtension {
     @Override public boolean createRunObject(CBinaryFile file,CCreateObjectInfo cob,int version) {
         cf25p=version>=2&&file.readByte()!=0; allowRVforCS=version>=2&&file.readByte()!=0; keep=version>=3&&file.readByte()!=0;
         state=FiniNative.create();
+        if (state == 0) return false;
         if (keep) {
             try (Saved previous = FrameData.get(rh).documents.remove(objectName())) {
                 if (previous != null) FiniNative.transfer(previous.handle, state);
+            } catch (RuntimeException | LinkageError error) {
+                FiniNative.destroy(state);
+                state = 0;
+                throw error;
             }
         }
-
-        return state != 0;
+        return true;
     }
 
     @Override

@@ -54,7 +54,13 @@ def mobile(android, apple, folder):
     runtime = folder / APPLE
     PackageExtension.extension_codec().write_extension('Fini', payload, runtime)
     client = folder / ANDROID
-    Fini.package(client, {abi: android/abi for abi in Fini.ABIS}, include_sources=False)
+    header = (Fini.EXT/'_3rdLib/simpleini/SimpleIni.h').read_bytes()
+    start = header.index(b'Copyright (c)', header.index(b'@section licence'))
+    licenses = {
+        'licenses/SimpleIni.txt': header[start:header.index(b'*/', start)],
+        'licenses/nlohmann-json.txt': (Fini.EXT/'_3rdLib/nlohmann/LICENSE.MIT').read_bytes(),
+    }
+    Fini.package(client, {abi: android/abi for abi in Fini.ABIS}, include_sources=False, licenses=licenses)
     shared = folder / COMMON
     shutil.copyfile(android/shared.name, shared)
     check_android(client.read_bytes(), 'Fini')
@@ -63,9 +69,9 @@ def mobile(android, apple, folder):
     return payload
 
 
-def release(fusion):
+def release(fusion, editor, runtime):
     cache = Path(os.environ.get('LOCALAPPDATA', Path.home()/'.cache'))/'OFE/native-artifacts'
-    for name in (ANDROID, APPLE):
+    for name in (*WINDOWS, ANDROID, APPLE):
         if not (fusion/name).parent.is_dir():
             raise ValueError('Missing Fusion runtime: ' + str((fusion/name).parent))
     android = NativeArtifacts.resolve('fini-android', cache)
@@ -73,8 +79,7 @@ def release(fusion):
     output = Fini.EXT/'Fini_Release.zip'
     with tempfile.TemporaryDirectory(dir=output.parent, prefix='fini-release-') as temp:
         stage = Path(temp)/'Files'
-        for name in WINDOWS:
-            source = FILES/name
+        for name, source in zip(WINDOWS, (editor, runtime)):
             if source.read_bytes()[:2] != b'MZ':
                 raise ValueError('Invalid Windows module: ' + name)
             (stage/name).parent.mkdir(parents=True, exist_ok=True)
@@ -85,6 +90,8 @@ def release(fusion):
                     target = stage/path.relative_to(FILES)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(path, target)
+        installer = stage/'Help/Fini/install_android_runtime.py'
+        shutil.copyfile(Fini.EXT/'Android_Gradle/cmake/Encryption/android_runtime.py', installer)
         payload = mobile(android, apple, stage)
         installed = fusion/COMMON
         if installed.exists() and installed.read_bytes() != (stage/COMMON).read_bytes():
@@ -102,9 +109,11 @@ def release(fusion):
                 raise ValueError('Corrupt Fini release ZIP')
             if PackageExtension.extension_codec().read_extension(archive.read(APPLE)) != payload:
                 raise ValueError('Fini.ext payload verification failed')
-        for name in (ANDROID, COMMON, APPLE):
+        for name in (*WINDOWS, ANDROID, COMMON, APPLE):
             data = (stage/name).read_bytes()
             for root in (FILES, fusion):
                 apple_artifacts.atomic_write(root/name, data)
+        for name in ('Help/Fini/install_android_runtime.py', 'Help/Fini/Fini.md'):
+            apple_artifacts.atomic_write(fusion/name, (stage/name).read_bytes())
         pending.replace(output)
     print('Verified Fini release:', output)
