@@ -79,6 +79,28 @@
       "label": "FFmpeg {version} Android arm64-v8a LGPL shared OpenSSL TLS SDK",
       "workflow": "ffmpeg-native-artifacts.yml",
       "version_file": "Extensions/_3rdLib/FFmpeg-build/FFmpegVersion.cmake"
+    },
+    "mixer-crypto": {
+      "host": "linux",
+      "inputs": [
+        "Extensions/SDL_Mixer/Android/build_crypto_sdk.py",
+        "Extensions/_3rdLib/Encrypt-build/EncryptVersion.cmake",
+        "Extensions/Android_Gradle/cmake/mixer_crypto.sh"
+      ],
+      "command": [
+        "bash",
+        "Extensions/Android_Gradle/cmake/mixer_crypto.sh",
+        "{work}",
+        "{output}"
+      ],
+      "required": [
+        "openssl-sdk/manifest.json",
+        "openssl-sdk/arm64-v8a/lib/libcrypto.a",
+        "openssl-sdk/armeabi-v7a/lib/libcrypto.a",
+        "openssl-sdk/x86/lib/libcrypto.a",
+        "openssl-sdk/x86_64/lib/libcrypto.a"
+      ],
+      "label": "SDL Mixer Android OpenSSL API 21 NDK r28c four ABIs"
     }
   }
 }
