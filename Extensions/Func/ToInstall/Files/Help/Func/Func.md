@@ -2,7 +2,34 @@
 
 ## Description
 
-Call Functions via Expression or Action
+Call functions with the Call Func action and handle them synchronously in On Func.
+Read the result with GetRet or GetRet$. In Fusion R295 and later, the two legacy
+Call Func expressions return 0 or an empty string without generating an event.
+The Android and iOS runtimes use that same behavior.
+
+## Android and iOS
+
+- The extension shares Windows C++ call frames, conversion, conditions and expressions.
+  Each Func object owns its global temporary parameters. A new object starts empty.
+- Use a vertical bar to separate arguments. Adjacent and trailing separators are
+  skipped. The raw parameter expression preserves the input. Numeric conversion
+  accepts a leading numeric part. Use Is Number to test the entire string.
+- Each new call clears the return list, including recursive calls. Temporary
+  parameters are isolated by function name and recursion depth. As on Windows,
+  GetTempParam$ (expression 12) reads the current frame even if a different
+  function name was supplied. Use GetCurTempParam$ for an explicit current-frame read.
+- One iteration has no loop index. Negative mobile counts run zero iterations.
+  Missing parameters and out-of-frame operations are guarded.
+- The Scope property enables named save/restore. Keep Scope also restores
+  selections and action state around generated events. Object iteration uses a
+  snapshot and skips deleted or replaced instances.
+- In Editor is false. Debug assertions and Windows toast actions have no effect.
+  Show Message uses a nonblocking system alert. Sprite effects use the respective
+  mobile renderer and may differ for custom shaders. Compatibility mode requires
+  no additional token patch on these runtimes.
+- The Android package includes arm64-v8a, armeabi-v7a, x86 and x86_64. iOS needs
+  version 17 or later and an arm64 device or Apple Silicon simulator.
+
 
 ## Properties
 
@@ -137,8 +164,8 @@ Fusion only maintain one scope list, that is to say, if you jump out an event, t
   - *Use function name and params to call and loop a function*
   - *if you encountered crash issues, and your fusion is older than `R293.9`, please check the `Note` section and follow steps to build a compatible version*
   - *if you trying to get a value from a string that not a value, expression will return `0`*
-  - *the conversion function will convert the number part of string, e.g. `123.456` of `123.456YuruYuri`, then check if the next char is `\0` (end of string). If not, func will return `0`*
-    - *`123.YuruYuri`->`0`*
+  - *the conversion function will convert the number part of string, e.g. `123.456` of `123.456YuruYuri`.*
+    - *`123.YuruYuri`->`123`*
     - *`YuruYuri.123`->`0`*
     - *`YuruYuri`->`0`*
 
