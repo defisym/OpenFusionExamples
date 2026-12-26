@@ -109,6 +109,8 @@ static void prepare(NSArray* params,NSMutableData** storage,LPEVP* pointers,LPEV
 @implementation CImageBank
 -(CImage*)getImageFromHandle:(unsigned short)handle {return [images objectForKey:@(handle)];}
 @end
+@implementation CRCom
+@end
 @implementation CObject
 -(int)fixedValue {return hoNumber | ((int)hoCreationId<<16);}
 -(void)dealloc {[roa release];[rov release];[ros release];[super dealloc];}

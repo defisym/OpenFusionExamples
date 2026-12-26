@@ -66,7 +66,8 @@ jobs:
           sudo apt-get install -y libgnustep-base-dev
           g++-14 -std=c++20 -IExtensions/_DeLib -c Extensions/Func/FuncABI.cpp -o "$RUNNER_TEMP/core.o"
           fixture=Extensions/iOS/tests/runtime_fixture
-          clang++ -std=c++11 $(gnustep-config --objc-flags) -UNDEBUG -I"$(gcc -print-file-name=include)" \
+          objc_lib=$(dirname "$(find /usr/lib/gcc/ -name libobjc.so -print -quit)")
+          clang++ -std=c++11 -L"$objc_lib" $(gnustep-config --objc-flags) -UNDEBUG -I"$(gcc -print-file-name=include)" \
             -I"$fixture" -IExtensions/Func -IExtensions/iOS/Func/Runtime "$fixture/RuntimeModel.mm" \
             Extensions/iOS/Func/Runtime/FuncRuntime.mm Extensions/iOS/Func/tests/RuntimeTest.mm \
             "$RUNNER_TEMP/core.o" $(gnustep-config --base-libs) -o "$RUNNER_TEMP/func"
