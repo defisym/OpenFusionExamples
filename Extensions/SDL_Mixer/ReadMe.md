@@ -155,10 +155,58 @@ loops, effects, encrypted inputs and handled-memory playback. See the
 [Android build and compatibility notes](Android/README.md) for upstream fixes,
 codec coverage, shared-device lifetime and validation limits.
 
-`Run_Only Unicode` publishes the four-ABI Android extension ZIP through
-`_Script/SDL_Mixer_Android.bat`; set `/p:SDLMixerPackageAndroid=false` to skip it.
-The existing Windows SDK and release-archive workflow remain available.
-
 See the [combined Android build/file guide](../Android_Gradle/Media-JNI.md) for
 coexistence with FFmpeg, application-owned cross-frame playback, the Windows-matched
 codec suite and Android file/URI permission requirements.
+
+## Mobile release
+
+Use the licensed Fusion Windows SDK (`Inc` and `Extensions/Lib/mmfs2.lib`),
+the Windows tools above, Python 3.12+, Android SDK / NDK 28.2.13676358, Ninja,
+and an authenticated GitHub CLI with Actions read and dispatch permissions.
+Set `ANDROID_HOME` if the SDK is outside its usual location. Run this from a
+Visual Studio developer prompt, or select **Run_Only Unicode / Win32** in VS.
+
+```bat
+msbuild Extensions\SDL_Mixer\SDL_Mixer.sln /p:Configuration="Run_Only Unicode" /p:Platform=Win32
+```
+
+The build prepares the editor and runtime MFXs, the three Win32 DLLs,
+the Android ZIP for arm64-v8a, armeabi-v7a, x86 and x86_64, and the iPhone
+EXT. It stages them in `ToInstall/Files`, installs them under `FusionRoot`
+(default `C:\Steam\steamapps\common\Clickteam Fusion 2.5`) and writes
+`Extensions/SDL_Mixer_Release.zip` with the tracked examples and help.
+Override the destination with `/p:FusionRoot=...`. Close Fusion before
+installing a different version of a loaded DLL or MFX.
+
+`NativeArtifacts.json` declares the hosted Android OpenSSL SDK and the
+Apple Mixer and Encryption frameworks. An unchanged build reuses verified
+artifacts under `%LOCALAPPDATA%\OFE\native-artifacts`. On a miss the resolver
+looks for a matching Actions artifact, then dispatches the shared workflow
+for a published commit. Push changed native inputs before building a release.
+A private Fusion SDK, example exports and vendor source archives stay out
+of the mobile runtimes. Use `OFE_MIXER_SOURCES` for an existing pinned source
+cache. Standalone Debug and Release builds do not publish mobile artifacts.
+
+### Runtime boundaries
+
+Both mobile adapters call `Definition.h`, `MusicScore.h` and `BinaryData.h`
+through `Bridge`. The file provider resolves and decrypts inputs before the
+synchronous SDL open. Handled-memory expression 7 accepts validated ranges.
+Expressions 6 and 8 consume their arguments and return an empty string or zero
+because Fusion integers cannot carry native desktop addresses on mobile.
+The Windows conditions 4 and 5 are preserved, including their existing
+pause-state behavior. See [Android details](Android/README.md).
+
+### iOS export
+
+Target iOS 17 or newer on arm64 devices and Apple Silicon simulators. The
+iOS build uses Mixer X's built-in codecs. The additional Android AudioCodecs
+suite (including Opus, WavPack and tracker libraries) is not bundled on iOS.
+The EXT contains the Objective-C++ adapter and the OFEMixer and OFEEncryption
+dynamic XCFrameworks. After Fusion export, link and embed/sign both once.
+From the export root, `ruby OFEMixer/install.rb YourApp.xcodeproj` automates
+this Xcode project step with the xcodeproj gem. This step belongs to the
+exported app, not the Windows release build. CI compiles the exported adapter
+against repository fixtures and links public framework probes. A licensed
+Fusion export, signing and playback on hardware require separate validation.

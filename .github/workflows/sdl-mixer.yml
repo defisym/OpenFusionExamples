@@ -16,6 +16,7 @@ on:
       - 'Extensions/Android_Gradle/tests/**'
       - 'Extensions/_DeLib/**'
       - 'Extensions/_3rdLib/Base64.h'
+      - 'Extensions/_3rdLib/SDLUtilities.h'
       - 'Extensions/_3rdLib/Encrypt-build/**'
       - 'Extensions/_Script/**'
   pull_request:
@@ -51,6 +52,7 @@ jobs:
           python Extensions/Android_Gradle/tests/sdl_mixer/ci.py android
 
   ios:
+    needs: [android, playback]
     runs-on: macos-15
     timeout-minutes: 60
     steps:

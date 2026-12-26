@@ -49,4 +49,3 @@ int main() {
     subprocess.run(clang+[probe,'-framework','Foundation','-framework','OFEMixer',
         '-framework','OFEEncryption','-o',work/(sdk+'-probe')],check=True)
     print('Verified packaged adapter and framework link:',sdk)
-

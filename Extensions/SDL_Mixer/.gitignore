@@ -259,3 +259,6 @@ paket-files/
 # Python Tools for Visual Studio (PTVS)
 __pycache__/
 *.pyc
+# Runtime DLLs staged from the selected Windows SDKs by RunOnly.
+/ToInstall/Files/*.dll
+/ToInstall/Files/Data/Runtime/Unicode/*.dll

@@ -1,4 +1,4 @@
-"""Publish the Android SDL Mixer X JNI extension without replacing Fusion templates."""
+"""Build the Android runtime or publish the complete Windows RunOnly release."""
 from __future__ import annotations
 import argparse
 import hashlib
@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import zipfile
 
+from PackageExtension import make_zip
+
 EXTENSIONS=Path(__file__).resolve().parent.parent
 PORT=EXTENSIONS/'SDL_Mixer/Android'
 JAVA=EXTENSIONS/'Android_Gradle/app/src/main/java'
@@ -21,7 +23,7 @@ def module(name,path):
 def copy(source,target):
     target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
 
-def package(sources,source_cache,builds,ndk,output):
+def package(sources,builds,ndk,output):
     common=module('ofe_android_native',Path(__file__).with_name('AndroidNative.py'))
     host=next((ndk/'toolchains/llvm/prebuilt').iterdir());suffix='.exe' if os.name=='nt' else ''
     output.parent.mkdir(parents=True,exist_ok=True)
@@ -53,9 +55,12 @@ def package(sources,source_cache,builds,ndk,output):
         hashes={p.relative_to(stage).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(stage.rglob('*')) if p.is_file()}
         (stage/'SDL_Mixer-package-manifest.json').write_text(json.dumps(hashes,indent=2)+'\n')
         archive=Path(temporary)/'SDL_Mixer.zip'
-        with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as zip:
-            for path in sorted(stage.rglob('*')):
-                if path.is_file():zip.write(path,path.relative_to(stage))
+        make_zip(stage,archive)
+        with zipfile.ZipFile(archive) as zipped:
+            expected={f'app/src/main/jniLibs/{abi}/lib{name}.so' for abi in builds
+                      for name in ['SDL2','SDL2_mixer_ext','ofe_audio','ofe_sdl_mixer','ofe_crypto','c++_shared']}
+            if zipped.testzip() or {p for p in zipped.namelist() if p.endswith('.so')} != expected:
+                raise ValueError('Incomplete or unexpected Android release libraries')
         archive.replace(output)
     print('Published:',output)
 
@@ -89,12 +94,7 @@ if __name__=='__main__':
         os.environ['OFE_ENCRYPT_ROOT']=str(root.resolve())
         sources=builder.prepare(args.sources.resolve())
         builds=builder.build(sources,args.build_root.resolve(),cmake.resolve(),ndk.resolve(),abis,ninja=ninja)
-        package(sources,args.sources.resolve(),builds,ndk.resolve(),output)
-        with zipfile.ZipFile(output) as zipped:
-            expected={f'app/src/main/jniLibs/{abi}/lib{name}.so' for abi in abis
-                      for name in ['SDL2','SDL2_mixer_ext','ofe_audio','ofe_sdl_mixer','ofe_crypto','c++_shared']}
-            if zipped.testzip() or {p for p in zipped.namelist() if p.endswith('.so')} != expected:
-                raise ValueError('Incomplete or unexpected Android release libraries')
+        package(sources,builds,ndk.resolve(),output)
     if args.release:
         from SDL_MixerRelease import publish
         publish(args,build_android)

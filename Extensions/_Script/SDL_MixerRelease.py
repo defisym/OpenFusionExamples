@@ -74,10 +74,14 @@ def publish(args, build_android):
     for folder, names in [(args.sdl,['SDL2.dll','SDL2_mixer_ext.dll']), (args.soundtouch,['SoundTouchDLL.dll'])]:
         for name in names:
             binaries[Path(name)] = binaries[RUNTIME/'Unicode'/name] = folder/name
-    for source in binaries.values():
+    for source in set(binaries.values()):
         with source.open('rb') as file:
             if file.read(2) != b'MZ':
                 raise ValueError(f'Invalid Windows binary: {source}')
+            file.seek(0x3c)
+            file.seek(int.from_bytes(file.read(4),'little'))
+            if file.read(6) != b'PE\0\0\x4c\x01':
+                raise ValueError(f'Expected Win32 PE: {source}')
     if args.editor.samefile(args.runtime):
         raise ValueError('Editor and RunOnly must be distinct outputs')
     with tempfile.TemporaryDirectory(dir=PLUGIN) as temp:
@@ -102,4 +106,3 @@ def publish(args, build_android):
         destination = ROOT/archive.name
         os.replace(archive,destination)
         print('Verified SDL_Mixer release:',destination)
-
