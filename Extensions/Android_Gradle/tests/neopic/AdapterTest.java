@@ -1,6 +1,7 @@
 package _DeLib;
 
 import Actions.CActExtension;
+import Expressions.CValue;
 import Conditions.CCndExtension;
 import Banks.CImage;
 import Banks.CEffectParam;
@@ -155,6 +156,103 @@ public final class AdapterTest extends GLRenderer {
         same.destroyRunObject(false);
         System.out.println("PASS Action 25: exact names, mixed samplers, GL restoration, replacement and release");
     }
+    private static CValue string(String text) {
+        CValue v = new CValue(0);
+        v.forceString(text);
+        return v;
+    }
+    private static void remaining(Path examples,String key) throws Exception {
+        NeoPicStorage storage = NeoPicStorage.get(run,MMFRuntime.inst);
+        CRunNeoPic lib = object("Callbacks",true), pic = object("Picture",false);
+        run.rh3DisplayX=101; run.rh3DisplayY=55; run.rh3WindowSx=6; run.rh3WindowSy=4;
+        pic.action(30,new CActExtension());
+        check(pic.expression(2).getInt()==6 && pic.expression(3).getInt()==4);
+        pic.ho.setParams(new CValue(-2),new CValue(0)); check(pic.expression(12).getInt()==102);
+        pic.ho.setParams(new CValue(1),new CValue(0)); check(pic.expression(13).getInt()==56);
+        pic.ho.setParams(new CValue(1),new CValue(1)); check(pic.expression(13).getInt()==56);
+        pic.ho.setParams(string(""),string(""));
+        int captured = pic.expression(11).getInt();
+        check(captured>0 && storage.copyImage(captured).getWidth()==6);
+        lib.action(23,new CActExtension(captured,"held"));
+        pic.action(11,new CActExtension(2));
+        check(run.last.x==47 && run.last.y==35 && run.last.width==6 && run.last.height==4
+                && run.last.obstacleType==2 && run.last.img==19);
+        Path root = Files.createTempDirectory("neopic-export");
+        Path out = root.resolve("sample.png");
+        try {
+            pic.action(29,new CActExtension("","",out.toString()));
+            check(javax.imageio.ImageIO.read(out.toFile()).getRGB(0,0)==0xff123456);
+            lib.action(31,new CActExtension("held","",out.toString(),3,5));
+            java.awt.image.BufferedImage result = javax.imageio.ImageIO.read(out.toFile());
+            check(result.getWidth()==3 && result.getHeight()==5);
+        } finally { Files.deleteIfExists(out); Files.deleteIfExists(root); }
+        pic.action(32,new CActExtension(-1,255));
+        pic.action(24,new CActExtension(2,1.5,2));
+        pic.action(15,new CActExtension("{{2,0,0},{0,1,0},{0,0,1}}"));
+        check(pic.expression(2).getInt()==12);
+        pic.action(23,new CActExtension(0,"bad"));
+        check(pic.expression(2).getInt()==12);
+        String first="Animation/Song_04.png", second="Animation/Song_05.png";
+        lib.action(13,new CActExtension(1));
+        lib.ho.trigger = event -> {
+            check(event==8 && lib.condition(8,null));
+            String file = lib.expression(31).getString();
+            int handle = lib.expression(32).getInt();
+            check(handle>0);
+            if (file.equals(first)) {
+                lib.action(0,new CActExtension(second,key));
+                check(lib.expression(31).getString().equals(first) && lib.expression(32).getInt()==handle);
+                lib.action(12,new CActExtension(captured));
+            }
+        };
+        pic.action(1,new CActExtension(lib.ho,first,key));
+        check(lib.ho.events==2 && lib.expression(32).getInt()==0 && pic.expression(2).getInt()==6);
+        lib.action(13,new CActExtension(0));
+        int[] count = {0};
+        lib.ho.trigger = event -> {
+            check(event==1 && lib.condition(1,null));
+            if (count[0]++ == 0) {
+                check(lib.expression(16).getString().equals(first));
+                check(lib.expression(17).getInt()==1 && lib.expression(18).getInt()==1);
+                lib.action(2,new CActExtension());
+            }
+        };
+        lib.action(22,new CActExtension(3));
+        check(count[0]==3 && !lib.condition(1,null));
+        check(pic.expression(21).getInt()==123 && pic.expression(34).getInt()==1);
+        pic.ho.setParams(new CValue(0));
+        check(pic.expression(22).getString().equals("test renderer"));
+        for (int op : new int[]{23,24,25}) {
+            pic.ho.setParams(new CValue(0));
+            check(pic.expression(op).getInt()==(op==23 ? 0 : -1));
+        }
+        pic.ho.setParams(string("Animation"));
+        check(pic.expression(15).getString().equals("Song_04.png"));
+        pic.ho.setParams(string(first),string("Animation/"));
+        check(pic.expression(20).getString().equals("Song_04.png"));
+        pic.destroyRunObject(false);
+        lib.action(2,new CActExtension());
+        check(storage.copyImage(captured)==null);
+        lib.destroyRunObject(false);
+        objectForList(examples,key,storage).destroyRunObject(false);
+        System.out.println("PASS coordinates, export, backdrop, capture, handles, callbacks, snapshot and filters");
+    }
+    private static CRunNeoPic objectForList(Path examples,String key,NeoPicStorage storage) throws Exception {
+        CRunNeoPic lib = object("Lists",true);
+        String dir = examples.resolve("9Slice").toAbsolutePath().toString().replace('\\','/');
+        int list = storage.publishList("9Slice_1.png");
+        lib.action(18,new CActExtension(list,dir,key));
+        completion(lib,1);
+        lib.action(27,new CActExtension(list,dir));
+        storage.releaseHandle(list);
+        lib.action(20,new CActExtension(0));
+        check(lib.condition(4,new CCndExtension(dir+"/9Slice_1.png")));
+        check(!lib.condition(4,new CCndExtension(dir+"/9Slice_2.png")));
+        lib.action(27,new CActExtension(0,dir));
+        lib.action(20,new CActExtension(0));
+        check(!lib.condition(4,new CCndExtension(dir+"/9Slice_1.png")));
+        return lib;
+    }
     public static void main(String[] args) throws Exception {
         Path examples = Paths.get(args[0]);
         String key = args.length == 2 ? "NeoPic-\u6d4b\u8bd5\ud83d\ude80" : "";
@@ -224,6 +322,7 @@ public final class AdapterTest extends GLRenderer {
         for (CRunNeoPic o : new CRunNeoPic[]{first,second,a,b}) o.destroyRunObject(false);
         check(CImage.live == 0);
         renderer.samplers(key);
+        remaining(examples,key);
         NeoPicStorage old = NeoPicStorage.get(run,MMFRuntime.inst);
         run.rhApp.playerNames = new String[4];
         old.maintain();

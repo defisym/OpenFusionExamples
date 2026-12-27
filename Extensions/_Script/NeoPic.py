@@ -108,7 +108,8 @@ def publish(opts):
             for entry in ("Encryption_DecryptBuffer", "Encryption_DeriveKeyAndIv"):
                 if not any(" UND " in line and entry in line for line in symbols.splitlines()):
                     raise ValueError(f"Missing shared encryption import {entry} on {abi}")
-            for name in ("open", "create", "close", "action", "effectImage", "clearEffectImage", "tick", "frame", "upload", "condition", "number", "text"):
+            for name in ("open", "create", "close", "action", "eventStep", "coordinate", "imageHandle",
+                         "publishList", "publishImage", "releaseHandle", "bitmap", "effectImage", "clearEffectImage", "tick", "frame", "upload", "condition", "number", "text"):
                 if "Java__1DeLib_NeoPicNative_" + name not in symbols:
                     raise ValueError(f"Missing NeoPic JNI export for {abi}: {name}")
         rules = stage / "app/libs/NeoPic-JNI-rules.jar"

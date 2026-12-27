@@ -105,7 +105,7 @@ public final class NativeTest {
         NeoPicNative.close(app,lib);
         check(files.staged.await(5,java.util.concurrent.TimeUnit.SECONDS) && files.background);
         check(!cached(same,1));
-        action(same,4,0,"tiles/1");
+        action(same,0,0,"tiles/1");
         waitFor(same);
         check(cached(same,1) && cached(same,2) && !cached(same,3));
         action(display,1,same,"tiles/1");
@@ -139,11 +139,15 @@ public final class NativeTest {
         files.pixels.put(FILE,new int[]{2,2,0x80804020,0xff020000,0xff030000,0xff040000});
         action(a,0,0,FILE);
         check(NeoPicNative.condition(app,b,4,FILE) && !NeoPicNative.condition(app,other,4,FILE));
+        action(a,4,0,"absent");
+        check(!NeoPicNative.condition(app,a,4,"absent"));
         action(d,1,b,FILE);
         action(peer,1,a,FILE);
         long first = frame(d);
         check(first != 0 && frame(peer) == first && files.loads == 1);
         check(NeoPicNative.text(app,d,14).equals(FILE));
+        action(a,4,0,FILE);
+        check(frame(d)==first); // No rebind for identical decoded pixels.
         check(info[0]==78 && info[1]==62 && info[4]==1 && info[5]==1 && info[10]==1);
         ByteBuffer pm = pixels(d,true);
         check(pm.get(0)==64 && pm.get(1)==32 && pm.get(2)==16 && (pm.get(3)&255)==128);

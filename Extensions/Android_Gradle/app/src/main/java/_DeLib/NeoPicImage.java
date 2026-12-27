@@ -10,13 +10,14 @@ import java.nio.ByteBuffer;
 
 /** A GPU lease shared by displays of the same native texture variant. */
 public final class NeoPicImage {
-    final long cacheKey;
+    final long cacheKey, bytes;
     int users;
     private final EGLContext context;
     private CImage image;
 
     NeoPicImage(long app, long object, long token, long cacheKey, int w, int h, boolean filter, ByteBuffer pixels) {
         this.cacheKey = cacheKey;
+        bytes = (long)w*h*4;
         context = EGL14.eglGetCurrentContext();
         if (EGL14.EGL_NO_CONTEXT.equals(context)) throw new IllegalStateException("No Fusion GL context");
         pixels.clear();

@@ -30,11 +30,26 @@ def test(folder, sources, name, *arguments):
 
 
 fixtures = dict(FIXTURES)
-fixtures["Objects/CObject"] = "public class CObject { public Application.CEffectEx hoEffect; }"
+fixtures["Objects/CObject"] = "public class CObject { public Application.CEffectEx hoEffect; public int hoLayer; public short hoOi; }"
 fixtures["Application/CRunApp"] = fixtures["Application/CRunApp"].replace("public class CRunApp {",
-    "public class CRunApp { public Banks.CImageBank imageBank = new Banks.CImageBank();")
+    """public class CRunApp { public Banks.CImageBank imageBank = new Banks.CImageBank();
+    public CRunApp OIList = this; public Object getOIFromHandle(short h){return null;}""")
+fixtures["RunLoop/CRun"] = fixtures["RunLoop/CRun"].replace("public class CRun {",
+    """public class CRun { public int rh3DisplayX,rh3DisplayY,rh3WindowSx,rh3WindowSy,rh3Scrolling;
+    public static int RH3SCROLLING_REDRAWALL=4; public CBkd2 last;
+    public void addBackdrop2(CBkd2 item){last=item;}""")
+fixtures["RunLoop/CBkd2"] = """public class CBkd2 {
+ public int x,y,width,height,spriteFlag,img,inkEffect,inkEffectParam,bkdEffectShader;
+ public short colMode,obstacleType,nLayer;
+ public int checkOrCreateEffectIfNeeded(Application.CRunApp app,Object oi){return 42;}
+}"""
+fixtures["Sprites/CSprite"] = "public class CSprite {public static int SF_NOHOTSPOT=1;}"
+fixtures["Sprites/CSpriteGen"] = "public class CSpriteGen {public static final short CM_BITMAP=1;}"
 fixtures["Banks/CImageBank"] = """public class CImageBank {
  public CImage image;
+ public int addImage(android.graphics.Bitmap image,short a,short b,short c,short d,boolean aa) {
+    if(image==null)throw new AssertionError(); return 19;
+ }
  public CImage getImageFromHandle(int handle){if(handle!=17)throw new AssertionError();return image;}
 }"""
 fixtures["Banks/CEffectParam"] = """public class CEffectParam {
@@ -58,7 +73,7 @@ fixtures["Objects/CExtension"] = fixtures["Objects/CExtension"].replace("class C
     "class CExtension extends CObject {public Extensions.CRunExtension ext; public RunLoop.CObjInfo hoOiList=new RunLoop.CObjInfo();")
 fixtures["Objects/CExtension"] = fixtures["Objects/CExtension"].replace(
     "public void generateEvent(int n,int p){}",
-    "public int events,lastEvent=-1; public void generateEvent(int n,int p){++events;lastEvent=n;}")
+    "public int events,lastEvent=-1; public java.util.function.IntConsumer trigger; public void generateEvent(int n,int p){++events;lastEvent=n;if(trigger!=null)trigger.accept(n);}")
 fixtures["Objects/CRCom"] = fixtures["Objects/CRCom"].replace("{", "{public boolean rcChanged;")
 fixtures["Extensions/CRunExtension"] = fixtures["Extensions/CRunExtension"].replace(
     "public void reinitDisplay()", "public void getZoneInfos(){} public void reinitDisplay()")
@@ -69,6 +84,9 @@ fixtures["Actions/CActExtension"] = fixtures["Actions/CActExtension"].replace("p
 fixtures["Services/CServices"] = "public class CServices {public static int SemiTranspToAlpha(int n){return 255-2*n;}}"
 fixtures["OpenGL/GLRenderer"] = fixtures["OpenGL/GLRenderer"].replace("public static GLRenderer", """
  public static final int BOP_COPY=0,BOP_BLEND=1,BOP_RGBAFILTER=4096,BOP_MASK=4095,BOP_EFFECTEX=13;
+ public boolean readFramePixels(int[] a,int x,int y,int w,int h,android.graphics.Bitmap.Config config){
+     if(a.length!=w*h)return false; a[0]=0xff123456;return true;
+ }
  public abstract void setEffectShader(int shader);
  public abstract void removeEffectShader();
  public abstract void setSurfaceTextureRepeatAtIndex(ITexture image,String name,int unit,boolean repeat,boolean mode);
@@ -103,7 +121,7 @@ fixtures.update({
         public String[] list(String dir){return new String[0];}
         public java.io.InputStream open(String name) throws java.io.IOException {
             throw new java.io.FileNotFoundException(name);} }""",
-    "android/os/Debug": "public class Debug {public static long getPss(){return 0;} }",
+    "android/os/Debug": "public class Debug {public static long getPss(){return 123*1024;} }",
     "android/os/SystemClock": "public class SystemClock {public static long uptimeMillis(){return 500;} }",
     "android/app/ActivityManager": """public class ActivityManager {
         public static class MemoryInfo {public boolean lowMemory;}
@@ -117,6 +135,14 @@ fixtures.update({
             return new Bitmap(javax.imageio.ImageIO.read(input));} }""",
     "android/graphics/Bitmap": """public class Bitmap {
         public enum Config { ARGB_8888 }
+        public enum CompressFormat { PNG, JPEG }
+        public static Bitmap createBitmap(int[] p,int off,int stride,int w,int h,Config config){
+            java.awt.image.BufferedImage b = new java.awt.image.BufferedImage(w,h,2);
+            b.setRGB(0,0,w,h,p,off,stride); return new Bitmap(b);
+        }
+        public boolean compress(CompressFormat f,int q,java.io.OutputStream out) throws java.io.IOException {
+            return javax.imageio.ImageIO.write(image,f.name(),out);
+        }
         java.awt.image.BufferedImage image;
         Bitmap(java.awt.image.BufferedImage img){image=img;}
         public int getWidth(){return image.getWidth();} public int getHeight(){return image.getHeight();}
@@ -128,7 +154,8 @@ fixtures.update({
         public static EGLContext eglGetCurrentContext(){return current;} }""",
     "android/opengl/GLES20": """public class GLES20 {
         public static final int GL_TEXTURE_BINDING_2D=1,GL_UNPACK_ALIGNMENT=2,GL_TEXTURE_2D=3,GL_RGBA=4,GL_UNSIGNED_BYTE=5;
-        public static int binding=23,alignment=8,uploads;
+        public static int binding=23,alignment=8,uploads,GL_RENDERER=7937;
+        public static String glGetString(int what){return "test renderer";}
         public static void glGetIntegerv(int k,int[] p,int i){p[i]=k==1?binding:alignment;}
         public static void glBindTexture(int t,int n){binding=n;}
         public static void glPixelStorei(int k,int n){alignment=n;}

@@ -2,6 +2,14 @@ package _DeLib;
 
 import Application.CRunApp;
 import RunLoop.CRun;
+import RunLoop.CBkd2;
+import Objects.CExtension;
+import OpenGL.GLRenderer;
+import Sprites.CSprite;
+import Sprites.CSpriteGen;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.Locale;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.os.Debug;
@@ -39,6 +47,87 @@ public final class NeoPicStorage extends FusionStorage {
     }
     public boolean live() { return !released; }
 
+    /** Explicit exchange handles belong to this application. Producers release them after use. */
+    public int publishList(String... names) {
+        for (String name : names) if (name == null || name.contains("|"))
+            throw new IllegalArgumentException("Invalid NeoPic list item");
+        return live() ? NeoPicNative.publishList(handle,String.join("|",names)) : 0;
+    }
+    public int publishImage(Bitmap source) {
+        int w = source.getWidth(), h = source.getHeight();
+        if (!live() || !validSize(w,h)) return 0;
+        int[] pixels = new int[w*h];
+        source.getPixels(pixels,0,w,0,0,w,h);
+        return NeoPicNative.publishImage(handle,w,h,pixels);
+    }
+    public void releaseHandle(int id) {
+        if (live()) NeoPicNative.releaseHandle(handle,id);
+    }
+    public Bitmap copyImage(int id) {
+        return live() ? bitmap(NeoPicNative.bitmap(handle,0,this,23,"","",id,0)) : null;
+    }
+    private static Bitmap bitmap(int[] data) {
+        return data == null ? null : Bitmap.createBitmap(data,4,data[0],data[0],data[1],Bitmap.Config.ARGB_8888);
+    }
+    private static boolean validSize(int w, int h) {
+        return w > 0 && h > 0 && w <= 32768 && h <= 32768 && (long)w*h <= 67108864L;
+    }
+    public void capture(long object, CRun run) {
+        int w = run.rh3WindowSx, h = run.rh3WindowSy;
+        GLRenderer renderer = GLRenderer.inst;
+        if (renderer == null || !validSize(w,h) || EGL14.EGL_NO_CONTEXT.equals(EGL14.eglGetCurrentContext())) return;
+        int[] pixels = new int[w*h];
+        renderer.renderFlush();
+        // The exporter handles framebuffer orientation and supplies straight ARGB.
+        if (!renderer.readFramePixels(pixels,0,0,w,h,Bitmap.Config.ARGB_8888)) return;
+        int id = NeoPicNative.publishImage(handle,w,h,pixels);
+        try { NeoPicNative.action(handle,object,this,23,0,"_TempCapture",id,0,0,"",""); }
+        finally { releaseHandle(id); }
+    }
+    public void backdrop(long object, CRun run, CExtension ho, short obstacle) {
+        int[] data = NeoPicNative.bitmap(handle,object,this,11,"","",0,0);
+        if (data == null) return;
+        CBkd2 item = new CBkd2();
+        item.x = ho.hoX-data[2];
+        item.y = ho.hoY-data[3];
+        item.width = data[0];
+        item.height = data[1];
+        item.nLayer = (short)ho.hoLayer;
+        item.spriteFlag = CSprite.SF_NOHOTSPOT;
+        item.obstacleType = obstacle;
+        item.colMode = CSpriteGen.CM_BITMAP;
+        item.inkEffect = ho.ros.rsEffect;
+        item.inkEffectParam = ho.ros.rsEffectParam;
+        if (ho.ros.rsEffectShader != -1)
+            item.bkdEffectShader = item.checkOrCreateEffectIfNeeded(app,app.OIList.getOIFromHandle(ho.hoOi));
+        // CImageBank owns the bitmap and the backdrop outlives this display.
+        item.img = app.imageBank.addImage(bitmap(data),(short)0,(short)0,(short)0,(short)0,false);
+        run.addBackdrop2(item);
+        if (item.nLayer == 0) run.rh3Scrolling |= CRun.RH3SCROLLING_REDRAWALL;
+    }
+    public void save(long object, int op, String path, String key, String output, int w, int h) throws IOException {
+        String lower = output.toLowerCase(Locale.ROOT);
+        Bitmap.CompressFormat format;
+        if (lower.endsWith(".png")) format = Bitmap.CompressFormat.PNG;
+        else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) format = Bitmap.CompressFormat.JPEG;
+        else throw new IOException("Expected a PNG or JPEG destination");
+        File file = FileAccess.target(activity.getFilesDir(),AndroidFiles.local(output));
+        Bitmap image = bitmap(NeoPicNative.bitmap(handle,object,this,op,path,key,w,h));
+        if (image == null) return;
+        File temp = null;
+        try {
+            Files.createDirectories(file.getParentFile().toPath());
+            temp = File.createTempFile("np-", ".tmp",file.getParentFile());
+            try (java.io.OutputStream stream = Files.newOutputStream(temp.toPath())) {
+                if (!image.compress(format,100,stream)) throw new IOException("NeoPic encoder failed");
+            }
+            Files.move(temp.toPath(),file.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            image.recycle();
+            if (temp != null) Files.deleteIfExists(temp.toPath());
+        }
+    }
+
     public NeoPicImage bind(NeoPicImage previous, long object, long token, int[] info) {
         return bind(previous, object, token, token, info[2], info[3], info[10] != 0);
     }
@@ -69,6 +158,11 @@ public final class NeoPicStorage extends FusionStorage {
         ++current.users;
         detach(previous);
         return current;
+    }
+    public synchronized int textureMB() {
+        long bytes = 0;
+        for (NeoPicImage image : images.values()) if (image.valid()) bytes += image.bytes;
+        return (int)(bytes >> 20);
     }
     public synchronized void detach(NeoPicImage image) {
         if (image != null && --image.users == 0) {
@@ -148,7 +242,7 @@ public final class NeoPicStorage extends FusionStorage {
             if (image == null) throw new IOException("Cannot decode " + path);
             try {
                 int w = image.getWidth(), h = image.getHeight();
-                if (w > 32768 || h > 32768 || (long)w * h > 67108864L)
+                if (!validSize(w,h))
                     throw new IOException("Oversize NeoPic bitmap");
                 int[] data = new int[2 + w * h];
                 data[0] = w; data[1] = h;

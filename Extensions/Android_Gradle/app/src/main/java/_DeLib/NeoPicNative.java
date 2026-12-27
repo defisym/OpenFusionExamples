@@ -14,6 +14,16 @@ public final class NeoPicNative {
     public static synchronized native void action(long app, long object, NeoPicStorage storage, int op,
                                                   long peer, String path, double x, double y, double z,
                                                   String key, String list);
+    public static synchronized native int eventStep(long app, long object, boolean begin);
+    public static synchronized native int coordinate(long app, long object, int op, int coord,
+                                                     boolean real, int origin, int extent);
+    public static synchronized native int imageHandle(long app, long object, NeoPicStorage storage,
+                                                      int op, String path, String key);
+    static synchronized native int publishList(long app, String list);
+    static synchronized native int publishImage(long app, int width, int height, int[] data);
+    static synchronized native void releaseHandle(long app, int handle);
+    static synchronized native int[] bitmap(long app, long object, NeoPicStorage storage,
+                                           int op, String path, String key, int width, int height);
     public static synchronized native long effectImage(long app, long object, NeoPicStorage storage,
                                                       long peer, int parameter, String path, String key, int[] size);
     public static synchronized native void clearEffectImage(long app, long object, int parameter);

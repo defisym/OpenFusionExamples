@@ -34,18 +34,61 @@ The Windows surface callback and the unused size threshold are reserved.
   receives the original shader and ink settings. A custom shader owns its
   own RGBA state.
 
-## Current coverage
+## Mobile ACE coverage
 
-Conditions 0, 2–7 and 9 cover display, transparency, Lib lookup and animation.
-Actions 0–10, 14, 16–21, 25–28 and 33–45 cover loading, named libraries, transforms,
-offsets, mosaics, animation and nine-slice. The update action reloads the named
-asset. The Windows file-hash optimization is absent. Expressions cover image
-geometry, filenames, relative names, library RAM estimates and animation state.
-Other ACEs consume their arguments and return empty/zero or do nothing.
-This stage excludes Windows vector pointers and surface callbacks,
-backdrop/collision integration, blur, capture, file export,
-transparent-color replacement and Windows GPU statistics. No Runtime class,
-Gradle template, global shrinker rules or SDK binary is part of the package.
+Both adapters dispatch the Windows table of 10 conditions, 46 actions and
+35 expressions. The publisher test compares the two adapters and the shared
+switches with Main.cpp. Dispatch coverage alone does not establish pixel
+or device parity.
+
+* E12/E13 use Fusion's rh3Display origin and logical rh3Window dimensions.
+  The normal Y mode accounts for half the scaled image height. Real mode
+  adds only the scrolling origin. E15/E20 preserve the different Windows
+  separator rules. A4 only refreshes an existing entry. It compares decoded
+  pixels so embedded files and content URIs need no platform file hashes.
+* A22 takes a sorted snapshot before C1. E16–18 report its current key,
+  cumulative display references and priority. A13 and the editor flag enable
+  C8. A12 can replace the loaded image with a live handle. E31/E32 describe
+  the active load. Nested events restore the outer context. A nested erase
+  or replacement wins. Event dispatch happens after returning from C++.
+* A15 maps projective coordinates and the hotspot. A24 applies the two
+  StackBlur passes to ARGB, including scaled processing and row subdivision.
+  A32 uses Fusion COLORREF byte order. These actions publish local copies.
+* A29/A31 save PNG or JPEG, with optional resizing. Relative names resolve
+  under app files. Writable absolute paths and local file URLs are accepted.
+  The Android adapter uses [Bitmap compression](https://developer.android.com/reference/android/graphics/Bitmap.CompressFormat)
+  and replaces a local file only after successful encoding. Input-only
+  assets, content URIs and network URLs are not output destinations.
+* A30 flushes the Fusion renderer and calls readFramePixels with the logical
+  frame size. It captures the available frame, not an OS screenshot. A11
+  uses the transformed C++ bitmap, Fusion image bank and CBkd2/addBackdrop2
+  with frame coordinates, layer, obstacle and ink settings. The convenience
+  addBackdrop is commented out in the tested exporter. The Runtime recreates
+  the backdrop effect from the OI. Display-specific sampler overrides remain
+  with the display. Verify scrolling, masks and capture orientation on device.
+* E21 reports process PSS in MiB using [Debug.getPss](https://developer.android.com/reference/android/os/Debug#getPss()).
+  E22/E34 query the active [OpenGL ES renderer](https://developer.android.com/reference/android/opengl/GLES20)
+  as index 0. E23 estimates RGBA bytes of live NeoPic GPU textures, counted
+  once per shared lease. The exporter exposes no DXGI budget or reservation
+  query. E24/E25 return the Windows no-DXGI sentinel -1. Neither the estimate
+  nor the process footprint measures global VRAM.
+
+## Image and list exchange
+
+Windows pointers are process and ABI specific. Mobile ACEs accept positive
+app-scoped handles. E11 borrows a display or Lib texture, E32 borrows the
+callback image, and A23 imports a live image. Invalid, foreign or expired
+handles do nothing. A borrowed handle remains usable while its immutable
+image has an owner. Do not persist it across restarts.
+
+Other Android extensions can call NeoPicStorage.get(rh, MMFRuntime.inst)
+and use publishImage(Bitmap), copyImage(id), publishList(String...) and
+releaseHandle(id). Release an explicitly published handle after the action
+returns. The selected list is copied before the worker starts. A18 takes
+a list handle for preload and A27 takes one for the keep list. A zero handle
+selects directory preload or clears the keep list, respectively. A26/A21
+still accept pipe-separated strings without another extension. Raw native
+addresses and unregistered handles from other plugins are unsupported.
 
 ## Set Effect Image Param (Action 25)
 
@@ -112,7 +155,7 @@ a scratch Fusion root with Data/Runtime/Android. A separate Git worktree can
 pass --json-root pointing to the _3rdLib directory of the same pinned checkout.
 
 The native tests check pixels, JNI ownership, exception propagation, named Lib
-isolation, reload and upload tokens. The Java fixture uses real Song and
+isolation, reload, image exchange, nested events, snapshots and upload tokens. The Java fixture uses real Song and
 9Slice files with simulated Android and GL calls. Separately, overlay the app/
 payload on a fresh Fusion Gradle export, run :app:assembleDebug and compare
 each APK library with the ZIP. Exporting a NeoPic MFA, checking a device's

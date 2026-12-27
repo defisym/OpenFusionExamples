@@ -176,8 +176,53 @@ NATIVE void EXPORT(action)(JNIEnv* e,jclass,jlong app,jlong id,jobject storage,j
                            jlong peer,jstring path,jdouble x,jdouble y,jdouble z,jstring key,jstring list) {
     Guard(e,false,[&] {
         Files assets(e,storage);
-        Get(app,id).Change(assets,op,peer ? &Get(app,peer) : nullptr,Wide(e,path),x,y,z,Wide(e,key),Wide(e,list));
+        apps.at(app).Action(assets,id,op,peer,Wide(e,path),x,y,z,Wide(e,key),Wide(e,list));
         return true;
+    });
+}
+NATIVE jint EXPORT(eventStep)(JNIEnv* e,jclass,jlong app,jlong id,jboolean begin) {
+    return Guard<jint>(e,-1,[&] { return Get(app,id).EventStep(begin); });
+}
+NATIVE jint EXPORT(coordinate)(JNIEnv* e,jclass,jlong app,jlong id,jint op,jint coord,
+                               jboolean real,jint origin,jint extent) {
+    return Guard<jint>(e,0,[&] { return Get(app,id).Coordinate(op,coord,real,origin,extent); });
+}
+NATIVE jint EXPORT(imageHandle)(JNIEnv* e,jclass,jlong app,jlong id,jobject storage,
+                                jint op,jstring path,jstring key) {
+    return Guard<jint>(e,0,[&] {
+        Files assets(e,storage);
+        return apps.at(app).Handle(assets,id,op,Wide(e,path),Wide(e,key));
+    });
+}
+NATIVE jint EXPORT(publishList)(JNIEnv* e,jclass,jlong app,jstring list) {
+    return Guard<jint>(e,0,[&] { return apps.at(app).PublishList(Wide(e,list)); });
+}
+NATIVE jint EXPORT(publishImage)(JNIEnv* e,jclass,jlong app,jint w,jint h,jintArray data) {
+    return Guard<jint>(e,0,[&] {
+        if (!data || !NeoPicPixels::Valid({w,h}) || e->GetArrayLength(data) != w*h) return 0;
+        auto image = std::make_shared<NeoPicPixels>(NeoPicTexture::Size{w,h});
+        e->GetIntArrayRegion(data,0,w*h,reinterpret_cast<jint*>(image->Data())); Check(e);
+        return apps.at(app).Publish(image,true);
+    });
+}
+NATIVE void EXPORT(releaseHandle)(JNIEnv* e,jclass,jlong app,jint handle) {
+    Guard(e,false,[&] { apps.at(app).Release(handle); return true; });
+}
+NATIVE jintArray EXPORT(bitmap)(JNIEnv* e,jclass,jlong app,jlong id,jobject storage,
+                               jint op,jstring path,jstring key,jint width,jint height) {
+    return Guard<jintArray>(e,nullptr,[&]() -> jintArray {
+        Files assets(e,storage);
+        auto& owner = apps.at(app);
+        neopic::Application::Bitmap data;
+        if (op == 23) data.image = owner.Resolve(width);
+        else data = owner.Output(assets,id,op,Wide(e,path),Wide(e,key),width,height);
+        if (!data.image) return nullptr;
+        const auto [w,h] = data.image->GetSize();
+        jint header[] = {w,h,data.hotX,data.hotY};
+        auto output = e->NewIntArray(4+w*h); Check(e);
+        e->SetIntArrayRegion(output,0,4,header); Check(e);
+        e->SetIntArrayRegion(output,4,w*h,reinterpret_cast<const jint*>(data.image->Data())); Check(e);
+        return output;
     });
 }
 NATIVE jlong EXPORT(effectImage)(JNIEnv* e,jclass,jlong app,jlong id,jobject storage,jlong peer,

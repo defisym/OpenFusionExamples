@@ -23,7 +23,7 @@ public final class CRunNeoPic extends CRunExtension {
     private NeoPicImage image;
     private final NeoPicEffect samplers = new NeoPicEffect();
     private long object;
-    private boolean library, displayed;
+    private boolean library, displayed, callback;
     private final CValue result = new CValue(0);
     // Screen XY, unscaled WH and hotspot, rotated bounds WH and hotspot,
     // resampling, animated, composed RGBA. Scales are positive after C++ flips.
@@ -35,7 +35,7 @@ public final class CRunNeoPic extends CRunExtension {
         ho.hoImgWidth = file.readUnsignedShort();
         ho.hoImgHeight = file.readUnsignedShort();
         library = file.readByte() != 0;
-        file.readByte(); // Windows surface callback flag
+        callback = file.readByte() != 0;
         boolean keep = file.readByte() != 0;
         file.readByte(); // Windows HWA preference
         boolean filter = file.readByte() != 0;
@@ -47,6 +47,7 @@ public final class CRunNeoPic extends CRunExtension {
         int anchor = file.readInt();
         storage = NeoPicStorage.get(rh, MMFRuntime.inst);
         object = NeoPicNative.create(storage.handle, ho.hoOiList.oilName, library, keep, filter, anchor, clean, limit);
+        if (object != 0 && callback) change(13,0,"",1,0,0,"","");
         return object != 0;
     }
     private CEffectEx currentEffect() {
@@ -120,53 +121,100 @@ public final class CRunNeoPic extends CRunExtension {
         return live() && (id == 0 || id == 5 || NeoPicNative.condition(storage.handle, object, id, path));
     }
     private static String normalize(String path) { return path.replace('\\', '/'); }
-    private long peer(CActExtension act) {
-        CObject selected = act.getParamObject(rh, 0);
-        if (!(selected instanceof CExtension)) return 0;
-        CRunExtension other = ((CExtension) selected).ext;
-        if (!(other instanceof CRunNeoPic)) return 0;
+    private CRunNeoPic selected(CActExtension act) {
+        CObject selected = act.getParamObject(rh,0);
+        if (!(selected instanceof CExtension)) return null;
+        CRunExtension other = ((CExtension)selected).ext;
+        if (!(other instanceof CRunNeoPic)) return null;
         CRunNeoPic target = (CRunNeoPic)other;
-        return target.storage == storage ? target.object : 0;
+        return target.storage == storage && target.live() ? target : null;
+    }
+    private void change(int id, long other, String path, double x, double y, double z, String key, String list) {
+        NeoPicNative.action(storage.handle,object,storage,id,other,path,x,y,z,key,list);
+        if (id == 13) callback = x != 0;
+        if (id != 22 && id != 0 && id != 4) return;
+        boolean begin = true;
+        while (live()) {
+            int event = NeoPicNative.eventStep(storage.handle,object,begin);
+            if (event < 0) return;
+            begin = false;
+            ho.generateEvent(event,0);
+        }
+    }
+    private boolean ensure(String path, String key) {
+        if (!live()) return false;
+        if (!library || !callback || NeoPicNative.condition(storage.handle,object,4,path)) return true;
+        change(0,0,path,0,0,0,key,"");
+        return live() && NeoPicNative.condition(storage.handle,object,4,path);
     }
 
     @Override public void action(int id, CActExtension act) {
-        long other = 0;
+        try { dispatch(id,act); }
+        catch (Exception ex) { failure(ex); }
+    }
+
+    private void dispatch(int id, CActExtension act) throws Exception {
+        CRunNeoPic target = id == 1 || id == 8 || id == 17 || id == 25 || id == 33 || id == 42
+                ? selected(act) : null;
+        long other = target == null ? 0 : target.object;
         String path = "", key = "", list = "";
         double x = 0, y = 0, z = 0;
         switch (id) {
             case 0: case 4: case 34: case 43:
                 path = act.getParamExpString(rh, 0); key = act.getParamExpString(rh, 1); break;
             case 25: {
-                other = peer(act);
                 path = act.getParamExpString(rh, 1);
                 key = act.getParamExpString(rh, 2);
                 String name = act.getParamExpString(rh, 3);
-                try {
-                    if (live() && !library && samplers.set(storage, object, currentEffect(), other,
-                                                          normalize(path), key, name))
-                        ho.roc.rcChanged = true;
-                } catch (Exception ex) { failure(ex); }
+                path = normalize(path);
+                if (live() && !library && target != null && target.library && target.ensure(path,key) && live()
+                        && samplers.set(storage,object,currentEffect(),other,path,key,name))
+                    ho.roc.rcChanged = true;
                 return;
             }
             case 1: case 33: case 42:
-                other = peer(act);
                 path = act.getParamExpString(rh, 1); key = act.getParamExpString(rh, 2); break;
             case 18: case 27:
                 x = act.getParamExpression(rh, 0);
                 path = act.getParamExpString(rh, 1);
                 if (id == 18) key = act.getParamExpString(rh, 2);
-                if (x != 0) return; // Native Windows vector pointers are not portable.
                 break;
             case 19:
                 path = act.getParamExpString(rh, 0); key = act.getParamExpString(rh, 1); break;
-            case 20: x = act.getParamExpression(rh, 0); break;
+            case 11: {
+                short obstacle = act.getParamShort(rh,0);
+                if (live() && !library) storage.backdrop(object,rh,ho,obstacle);
+                return;
+            }
+            case 12: case 13: case 20: case 22: x = act.getParamExpression(rh,0); break;
+            case 15: path = act.getParamExpString(rh,0); break;
+            case 23:
+                x = act.getParamExpression(rh,0); path = act.getParamExpString(rh,1); break;
+            case 24:
+                x = act.getParamExpression(rh,0); y = act.getParamExpDouble(rh,1);
+                z = act.getParamExpression(rh,2); break;
+            case 29: case 31: {
+                path = normalize(act.getParamExpString(rh,0));
+                key = act.getParamExpString(rh,1);
+                String output = normalize(act.getParamExpString(rh,2));
+                int w = id == 31 ? act.getParamExpression(rh,3) : 0;
+                int h = id == 31 ? act.getParamExpression(rh,4) : 0;
+                if (ensure(path,key)) storage.save(object,id,path,key,output,w,h);
+                return;
+            }
+            case 30:
+                if (live()) storage.capture(object,rh);
+                if (live() && !library) { getZoneInfos(); ho.roc.rcChanged = true; }
+                return;
+            case 32:
+                x = act.getParamExpression(rh,0); y = act.getParamExpression(rh,1); break;
             case 21: case 26:
                 list = act.getParamExpString(rh, 0); path = act.getParamExpString(rh, 1);
                 if (id == 26) key = act.getParamExpString(rh, 2);
                 break;
             case 3: path = act.getParamExpString(rh, 0); break;
-            case 8: other = peer(act); path = act.getParamExpString(rh, 1); break;
-            case 17: other = peer(act); x = act.getParamExpression(rh, 1); break;
+            case 8: path = act.getParamExpString(rh, 1); break;
+            case 17: x = act.getParamExpression(rh, 1); break;
             case 5: case 16:
                 x = act.getParamExpression(rh, 0); y = act.getParamExpression(rh, 1);
                 z = act.getParamExpression(rh, 2); break;
@@ -175,55 +223,63 @@ public final class CRunNeoPic extends CRunExtension {
             case 7: case 14: case 36: case 39: case 40: case 41:
                 x = act.getParamExpDouble(rh, 0); break;
             case 2: case 9: case 35: case 37: case 38: case 44: case 45: break;
-            default: consumeUnsupported(id, act); return;
-        }
-        if (!live()) return;
-        try {
-            NeoPicNative.action(storage.handle, object, storage, id, other, normalize(path), x, y, z, key, list);
-            if (!library) { getZoneInfos(); ho.roc.rcChanged = true; }
-        } catch (Exception ex) { failure(ex); }
-    }
-
-    // Parameter contracts from Main.cpp. Unsupported actions have no side effects.
-    private void consumeUnsupported(int id, CActExtension a) {
-        String types;
-        switch (id) {
-            case 11: a.getParamShort(rh, 0); return;
-            case 12: case 13: case 22: types = "n"; break;
-            case 15: types = "s"; break;
-            case 23: types = "ns"; break;
-            case 24: types = "nnn"; break;
-            case 29: types = "sss"; break;
-            case 31: types = "sssnn"; break;
-            case 32: types = "nn"; break;
             default: return;
         }
-        for (int i = 0; i < types.length(); ++i) {
-            if (types.charAt(i) == 's') a.getParamExpString(rh, i);
-            else a.getParamExpression(rh, i);
-        }
+        path = normalize(path);
+        if (id == 1 && target != null && !target.ensure(path,key)) return;
+        if (!live()) return;
+        change(id,other,path,x,y,z,key,list);
+        if (live() && !library) { getZoneInfos(); ho.roc.rcChanged = true; }
     }
     private static String name(String path) { return path.substring(path.lastIndexOf('/') + 1); }
-    private static String relative(String file, String base) {
-        String root = base.endsWith("/") ? base : base + "/";
-        return file.startsWith(root) ? file.substring(root.length()) : file;
+    private static String relative(String file, String base, boolean current) {
+        // E15 always skips a separator. E20 accepts a base ending in one.
+        int start = base.length() + (current || !base.endsWith("/") ? 1 : 0);
+        return start <= file.length() ? file.substring(start) : file;
+    }
+    private String rendererName() {
+        if (android.opengl.EGL14.EGL_NO_CONTEXT.equals(android.opengl.EGL14.eglGetCurrentContext())) return "";
+        String name = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER);
+        return name == null ? "" : name;
     }
     @Override public CValue expression(int id) {
         String path = (id == 9 || id == 14 || id == 15) && live()
                 ? NeoPicNative.text(storage.handle, object, 14) : "";
         switch (id) {
             case 9: result.forceString(name(path)); break;
-            case 16: case 31: result.forceString(""); break;
-            case 11: case 12: case 13: ho.getExpParam(); ho.getExpParam(); result.forceInt(0); break;
+            case 11: case 32: {
+                String file = id == 11 ? normalize(ho.getExpParam().getString()) : "";
+                String key = id == 11 ? ho.getExpParam().getString() : "";
+                int handle = 0;
+                try {
+                    if (live() && (id == 32 || ensure(file,key)))
+                        handle = NeoPicNative.imageHandle(storage.handle,object,storage,id,file,key);
+                } catch (Exception ex) { failure(ex); }
+                result.forceInt(handle);
+                break;
+            }
+            case 12: case 13: {
+                int coord = ho.getExpParam().getInt();
+                boolean real = ho.getExpParam().getInt() != 0;
+                result.forceInt(live() ? NeoPicNative.coordinate(storage.handle,object,id,coord,real,
+                        id == 12 ? rh.rh3DisplayX : rh.rh3DisplayY,
+                        id == 12 ? rh.rh3WindowSx : rh.rh3WindowSy) : 0);
+                break;
+            }
             case 14: result.forceString(path); break;
-            case 15: result.forceString(relative(path, normalize(ho.getExpParam().getString()))); break;
+            case 15: result.forceString(relative(path, normalize(ho.getExpParam().getString()), true)); break;
             case 19: result.forceString(name(normalize(ho.getExpParam().getString()))); break;
             case 20:
                 String file = normalize(ho.getExpParam().getString());
-                result.forceString(relative(file, normalize(ho.getExpParam().getString()))); break;
-            case 22: ho.getExpParam(); result.forceString(""); break;
-            case 23: case 24: case 25: ho.getExpParam(); result.forceInt(0); break;
-            case 10: case 26: case 33: result.forceString(live() ? NeoPicNative.text(storage.handle, object, id) : ""); break;
+                result.forceString(relative(file, normalize(ho.getExpParam().getString()), false)); break;
+            case 21: result.forceInt((int)(android.os.Debug.getPss()/1024)); break;
+            case 22: result.forceString(ho.getExpParam().getInt() == 0 ? rendererName() : ""); break;
+            case 34: result.forceInt(rendererName().isEmpty() ? 0 : 1); break;
+            case 23:
+                result.forceInt(ho.getExpParam().getInt() == 0 && live() ? storage.textureMB() : 0);
+                break;
+            case 24: case 25: ho.getExpParam(); result.forceInt(-1); break;
+            case 10: case 16: case 26: case 31: case 33: result.forceString(live() ? NeoPicNative.text(storage.handle, object, id) : ""); break;
             default:
                 double value = live() ? NeoPicNative.number(storage.handle, object, id) : 0;
                 if ((id >= 6 && id <= 8) || id == 30) result.forceDouble(value);
