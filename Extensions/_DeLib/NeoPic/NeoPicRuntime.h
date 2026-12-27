@@ -40,6 +40,18 @@ struct Object {
     NeoPicAnimation animation;
     std::unique_ptr<NeoPicNineSlice> slice;
 
+    // Action 25 pins the original texture independently of the display slot.
+    // The adapter maps a Fusion parameter name to its index in the current effect.
+    struct EffectImage { std::shared_ptr<const NeoPicPixels> pixels; };
+    std::map<int, std::shared_ptr<EffectImage>> effectImages;
+    const NeoPicPixels* SetEffectImage(Assets& assets, Object* other, int parameter,
+                                       const std::wstring& file, const std::wstring& password);
+    void ClearEffectImage(int parameter) {
+        if (parameter < 0) effectImages.clear();
+        else effectImages.erase(parameter);
+    }
+    const NeoPicPixels* Pixels(std::uint64_t token) const;
+
     bool Visible() const { return !library && picture.Source() && picture.Source()->IsValid(); }
     void Hotspot() {
         if (!Visible()) return;

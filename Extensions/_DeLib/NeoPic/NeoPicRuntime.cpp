@@ -1,6 +1,34 @@
 #include "NeoPicRuntime.h"
 
 namespace neopic {
+const NeoPicPixels* Object::SetEffectImage(Assets& assets, Object* other, int parameter,
+                                           const std::wstring& file, const std::wstring& password) {
+    if (library || !other || !other->library || parameter < 0) return nullptr;
+    auto* entry = Source{other->library,{},password}.Find(assets,file);
+    if (!entry) return nullptr;
+    auto pixels = std::dynamic_pointer_cast<const NeoPicPixels>(entry->Base());
+    if (!pixels || !pixels->IsValid()) return nullptr;
+
+    // A weak reference to the binding (not to the pixels) expires even if
+    // another display or library still owns this exact image.
+    auto binding = std::make_shared<EffectImage>(EffectImage{pixels});
+    entry->UpdateShaderUsage();
+    entry->RefShader([weak = std::weak_ptr<EffectImage>(binding)](const NeoPicTexture& image) {
+        auto active = weak.lock();
+        return active && active->pixels.get() == &image;
+    });
+    effectImages.insert_or_assign(parameter,std::move(binding));
+    return pixels.get();
+}
+
+const NeoPicPixels* Object::Pixels(std::uint64_t token) const {
+    auto* source = dynamic_cast<const NeoPicPixels*>(picture.Source().get());
+    if (source && source->id == token) return source;
+    for (const auto& pair : effectImages)
+        if (pair.second->pixels->id == token) return pair.second->pixels.get();
+    return nullptr;
+}
+
 void Object::Change(Assets& assets, int action, Object* other, const std::wstring& file,
                     double x, double y, double z, const std::wstring& password,
                     const std::wstring& list) {
