@@ -35,6 +35,24 @@ void Object::Change(Assets& assets, int action, Object* other, const std::wstrin
     for (auto value : {x,y,z})
         if (!std::isfinite(value) || value < INT32_MIN || value > INT32_MAX)
             throw std::invalid_argument("Invalid NeoPic parameter");
+    if (action == 13) { loadCallback = x != 0; return; }
+    if (action == 22) {
+        if (!library || library->entries.empty()) return;
+        Event event{};
+        event.condition = 1;
+        const auto weight = library->entries.size();
+        event.rows.reserve(weight);
+        for (const auto& [name,entry] : library->entries)
+            event.rows.emplace_back(name,entry.refCount);
+        std::stable_sort(event.rows.begin(),event.rows.end(),[weight](const auto& a,const auto& b) {
+            return a.second.GetWeight(weight) > b.second.GetWeight(weight);
+        });
+        // The Windows loop generates one event even for a non-positive limit.
+        event.rows.resize(std::min(weight,std::size_t(std::max(1,int(x)))));
+        events.push_back(std::move(event));
+        pending = true;
+        return;
+    }
     auto& t = transform;
     auto* lib = other ? other->library : nullptr;
     if (library && (action == 19 || action == 26 || (action == 18 && x == 0))) {
@@ -49,24 +67,43 @@ void Object::Change(Assets& assets, int action, Object* other, const std::wstrin
     if (action == 2) { if (library) library->ResetLib(); return; }
     if (action == 3) { if (library) library->EraseUnused(file); return; }
     if (action == 0 || action == 4) {
-        if (action == 4 && !library) return;
+        if (action == 4 && (!library || !library->entries.contains(file))) return;
         auto image = assets.Decode(file,password);
         if (!image) return;
-        if (library) library->UpdateLib(file, L"", std::move(image));
+        if (action == 4) {
+            // Content URIs and embedded assets may have no filesystem timestamp.
+            const auto& before = static_cast<const NeoPicPixels&>(*library->entries.at(file).Base());
+            const auto& after = static_cast<const NeoPicPixels&>(*image);
+            auto [w,h] = before.GetSize();
+            if (before.GetSize() == after.GetSize() &&
+                std::equal(before.Data(),before.Data()+w*h,after.Data())) return;
+        }
+        if (library) library->UpdateLib(file, L"", image);
         else {
             Stop();
             slice.reset();
-            picture.SetLocal(std::move(image));
+            picture.SetLocal(image);
             Loaded(file);
             key = password;
+        }
+        if (loadCallback) {
+            Event event{};
+            event.condition = 8;
+            event.file = file;
+            event.original = std::move(image);
+            events.push_back(std::move(event));
+            pending = true;
         }
         return;
     }
     if (library) {
-        if (action == 1 && lib && lib != library && !library->entries.contains(file)) {
+        if (action == 1 && lib) {
             auto* entry = Source{lib,{},password}.Find(assets,file);
-            // Pixels are immutable. The destination owns its slot and variants.
-            if (entry) library->UpdateLib(file, L"", entry->Base());
+            if (!entry) return;
+            if (lib != library && !library->entries.contains(file))
+                library->UpdateLib(file,entry->Hash,entry->Base());
+            path = file;
+            key = password;
         }
         return;
     }
@@ -104,6 +141,24 @@ void Object::Change(Assets& assets, int action, Object* other, const std::wstrin
         if (picture.Entry()) picture.SetLocal(picture.Entry()->Base());
         break;
     case 14: t.resample = x != 0; break;
+    case 15: case 24: case 32: {
+        if (!Visible()) return;
+        Stop();
+        slice.reset();
+        const auto& src = static_cast<const NeoPicPixels&>(*picture.Original());
+        NeoPicTextureHandle output;
+        if (action == 15) {
+            output = NeoPicRaster::Perspective(src,file,t.hotX,t.hotY);
+            if (output) anchor = HotSpotPos::CUSTOM;
+        } else if (action == 24) output = NeoPicRaster::StackBlur(src,int(x),float(y),int(z));
+        else output = NeoPicRaster::ChangeAlpha(src,int(x),int(y));
+        if (output) {
+            picture.SetLocal(std::move(output));
+            if (action == 32) Loaded(path);
+            else Hotspot();
+        }
+        break;
+    }
     case 16: case 28: {
         if (!Visible() || (action == 16 && x == 0 && y == 0)) return;
         Stop();
@@ -189,6 +244,7 @@ std::uint64_t Object::Frame(int x, int y, int wx, int wy, int rgba, int* info, f
 
 bool Object::Condition(int op, const std::wstring& name) {
     switch (op) {
+    case 1: case 8: return !events.empty() && events.back().condition == op;
     case 2: return Visible();
     case 3: return !Visible() || picture.IsTransparent();
     case 4: return library && library->entries.contains(name);
@@ -213,6 +269,8 @@ double Object::Number(int op) {
     case 6: return t.scaleX;
     case 7: return t.scaleY;
     case 8: return t.angle;
+    case 17: return double(CurrentRef().second.totalRef);
+    case 18: return double(CurrentRef().second.priority);
     case 27: return a ? a->GetFrameID() : -1;
     case 28: return a ? a->GetFrameIndex() : -1;
     case 29: return animation.GetSpeed();
@@ -222,8 +280,172 @@ double Object::Number(int op) {
 }
 
 std::wstring Object::Text(int op) const {
+    if (op == 16) return CurrentRef().first;
+    if (op == 31) {
+        for (auto it = events.rbegin(); it != events.rend(); ++it)
+            if (it->condition == 8) return it->file;
+        return lastFile;
+    }
     if (op == 10) return key;
     if (op == 26) return animation.pA ? animation.pA->GetAnimationInfo()->name : L"";
     return op == 33 ? animationPath : path;
+}
+
+Object::Event* Object::LoadEvent() {
+    for (auto it = events.rbegin(); it != events.rend(); ++it)
+        if (it->condition == 8) return &*it;
+    return nullptr;
+}
+
+const RefCountPair& Object::CurrentRef() const {
+    for (auto it = events.rbegin(); it != events.rend(); ++it)
+        if (it->condition == 1) return it->rows[it->index];
+    return lastRef;
+}
+
+int Object::EventStep(bool begin) {
+    if (begin) return std::exchange(pending,false) ? events.back().condition : -1;
+    if (events.empty()) return -1;
+    auto& event = events.back();
+    if (event.condition == 1) {
+        lastRef = event.rows[event.index];
+        if (++event.index < event.rows.size()) return 1;
+    } else {
+        lastFile = event.file;
+        if (event.replacement && event.replacement != event.original) {
+            if (library) {
+                auto it = library->entries.find(event.file);
+                if (it != library->entries.end() && it->second.Base() == event.original)
+                    library->UpdateLib(event.file,it->second.Hash,event.replacement);
+            } else if (picture.Original() == event.original) {
+                picture.SetLocal(event.replacement);
+                Hotspot();
+            }
+        }
+    }
+    events.pop_back();
+    return -1;
+}
+
+void Object::Import(NeoPicTextureHandle image, const std::wstring& file) {
+    if (!image) return;
+    if (library) { library->UpdateLib(file,file,std::move(image)); return; }
+    Stop();
+    slice.reset();
+    picture.SetLocal(std::move(image));
+    Loaded(file+L"/LoadFromPointer");
+    key.clear();
+}
+
+int Object::Coordinate(int op, int coord, bool real, int origin, int extent) {
+    std::int64_t value = origin;
+    if (real) value += coord;
+    else if (op == 12) value += std::int64_t(coord)+extent/2;
+    else value += std::int64_t(extent)-coord-int(Number(5))/2;
+    return int(std::clamp<std::int64_t>(value,INT32_MIN,INT32_MAX));
+}
+
+namespace {
+int NextHandle() {
+    static std::atomic<std::uint64_t> next{1};
+    auto value = next++;
+    if (value > INT32_MAX) throw std::overflow_error("NeoPic handle space exhausted");
+    return int(value);
+}
+
+NeoPicTextureHandle SourceImage(Object& o, Assets& assets, const std::wstring& path,
+                               const std::wstring& key) {
+    if (!o.library) return o.picture.Source();
+    auto* entry = Source{o.library,{},key}.Find(assets,path);
+    return entry ? entry->Base() : nullptr;
+}
+}
+
+int Application::Publish(NeoPicTextureHandle image, bool retain) {
+    if (!image) return 0;
+    if (retain) {
+        const int handle = NextHandle();
+        published.emplace(handle,std::move(image));
+        return handle;
+    }
+    int handle = 0;
+    for (auto it = borrowed.begin(); it != borrowed.end();) {
+        auto active = it->second.lock();
+        if (!active) it = borrowed.erase(it);
+        else {
+            if (active == image) handle = it->first;
+            ++it;
+        }
+    }
+    if (!handle) {
+        handle = NextHandle();
+        borrowed.emplace(handle,image);
+    }
+    return handle;
+}
+
+int Application::PublishList(std::wstring names) {
+    const int handle = NextHandle();
+    lists.emplace(handle,std::move(names));
+    return handle;
+}
+
+void Application::Release(int handle) {
+    published.erase(handle);
+    lists.erase(handle);
+}
+
+Application::Pixels Application::Resolve(int handle) const {
+    if (auto it = published.find(handle); it != published.end())
+        return std::dynamic_pointer_cast<NeoPicPixels>(it->second);
+    if (auto it = borrowed.find(handle); it != borrowed.end())
+        return std::dynamic_pointer_cast<NeoPicPixels>(it->second.lock());
+    return nullptr;
+}
+
+int Application::Handle(Assets& assets, std::int64_t id, int op, const std::wstring& path,
+                        const std::wstring& key) {
+    auto& o = objects.at(id);
+    if (op == 11) return Publish(SourceImage(o,assets,path,key),false);
+    auto* e = o.LoadEvent();
+    return e ? Publish(e->replacement ? e->replacement : e->original,false) : 0;
+}
+
+void Application::Action(Assets& assets, std::int64_t id, int op, std::int64_t peer,
+                         const std::wstring& path, double x, double y, double z,
+                         const std::wstring& key, const std::wstring& list) {
+    auto& o = objects.at(id);
+    if (op == 12 || op == 23 || op == 18 || op == 27) {
+        if (!std::isfinite(x) || x < 0 || x > INT32_MAX || x != int(x)) return;
+        if (op == 12 || op == 23) {
+            auto image = Resolve(int(x));
+            if (!image) return;
+            if (op == 23) o.Import(image,path);
+            else if (auto* event = o.LoadEvent()) event->replacement = image;
+            return;
+        }
+        if (x != 0) {
+            auto it = lists.find(int(x));
+            if (it != lists.end()) o.Change(assets,op == 18 ? 26 : 21,nullptr,path,0,0,0,key,it->second);
+            return;
+        }
+    }
+    o.Change(assets,op,peer ? &objects.at(peer) : nullptr,path,x,y,z,key,list);
+}
+
+Application::Bitmap Application::Output(Assets& assets, std::int64_t id, int op,
+                                        const std::wstring& path, const std::wstring& key,
+                                        int width, int height) {
+    auto& o = objects.at(id);
+    Bitmap result;
+    if (op == 11) {
+        if (o.Visible() && o.renderer.Select(o.picture,o.transform))
+            result.image = o.renderer.Transformed(*o.picture.Source(),o.transform,result.hotX,result.hotY);
+    } else {
+        result.image = std::dynamic_pointer_cast<NeoPicPixels>(SourceImage(o,assets,path,key));
+        if (op == 31 && result.image && result.image->GetSize() != NeoPicTexture::Size{width,height})
+            result.image = NeoPicRaster::Resize(*result.image,{width,height});
+    }
+    return result;
 }
 }

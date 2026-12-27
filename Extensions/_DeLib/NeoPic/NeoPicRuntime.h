@@ -52,6 +52,24 @@ struct Object {
     }
     const NeoPicPixels* Pixels(std::uint64_t token) const;
 
+    // Fusion dispatches synchronously outside the bridge. Stack frames isolate
+    // nested actions and snapshots survive mutation of the Lib during C1.
+    struct Event {
+        int condition;
+        std::wstring file;
+        NeoPicTextureHandle original, replacement;
+        RefCountVec rows;
+        std::size_t index = 0;
+    };
+    bool loadCallback = false, pending = false;
+    std::vector<Event> events;
+    std::wstring lastFile;
+    RefCountPair lastRef;
+    int EventStep(bool begin);
+    Event* LoadEvent();
+    const RefCountPair& CurrentRef() const;
+    void Import(NeoPicTextureHandle image, const std::wstring& file);
+    int Coordinate(int op, int coord, bool real, int origin, int extent);
     bool Visible() const { return !library && picture.Source() && picture.Source()->IsValid(); }
     void Hotspot() {
         if (!Visible()) return;
@@ -134,8 +152,24 @@ struct Application {
     // Destroy displays and tile leases before the libraries they reference.
     NeoPicLibraryRegistry<Library> libraries;
     std::map<std::int64_t,Object> objects;
-    double Number(std::int64_t id, int op) {
-        return op == 21 ? double(libraries.GetEstimateMemUsage().estimateRAMSizeMB) : objects.at(id).Number(op);
-    }
+    // Fusion expression integers cannot carry a pointer on 64-bit targets.
+    // Borrowed handles follow the texture, explicit external publications
+    // belong to the producer until release. IDs are never native addresses.
+    using Pixels = std::shared_ptr<NeoPicPixels>;
+    struct Bitmap { Pixels image; int hotX = 0, hotY = 0; };
+    std::map<int,std::weak_ptr<NeoPicTexture>> borrowed;
+    std::map<int,NeoPicTextureHandle> published;
+    std::map<int,std::wstring> lists;
+    int Publish(NeoPicTextureHandle image, bool retain);
+    int PublishList(std::wstring names);
+    void Release(int handle);
+    void Action(Assets& assets, std::int64_t id, int op, std::int64_t peer,
+                const std::wstring& path, double x, double y, double z,
+                const std::wstring& key, const std::wstring& list);
+    int Handle(Assets& assets, std::int64_t id, int op, const std::wstring& path, const std::wstring& key);
+    Bitmap Output(Assets& assets, std::int64_t id, int op, const std::wstring& path,
+                  const std::wstring& key, int width, int height);
+    Pixels Resolve(int handle) const;
+    double Number(std::int64_t id, int op) { return objects.at(id).Number(op); }
 };
 }
