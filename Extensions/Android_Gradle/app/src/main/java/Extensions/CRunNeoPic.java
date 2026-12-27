@@ -1,6 +1,8 @@
 package Extensions;
 
 import Actions.CActExtension;
+import Application.CEffectEx;
+import Application.NeoPicEffect;
 import Conditions.CCndExtension;
 import Expressions.CValue;
 import Objects.CExtension;
@@ -19,6 +21,7 @@ import android.util.Log;
 public final class CRunNeoPic extends CRunExtension {
     private NeoPicStorage storage;
     private NeoPicImage image;
+    private final NeoPicEffect samplers = new NeoPicEffect();
     private long object;
     private boolean library, displayed;
     private final CValue result = new CValue(0);
@@ -46,8 +49,12 @@ public final class CRunNeoPic extends CRunExtension {
         object = NeoPicNative.create(storage.handle, ho.hoOiList.oilName, library, keep, filter, anchor, clean, limit);
         return object != 0;
     }
+    private CEffectEx currentEffect() {
+        return (ho.ros.rsEffect & GLRenderer.BOP_MASK) == GLRenderer.BOP_EFFECTEX ? ho.hoEffect : null;
+    }
     private boolean live() { return object != 0 && storage.live(); }
     @Override public void reinitDisplay() {
+        samplers.detach(storage);
         if (image != null) { storage.detach(image); image = null; }
     }
     @Override public void destroyRunObject(boolean fast) {
@@ -60,6 +67,7 @@ public final class CRunNeoPic extends CRunExtension {
     @Override public int handleRunObject() {
         if (!live()) return 0;
         try {
+            if (!library) samplers.sync(storage, object, currentEffect());
             int completed = NeoPicNative.tick(storage.handle, object, storage);
             for (int i = 0; i < completed && live(); ++i) ho.generateEvent(library ? 0 : 5, 0);
             if (live() && !library) getZoneInfos();
@@ -91,6 +99,7 @@ public final class CRunNeoPic extends CRunExtension {
     @Override public void getZoneInfos() { prepare(); }
     @Override public void displayRunObject() {
         try {
+            if (live() && !library) samplers.sync(storage, object, currentEffect());
             long token = prepare();
             if (token == 0) { reinitDisplay(); return; }
             image = storage.bind(image, object, token, info);
@@ -101,6 +110,7 @@ public final class CRunNeoPic extends CRunExtension {
                 effect |= GLRenderer.BOP_RGBAFILTER;
                 param = info[12];
             }
+            samplers.apply(storage, object, ho.ros.rsEffectShader);
             image.draw(info, transform, ho.ros.rsEffectShader, effect, param);
         } catch (Exception ex) { failure(ex); }
     }
@@ -126,6 +136,18 @@ public final class CRunNeoPic extends CRunExtension {
         switch (id) {
             case 0: case 4: case 34: case 43:
                 path = act.getParamExpString(rh, 0); key = act.getParamExpString(rh, 1); break;
+            case 25: {
+                other = peer(act);
+                path = act.getParamExpString(rh, 1);
+                key = act.getParamExpString(rh, 2);
+                String name = act.getParamExpString(rh, 3);
+                try {
+                    if (live() && !library && samplers.set(storage, object, currentEffect(), other,
+                                                          normalize(path), key, name))
+                        ho.roc.rcChanged = true;
+                } catch (Exception ex) { failure(ex); }
+                return;
+            }
             case 1: case 33: case 42:
                 other = peer(act);
                 path = act.getParamExpString(rh, 1); key = act.getParamExpString(rh, 2); break;
@@ -171,7 +193,6 @@ public final class CRunNeoPic extends CRunExtension {
             case 15: types = "s"; break;
             case 23: types = "ns"; break;
             case 24: types = "nnn"; break;
-            case 25: types = "osss"; break;
             case 29: types = "sss"; break;
             case 31: types = "sssnn"; break;
             case 32: types = "nn"; break;
@@ -179,7 +200,6 @@ public final class CRunNeoPic extends CRunExtension {
         }
         for (int i = 0; i < types.length(); ++i) {
             if (types.charAt(i) == 's') a.getParamExpString(rh, i);
-            else if (types.charAt(i) == 'o') a.getParamObject(rh, i);
             else a.getParamExpression(rh, i);
         }
     }

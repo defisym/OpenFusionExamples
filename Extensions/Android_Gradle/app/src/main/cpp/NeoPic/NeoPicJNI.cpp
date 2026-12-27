@@ -180,6 +180,22 @@ NATIVE void EXPORT(action)(JNIEnv* e,jclass,jlong app,jlong id,jobject storage,j
         return true;
     });
 }
+NATIVE jlong EXPORT(effectImage)(JNIEnv* e,jclass,jlong app,jlong id,jobject storage,jlong peer,
+                                jint parameter,jstring path,jstring key,jintArray size) {
+    return Guard<jlong>(e,0,[&]() -> jlong {
+        if (!peer || !size || e->GetArrayLength(size) < 2) return 0;
+        Files assets(e,storage);
+        auto* image = Get(app,id).SetEffectImage(assets,&Get(app,peer),parameter,Wide(e,path),Wide(e,key));
+        if (!image) return 0;
+        auto [width,height] = image->GetSize();
+        jint dimensions[] = {width,height};
+        e->SetIntArrayRegion(size,0,2,dimensions); Check(e);
+        return jlong(image->id);
+    });
+}
+NATIVE void EXPORT(clearEffectImage)(JNIEnv* e,jclass,jlong app,jlong id,jint parameter) {
+    Guard(e,false,[&] { Get(app,id).ClearEffectImage(parameter); return true; });
+}
 NATIVE jint EXPORT(tick)(JNIEnv* e,jclass,jlong app,jlong id,jobject storage) {
     return Guard<jint>(e,0,[&] { Files assets(e,storage); return Get(app,id).Tick(assets); });
 }
@@ -198,9 +214,8 @@ NATIVE jlong EXPORT(frame)(JNIEnv* e,jclass,jlong app,jlong id,jint x,jint y,jin
 NATIVE jboolean EXPORT(upload)(JNIEnv* e,jclass,jlong app,jlong id,jlong token,
                                jobject buffer,jboolean premul) {
     return Guard<jboolean>(e,JNI_FALSE,[&]() -> jboolean {
-        const auto& source = Get(app,id).picture.Source();
-        auto* image = dynamic_cast<NeoPicPixels*>(source.get());
-        if (!image || jlong(image->id) != token || !buffer) return JNI_FALSE;
+        auto* image = Get(app,id).Pixels(token);
+        if (!image || !buffer) return JNI_FALSE;
         const auto bytes = e->GetDirectBufferCapacity(buffer);
         if (bytes < 0) return JNI_FALSE;
         image->Upload(static_cast<std::uint8_t*>(e->GetDirectBufferAddress(buffer)),bytes,premul);

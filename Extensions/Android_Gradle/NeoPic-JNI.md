@@ -37,7 +37,7 @@ The Windows surface callback and the unused size threshold are reserved.
 ## Current coverage
 
 Conditions 0, 2–7 and 9 cover display, transparency, Lib lookup and animation.
-Actions 0–10, 14, 16–21, 26–28 and 33–45 cover loading, named libraries, transforms,
+Actions 0–10, 14, 16–21, 25–28 and 33–45 cover loading, named libraries, transforms,
 offsets, mosaics, animation and nine-slice. The update action reloads the named
 asset. The Windows file-hash optimization is absent. Expressions cover image
 geometry, filenames, relative names, library RAM estimates and animation state.
@@ -46,6 +46,22 @@ This stage excludes Windows vector pointers and surface callbacks,
 backdrop/collision integration, blur, capture, file export,
 transparent-color replacement and Windows GPU statistics. No Runtime class,
 Gradle template, global shrinker rules or SDK binary is part of the package.
+
+## Set Effect Image Param (Action 25)
+
+Pass the Lib object, image path, decryption key and exact surface parameter
+name, in that order. The display needs an active Fusion effect. The mobile
+runtime resolves the original image through the named Lib, including preloads.
+It keeps the bound version across reloads until the parameter is reassigned,
+the effect changes or the display is destroyed. A failed lookup leaves the
+previous binding intact. Use Action 25 again to pick up a reloaded image.
+
+The adapter binds the extra CImages immediately before drawing. Fusion bank
+images and NeoPic images share the effect's parameter order, starting at unit
+1. The sprite uses unit 0. The repeat textures have their own GPU leases so
+sampling cannot change the sprite's wrapping. Application.NeoPicEffect reads
+the exporter's package-visible parameter table to detect a subsequent Fusion
+image assignment. The adapter never changes the image bank.
 
 ## Encrypted input and preloading
 

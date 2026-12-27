@@ -39,7 +39,15 @@ public final class NeoPicStorage extends FusionStorage {
     }
     public boolean live() { return !released; }
 
-    public synchronized NeoPicImage bind(NeoPicImage previous, long object, long token, int[] info) {
+    public NeoPicImage bind(NeoPicImage previous, long object, long token, int[] info) {
+        return bind(previous, object, token, token, info[2], info[3], info[10] != 0);
+    }
+    public NeoPicImage bindSampler(NeoPicImage previous, long object, long token, int[] size) {
+        // Fusion sets GL_REPEAT on samplers. Do not change a display's clamp/filter state.
+        return bind(previous, object, token, -token, size[0], size[1], false);
+    }
+    private synchronized NeoPicImage bind(NeoPicImage previous, long object, long token, long cacheKey,
+                                           int width, int height, boolean filter) {
         if (released) return null;
         EGLContext active = EGL14.eglGetCurrentContext();
         if (EGL14.EGL_NO_CONTEXT.equals(active)) throw new IllegalStateException("No Fusion GL context");
@@ -49,14 +57,14 @@ public final class NeoPicStorage extends FusionStorage {
             images.clear();
             context = active;
         }
-        if (previous != null && previous.token == token && previous.valid()) return previous;
-        NeoPicImage current = images.get(token);
+        if (previous != null && previous.cacheKey == cacheKey && previous.valid()) return previous;
+        NeoPicImage current = images.get(cacheKey);
         if (current == null || !current.valid()) {
             if (current != null) current.close();
-            int bytes = info[2] * info[3] * 4; // C++ validates the pixel count before allocation.
+            int bytes = width * height * 4; // C++ validates the pixel count before allocation.
             if (staging == null || staging.capacity() < bytes) staging = ByteBuffer.allocateDirect(bytes);
-            current = new NeoPicImage(handle, object, token, info[2], info[3], info[10] != 0, staging);
-            images.put(token, current);
+            current = new NeoPicImage(handle, object, token, cacheKey, width, height, filter, staging);
+            images.put(cacheKey, current);
         }
         ++current.users;
         detach(previous);
@@ -64,7 +72,7 @@ public final class NeoPicStorage extends FusionStorage {
     }
     public synchronized void detach(NeoPicImage image) {
         if (image != null && --image.users == 0) {
-            if (images.get(image.token) == image) images.remove(image.token);
+            if (images.get(image.cacheKey) == image) images.remove(image.cacheKey);
             image.close();
         }
         if (images.isEmpty()) staging = null;

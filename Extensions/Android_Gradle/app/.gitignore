@@ -28,6 +28,7 @@
 /src/main/java/Util/*
 /src/main/java/Values/*
 
+!/src/main/java/Application/NeoPicEffect.java
 !/src/main/java/Extensions/CExtLoad.java
 !/src/main/java/Extensions/CRunTemplate.java
 

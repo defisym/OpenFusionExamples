@@ -14,6 +14,9 @@ public final class NeoPicNative {
     public static synchronized native void action(long app, long object, NeoPicStorage storage, int op,
                                                   long peer, String path, double x, double y, double z,
                                                   String key, String list);
+    public static synchronized native long effectImage(long app, long object, NeoPicStorage storage,
+                                                      long peer, int parameter, String path, String key, int[] size);
+    public static synchronized native void clearEffectImage(long app, long object, int parameter);
     public static synchronized native int tick(long app, long object, NeoPicStorage storage);
     public static synchronized native long frame(long app, long object, int x, int y, int scrollX,
                                                  int scrollY, int rgba, int[] geometry, float[] transform);

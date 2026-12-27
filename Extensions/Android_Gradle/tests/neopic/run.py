@@ -30,7 +30,29 @@ def test(folder, sources, name, *arguments):
 
 
 fixtures = dict(FIXTURES)
-fixtures["Objects/CObject"] = "public class CObject {}"
+fixtures["Objects/CObject"] = "public class CObject { public Application.CEffectEx hoEffect; }"
+fixtures["Application/CRunApp"] = fixtures["Application/CRunApp"].replace("public class CRunApp {",
+    "public class CRunApp { public Banks.CImageBank imageBank = new Banks.CImageBank();")
+fixtures["Banks/CImageBank"] = """public class CImageBank {
+ public CImage image;
+ public CImage getImageFromHandle(int handle){if(handle!=17)throw new AssertionError();return image;}
+}"""
+fixtures["Banks/CEffectParam"] = """public class CEffectParam {
+ public String name; public int nValueType,img_handle=-1;
+ public CEffectParam(String name,int type){this.name=name;nValueType=type;}
+}"""
+fixtures["Application/CEffectEx"] = """import Banks.CEffectParam;
+public class CEffectEx {
+ public static final int EFFECTPARAM_SURFACE=3;
+ CRunApp app; CEffectParam[] eParams; int nParams;
+ public CEffectEx(CRunApp a,CEffectParam... params){app=a;eParams=params;nParams=params.length;}
+ public int getIndexShader(){return 42;}
+ public int getParamIndex(String name){
+    for(int i=0;i<nParams;++i)if(eParams[i].name.equals(name))return i;
+    return -1;
+ }
+ public int getParamType(int i){return eParams[i].nValueType;}
+}"""
 fixtures["RunLoop/CObjInfo"] = "public class CObjInfo { public String oilName; }"
 fixtures["Objects/CExtension"] = fixtures["Objects/CExtension"].replace("class CExtension {",
     "class CExtension extends CObject {public Extensions.CRunExtension ext; public RunLoop.CObjInfo hoOiList=new RunLoop.CObjInfo();")
@@ -47,6 +69,9 @@ fixtures["Actions/CActExtension"] = fixtures["Actions/CActExtension"].replace("p
 fixtures["Services/CServices"] = "public class CServices {public static int SemiTranspToAlpha(int n){return 255-2*n;}}"
 fixtures["OpenGL/GLRenderer"] = fixtures["OpenGL/GLRenderer"].replace("public static GLRenderer", """
  public static final int BOP_COPY=0,BOP_BLEND=1,BOP_RGBAFILTER=4096,BOP_MASK=4095,BOP_EFFECTEX=13;
+ public abstract void setEffectShader(int shader);
+ public abstract void removeEffectShader();
+ public abstract void setSurfaceTextureRepeatAtIndex(ITexture image,String name,int unit,boolean repeat,boolean mode);
  public static GLRenderer""")
 fixtures["Banks/CImage"] = """public abstract class CImage extends OpenGL.ITexture {
  public static int live; private int texture;

@@ -68,6 +68,37 @@ public final class NativeTest {
         throw new AssertionError("preload timeout");
     }
     static boolean cached(long lib, int i) { return NeoPicNative.condition(app,lib,4,"tiles/"+i); }
+    static void samplers() {
+        long lib = create("Shader",true), same = create("Shader",true), d = create("Target",false);
+        int[] size = new int[2];
+        String path = "mask";
+        files.pixels.put(path,new int[]{1,1,0xffab1234});
+        check(NeoPicNative.effectImage(app,d,files,d,1,path,"",size)==0);
+        long old = NeoPicNative.effectImage(app,d,files,lib,1,path,"",size);
+        check(old!=0 && size[0]==1 && size[1]==1 && frame(d)==0);
+        check(old==NeoPicNative.effectImage(app,d,files,same,3,path,"",size));
+        action(lib,2,0,"");
+        check(NeoPicNative.condition(app,same,4,path));
+        files.pixels.put(path,new int[]{1,1,0xffcc5555});
+        action(same,4,0,path);
+        long fresh = NeoPicNative.effectImage(app,d,files,lib,1,path,"",size);
+        check(fresh!=0 && fresh!=old);
+        NeoPicNative.close(app,lib);
+        action(same,20,0,"",0);
+        ByteBuffer buffer = ByteBuffer.allocateDirect(4);
+        check(NeoPicNative.upload(app,d,old,buffer,false) && (buffer.get(0)&255)==0xab);
+        check(NeoPicNative.upload(app,d,fresh,buffer,false) && (buffer.get(0)&255)==0xcc);
+        NeoPicNative.clearEffectImage(app,d,3);
+        check(!NeoPicNative.upload(app,d,old,buffer,false));
+        check(NeoPicNative.upload(app,d,fresh,buffer,false));
+        NeoPicNative.clearEffectImage(app,d,-1);
+        check(!NeoPicNative.upload(app,d,fresh,buffer,false));
+        action(same,2,0,"");
+        check(!NeoPicNative.condition(app,same,4,path));
+        NeoPicNative.close(app,d);
+        NeoPicNative.close(app,same);
+        System.out.println("PASS shader pins: two parameters, reload, cleanup, token ownership");
+    }
     static void preload() throws Exception {
         long lib = create("Preload",true), same = create("Preload",true), display = create("",false);
         NeoPicNative.action(app,lib,files,26,0,"tiles",0,0,0,"","1|missing|2");
@@ -174,6 +205,7 @@ public final class NativeTest {
         for (long id : new long[]{d,peer,a,b,other}) NeoPicNative.close(app,id);
         long again = create("Lib",true);
         check(NeoPicNative.condition(app,again,4,FILE));
+        samplers();
         preload();
         long parent = app;
         app = NeoPicNative.open();

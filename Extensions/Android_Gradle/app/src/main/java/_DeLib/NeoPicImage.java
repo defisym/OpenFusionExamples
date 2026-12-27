@@ -10,13 +10,13 @@ import java.nio.ByteBuffer;
 
 /** A GPU lease shared by displays of the same native texture variant. */
 public final class NeoPicImage {
-    final long token;
+    final long cacheKey;
     int users;
     private final EGLContext context;
     private CImage image;
 
-    NeoPicImage(long app, long object, long token, int w, int h, boolean filter, ByteBuffer pixels) {
-        this.token = token;
+    NeoPicImage(long app, long object, long token, long cacheKey, int w, int h, boolean filter, ByteBuffer pixels) {
+        this.cacheKey = cacheKey;
         context = EGL14.eglGetCurrentContext();
         if (EGL14.EGL_NO_CONTEXT.equals(context)) throw new IllegalStateException("No Fusion GL context");
         pixels.clear();
@@ -55,6 +55,8 @@ public final class NeoPicImage {
         image.destroy();
         image = null;
     }
+
+    public CImage texture() { return image; }
 
     public void draw(int[] info, float[] transform, int shader, int effect, int param) {
         GLRenderer.inst.renderScaledRotatedImage(image, info[10] != 0, transform[2],

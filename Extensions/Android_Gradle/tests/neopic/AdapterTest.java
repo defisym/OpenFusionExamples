@@ -3,6 +3,8 @@ package _DeLib;
 import Actions.CActExtension;
 import Conditions.CCndExtension;
 import Banks.CImage;
+import Banks.CEffectParam;
+import Application.CEffectEx;
 import Extensions.CRunNeoPic;
 import Objects.CExtension;
 import OpenGL.GLRenderer;
@@ -20,6 +22,21 @@ import java.nio.file.Paths;
 /** Runs the production Java adapter and host JNI. Android and GL are fixtures. */
 public final class AdapterTest extends GLRenderer {
     private int draws;
+    private boolean active;
+    private final java.util.List<String> names = new java.util.ArrayList<>();
+    private final java.util.List<CImage> bound = new java.util.ArrayList<>();
+    @Override public void setEffectShader(int shader) {
+        check(shader == 42 && !active);
+        active = true;
+        names.clear();
+        bound.clear();
+    }
+    @Override public void removeEffectShader() { check(active); active = false; }
+    @Override public void setSurfaceTextureRepeatAtIndex(ITexture t,String name,int unit,boolean repeat,boolean mode) {
+        check(active && unit == names.size()+1 && repeat && !mode && !((CImage)t).isEmpty());
+        names.add(name);
+        bound.add((CImage)t);
+    }
     private static final CRun run = new CRun();
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     @Override public void renderFlush() {}
@@ -30,7 +47,8 @@ public final class AdapterTest extends GLRenderer {
             float sx, float sy, int hx, int hy, int x, int y, int w, int h, int shader, int effect, int param) {
         check(image instanceof CImage && !((CImage) image).isEmpty());
         check(x == 33 && y == 17 && w > 0 && h > 0 && sx > 0 && sy > 0 && filter);
-        check(shader == 42 && param == 0xff112233 && (effect & GLRenderer.BOP_RGBAFILTER) != 0);
+        check(!active && shader == 42 && param == 0xff112233);
+        check(effect == GLRenderer.BOP_EFFECTEX || (effect & GLRenderer.BOP_RGBAFILTER) != 0);
         ++draws;
     }
     private static CRunNeoPic object(String name, boolean library) {
@@ -77,6 +95,65 @@ public final class AdapterTest extends GLRenderer {
         lib.action(20,new CActExtension(0));
         check(!lib.condition(4,first));
         lib.destroyRunObject(false);
+    }
+    private void samplers(String key) {
+        CRunNeoPic lib = object("ShaderLib",true), same = object("ShaderLib",true);
+        CRunNeoPic pic = object("Sprite",false);
+        String mask = "Animation/Song_04.png", other = "Animation/Song_05.png";
+        CCndExtension cached = new CCndExtension(mask);
+        pic.action(0,new CActExtension(other,key));
+        pic.action(25,new CActExtension(lib.ho,mask,key,"mask"));
+        CEffectParam bank = new CEffectParam("base",3), tint = new CEffectParam("tint",1);
+        CEffectParam first = new CEffectParam("mask",3), second = new CEffectParam("mask2",3);
+        pic.ho.ros.rsEffect = GLRenderer.BOP_EFFECTEX;
+        pic.ho.hoEffect = new CEffectEx(run.rhApp,bank,tint,first,second);
+        pic.ho.roc.rcChanged = false;
+        pic.action(25,new CActExtension(lib.ho,mask,key,"mas"));
+        pic.action(25,new CActExtension(lib.ho,mask,key,"tint"));
+        pic.action(25,new CActExtension(pic.ho,mask,key,"mask"));
+        check(!pic.ho.roc.rcChanged && !lib.condition(4,cached));
+        pic.action(25,new CActExtension(lib.ho,mask.replace('/','\\'),key,"mask2"));
+        pic.action(25,new CActExtension(same.ho,mask,key,"mask"));
+        check(pic.ho.roc.rcChanged && same.condition(4,cached));
+        lib.action(2,new CActExtension());
+        lib.destroyRunObject(false);
+        check(same.condition(4,cached) && CImage.live==0);
+        pic.displayRunObject();
+        check(names.equals(java.util.Arrays.asList("mask","mask2")) && bound.get(0)==bound.get(1));
+        check(CImage.live==2);
+        CImage old = bound.get(0);
+        int uploads = GLES20.uploads;
+        pic.displayRunObject();
+        check(GLES20.uploads==uploads && bound.get(0)==old);
+        pic.reinitDisplay();
+        check(CImage.live==0);
+        EGL14.current = new EGLContext();
+        pic.displayRunObject();
+        check(bound.get(0)!=old && CImage.live==2);
+        pic.action(25,new CActExtension(same.ho,other,key,"mask2"));
+        pic.displayRunObject();
+        check(bound.get(0)!=bound.get(1) && CImage.live==3);
+        CImage original = new CImage(false) { public void onDestroy() {} };
+        original.createTexture(1,1,false);
+        run.rhApp.imageBank.image = original;
+        bank.img_handle = first.img_handle = 17; // Fusion replaces one of our two parameters.
+        pic.displayRunObject();
+        check(names.equals(java.util.Arrays.asList("base","mask","mask2")));
+        check(bound.get(0)==original && bound.get(1)==original && bound.get(2)!=original);
+        same.action(20,new CActExtension(0));
+        check(!same.condition(4,cached) && same.condition(4,new CCndExtension(other)));
+        pic.ho.hoEffect = new CEffectEx(run.rhApp,first);
+        pic.handleRunObject();
+        same.action(2,new CActExtension());
+        check(!same.condition(4,new CCndExtension(other)) && CImage.live==2);
+        run.rhApp.imageBank.image = null;
+        original.destroy();
+        pic.action(25,new CActExtension(same.ho,mask,key,"mask"));
+        pic.destroyRunObject(false);
+        same.action(2,new CActExtension());
+        check(!same.condition(4,cached) && CImage.live==0);
+        same.destroyRunObject(false);
+        System.out.println("PASS Action 25: exact names, mixed samplers, GL restoration, replacement and release");
     }
     public static void main(String[] args) throws Exception {
         Path examples = Paths.get(args[0]);
@@ -146,6 +223,7 @@ public final class AdapterTest extends GLRenderer {
         check(GLES20.uploads == uploads && second.ho.hoImgWidth == 301 && second.ho.hoImgHeight == 161);
         for (CRunNeoPic o : new CRunNeoPic[]{first,second,a,b}) o.destroyRunObject(false);
         check(CImage.live == 0);
+        renderer.samplers(key);
         NeoPicStorage old = NeoPicStorage.get(run,MMFRuntime.inst);
         run.rhApp.playerNames = new String[4];
         old.maintain();
