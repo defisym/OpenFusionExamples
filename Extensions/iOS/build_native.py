@@ -32,7 +32,7 @@ def client(work, output):
         archive = output/f'libNeoStr_{sdk}.a'
         run('xcrun', '--sdk', sdk, 'libtool', '-static', '-o', archive,
             *(path/'lib'/lib for lib in ('libNeoStr.a','libharfbuzz-gpu.a','libharfbuzz.a')))
-        run('xcrun', 'lipo', '-verify_arch', 'arm64', archive)
+        run('xcrun', 'lipo', archive, '-verify_arch', 'arm64')
         symbols = subprocess.check_output(['xcrun','nm','-g',archive], text=True)
         if ' T _NeoStr_Create' not in symbols or ' U _Encryption_DecryptBuffer' not in symbols:
             raise RuntimeError('Missing NeoStr ABI or shared runtime reference in '+str(archive))
