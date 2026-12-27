@@ -41,6 +41,13 @@ def check(tmp, native):
     for name in re.findall(r'#import "(C\w+\.h)"', headers):
         if name != "CRunNeoPic.h":
             (tmp / name).write_text('#import "FusionFixture.h"\n')
+    if not native:
+        host = tmp / "effect-test"
+        subprocess.run(["xcrun", "--sdk", "macosx", "clang++", "-std=c++17", "-fno-objc-arc",
+                        "-DNEOPIC_HOST_TEST", "-I", tmp, "-I", root / "tests", "-I", runtime,
+                        runtime / "NeoPicAdapter.mm", root / "tests/FusionLink.mm",
+                        root / "tests/EffectTest.mm", "-framework", "Foundation", "-o", host], check=True)
+        subprocess.run([host], check=True)
     for sdk, arch in (("iphoneos", "arm64"), ("iphonesimulator", "arm64"), ("iphonesimulator", "x86_64")):
         target = f"{arch}-apple-ios17.0" + ("-simulator" if sdk == "iphonesimulator" else "")
         sysroot = subprocess.check_output(["xcrun", "--sdk", sdk, "--show-sdk-path"], text=True).strip()

@@ -162,6 +162,21 @@ template<class T, class F> T Guard(T fallback,F fn) noexcept {
         return true;
     });
 }
+- (OFENeoPicTexture)effectImage:(int64_t)object peer:(int64_t)peer parameter:(int)index
+                           path:(NSString*)path key:(NSString*)key resources:(id<OFENeoPicResources>)resources {
+    return Guard(OFENeoPicTexture{},[&] {
+        AppleAssets files(resources);
+        auto* pixels = state.objects.at(object).SetEffectImage(files,peer ? &state.objects.at(peer) : nullptr,
+                                                               index,Wide(path),Wide(key));
+        if (!pixels) return OFENeoPicTexture{};
+        auto [w,h] = pixels->GetSize();
+        return OFENeoPicTexture{pixels->id,w,h};
+    });
+}
+- (void)clearEffectImage:(int64_t)object parameter:(int)index {
+    auto it = state.objects.find(object);
+    if (it != state.objects.end()) it->second.ClearEffectImage(index);
+}
 - (OFENeoPicFrame)frame:(int64_t)object x:(int)x y:(int)y windowX:(int)wx windowY:(int)wy rgba:(int)rgba {
     return Guard(OFENeoPicFrame{},[&] {
         OFENeoPicFrame result{};
@@ -172,8 +187,8 @@ template<class T, class F> T Guard(T fallback,F fn) noexcept {
 - (BOOL)upload:(int64_t)object token:(uint64_t)token rgba:(void*)buffer capacity:(size_t)capacity
    premultiply:(BOOL)premultiply {
     return Guard(false,[&] {
-        auto* p = dynamic_cast<NeoPicPixels*>(state.objects.at(object).picture.Source().get());
-        if (!p || p->id != token) return false;
+        auto* p = state.objects.at(object).Pixels(token);
+        if (!p) return false;
         p->Upload(static_cast<uint8_t*>(buffer),capacity,premultiply);
         return true;
     });

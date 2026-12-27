@@ -15,7 +15,21 @@ int SemiTranspToAlpha(int);
 @interface CValue : NSObject
 - (NSString*)getString;
 @end
-@interface CRunApp : NSObject { @public int hdr2Options2; }
+enum { EFFECTPARAM_SURFACE = 3, GL_REPEAT = 0x2901 };
+@class CImage;
+@interface CImageBank : NSObject
+- (CImage*)getImageFromHandle:(unsigned short)handle;
+@end
+@interface CEffectParam : NSObject {
+@public NSString* name; int nValueType; unsigned short img_handle;
+}
+@end
+@interface CEffectEx : NSObject {
+@public int nParams; CEffectParam** eParams;
+}
+- (int)getIndexShader;
+@end
+@interface CRunApp : NSObject { @public int hdr2Options2; CImageBank* imageBank; }
 - (NSData*)loadResourceData:(NSString*)path;
 @end
 @interface CRun : NSObject { @public CRunApp* rhApp; int rhWindowX,rhWindowY; }
@@ -30,7 +44,7 @@ int SemiTranspToAlpha(int);
 @interface CRCom : NSObject { @public BOOL rcChanged; float rcAngle,rcScaleX,rcScaleY; }
 @end
 @interface CObject : NSObject {
-@public CObjInfo* hoOiList; CRSpr* ros; CRCom* roc;
+@public CObjInfo* hoOiList; CRSpr* ros; CRCom* roc; CEffectEx* hoEffect;
     int hoX,hoY,hoImgWidth,hoImgHeight,hoImgXSpot,hoImgYSpot;
 }
 - (void)generateEvent:(int)event withParam:(int)param;
@@ -51,11 +65,17 @@ int SemiTranspToAlpha(int);
 @interface CBitmap : NSObject { @public unsigned int* data; }
 - (id)initWithoutContext:(int)w withHeight:(int)h;
 @end
-@interface CImage : NSObject
+@interface CTexture : NSObject
+- (void)updateTextureMode:(int)mode;
+@end
+@interface CImage : CTexture
 + (CImage*)loadBitmap:(CBitmap*)bitmap;
 - (void)setResampling:(BOOL)enabled;
 @end
 class CRenderer {
 public:
+    void setEffectShader(int);
+    void setSurfaceTextureAtIndex(CTexture*, NSString*, int);
+    void removeEffectShader();
     void renderScaledRotatedImage(CImage*,float,float,float,int,int,int,int,int,int,int,int,int);
 };

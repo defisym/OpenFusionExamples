@@ -7,5 +7,6 @@
     BOOL library, displayed;
     CImage* image;
     uint64_t imageToken;
+    NSMutableDictionary* samplers;
 }
 @end
