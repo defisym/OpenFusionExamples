@@ -17,7 +17,18 @@
 @implementation CRunApp
 - (NSData*)loadResourceData:(NSString*)path { return nil; }
 @end
+@implementation CBkd2
+- (id)initWithCRun:(CRun*)run { return [super init]; }
+- (int)checkOrCreateEffectIfNeeded:(CRunApp*)app andCOI:(id)oi { return -1; }
+@end
+#ifndef NEOPIC_HOST_TEST
+UIImage* CRenderer::readFBO(int) { return nil; }
+#endif
 @implementation CRun
+- (void)addBackdrop2:(CBkd2*)item {
+    rh3Scrolling = item->obstacleType;
+    [item release];
+}
 - (CValue*)getTempDouble:(double)d { return nil; }
 - (CValue*)getTempValue:(int)n { return nil; }
 - (CValue*)getTempString:(NSString*)s { return nil; }

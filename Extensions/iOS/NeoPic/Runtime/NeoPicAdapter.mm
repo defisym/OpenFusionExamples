@@ -14,6 +14,10 @@
 #import "CBitmap.h"
 #import "CImage.h"
 #import "CImageBank.h"
+#import "CBkd2.h"
+#import "COIList.h"
+#import "CSpriteGen.h"
+#include <cstring>
 #import "CEffectEx.h"
 #import "CEffectParam.h"
 #import "CRenderer.h"
@@ -37,9 +41,9 @@ static char applicationKey, texturesKey, samplersKey;
 static NSString* Normalize(NSString* path) {
     return [path stringByReplacingOccurrencesOfString:@"\\" withString:@"/"] ?: @"";
 }
-static NSString* Relative(NSString* path,NSString* base) {
-    NSString* prefix = [base hasSuffix:@"/"] ? base : [base stringByAppendingString:@"/"];
-    return [path hasPrefix:prefix] ? [path substringFromIndex:prefix.length] : path;
+static NSString* Relative(NSString* path,NSString* base,BOOL current) {
+    NSUInteger offset = base.length + (current || ![base hasSuffix:@"/"] ? 1 : 0);
+    return offset <= path.length ? [path substringFromIndex:offset] : path;
 }
 
 @implementation CRunNeoPic
@@ -48,7 +52,7 @@ static NSString* Relative(NSString* path,NSString* base) {
     ho->hoImgWidth = [file readAUnsignedShort];
     ho->hoImgHeight = [file readAUnsignedShort];
     library = [file readAByte] != 0;
-    [file skipBytes:1];
+    callback = [file readAByte] != 0;
     BOOL keep = [file readAByte] != 0;
     [file skipBytes:1];
     BOOL filter = [file readAByte] != 0;
@@ -68,8 +72,12 @@ static NSString* Relative(NSString* path,NSString* base) {
     [engine retain];
     object = [engine create:ho->hoOiList->oilName library:library keep:keep filter:filter
                      anchor:anchor clean:clean limit:limit];
+    if (object && callback)
+        [engine change:object action:13 peer:0 path:@"" key:@"" list:@"" x:1 y:0 z:0
+              resources:(id<OFENeoPicResources>)rh->rhApp];
     return object != 0;
 }
+- (OFENeoPic*)sharedRuntime { return engine; }
 - (void)resetImage {
     [image release];
     image = nil;
@@ -255,9 +263,76 @@ static NSString* Relative(NSString* path,NSString* base) {
     NSString* path = op == 4 ? Normalize([cnd getParamExpString:rh withNum:0]) : @"";
     return object && (op == 0 || op == 5 || [engine condition:object op:op name:path]);
 }
+- (void)dispatchEvents {
+    BOOL begin = YES;
+    while (object) {
+        int event = [engine eventStep:object begin:begin];
+        if (event < 0) return;
+        begin = NO;
+        [ho generateEvent:event withParam:0];
+    }
+}
+- (BOOL)ensure:(NSString*)path key:(NSString*)key {
+    if (!object) return NO;
+    if (!library || !callback || [engine condition:object op:4 name:path]) return YES;
+    [engine change:object action:0 peer:0 path:path key:key list:@"" x:0 y:0 z:0
+         resources:(id<OFENeoPicResources>)rh->rhApp];
+    [self dispatchEvents];
+    return object && [engine condition:object op:4 name:path];
+}
+- (void)addBackdrop:(short)obstacle {
+    int g[4]{};
+    BOOL premul = (rh->rhApp->hdr2Options2 & AH2OPT2_PREMULTIPLIEDIMAGES) != 0;
+    NSData* data = [engine backdrop:object geometry:g premultiply:premul];
+    if (!data || data.length != size_t(g[0])*g[1]*4) return;
+    CBitmap* bitmap = [[CBitmap alloc] initWithoutContext:g[0] withHeight:g[1]];
+    if (!bitmap || !bitmap->data) { [bitmap release]; return; }
+    std::memcpy(bitmap->data,data.bytes,data.length);
+    CImage* source = [CImage loadBitmap:bitmap];
+    [bitmap release];
+    if (!source) return;
+    unsigned short handle = [rh->rhApp->imageBank addImage:source withXSpot:0 andYSpot:0
+                                                   andXAP:0 andYAP:0 andCount:1];
+    [source release];
+    if (handle == (unsigned short)-1) return;
+    // addBackdrop2 takes ownership. The exported CExtension convenience
+    // method has an empty implementation in this Runtime.
+    CBkd2* item = [[CBkd2 alloc] initWithCRun:rh];
+    item->img = handle;
+    item->x = ho->hoX-g[2];
+    item->y = ho->hoY-g[3];
+    item->nLayer = (short)ho->hoLayer;
+    item->obstacleType = obstacle;
+    item->colMode = CM_BITMAP;
+    item->inkEffect = ho->ros->rsEffect;
+    item->inkEffectParam = ho->ros->rsEffectParam;
+    if (ho->ros->rsEffectShader != -1)
+        item->bkdEffectShader = [item checkOrCreateEffectIfNeeded:rh->rhApp
+                                         andCOI:[rh->rhApp->OIList getOIFromHandle:ho->hoOi]];
+    [rh addBackdrop2:item];
+    if (ho->hoLayer == 0) rh->rh3Scrolling |= RH3SCROLLING_REDRAWALL;
+}
+- (void)captureFrame {
+    CRenderer* renderer = rh->rhApp->renderer;
+    if (!renderer || !renderer->renderScene.frameRtt) return;
+    const auto& scene = renderer->renderScene;
+    if (scene.width <= 0 || scene.height <= 0 || scene.width > 32768 || scene.height > 32768 ||
+        int64_t(scene.width)*scene.height > 67108864) return;
+    // The frame RTT already uses Fusion's swapped projection. readFBO
+    // restores the previous read framebuffer and returns a retained image.
+    UIImage* frame = renderer->readFBO(1);
+    if (!frame) return;
+    int handle = [engine publishImage:frame];
+    [frame release];
+    if (!handle) return;
+    [engine change:object action:23 peer:0 path:@"_TempCapture" key:@"" list:@"" x:handle y:0 z:0
+         resources:(id<OFENeoPicResources>)rh->rhApp];
+    [engine releaseHandle:handle];
+}
 - (void)action:(int)op withActExtension:(CActExtension*)act {
     if (!object) return;
     int64_t peer = 0;
+    CRunNeoPic* target = nil;
     NSString *path = @"", *key = @"", *list = @"";
     double x = 0, y = 0, z = 0;
     auto string = [&](int i) { return [act getParamExpString:rh withNum:i]; };
@@ -266,7 +341,10 @@ static NSString* Relative(NSString* path,NSString* base) {
         CObject* selected = [act getParamObject:rh withNum:0];
         if ([selected isKindOfClass:[CExtension class]]) {
             CRunNeoPic* other = (CRunNeoPic*)((CExtension*)selected)->ext;
-            if ([other isKindOfClass:[CRunNeoPic class]] && other->engine == engine) peer = other->object;
+            if ([other isKindOfClass:[CRunNeoPic class]] && other->engine == engine) {
+                target = other;
+                peer = other->object;
+            }
         }
     }
     switch (op) {
@@ -276,19 +354,39 @@ static NSString* Relative(NSString* path,NSString* base) {
         path = string(1);
         key = string(2);
         NSString* name = string(3);
-        [self setEffectImage:peer path:path key:key name:name];
+        if (target && target->library && [target ensure:Normalize(path) key:key] && object)
+            [self setEffectImage:peer path:path key:key name:name];
         return;
     }
     case 18: case 27:
         x = number(0); path = string(1);
         if (op == 18) key = string(2);
-        if (x != 0) return;
         break;
     case 21: case 26:
         list = string(0); path = string(1);
         if (op == 26) key = string(2);
         break;
-    case 3: path = string(0); break;
+    case 3: case 15: path = string(0); break;
+    case 11: [self addBackdrop:[act getParamAltValue:rh withNum:0]]; return;
+    case 12: case 13: case 22: x = number(0); break;
+    case 23: x = number(0); path = string(1); break;
+    case 24: x = number(0); y = number(1); z = number(2); break;
+    case 29: case 31: {
+        path = Normalize(string(0));
+        key = string(1);
+        NSString* output = Normalize(string(2));
+        int width = op == 31 ? [act getParamExpression:rh withNum:3] : 0;
+        int height = op == 31 ? [act getParamExpression:rh withNum:4] : 0;
+        if ([self ensure:path key:key] &&
+            ![engine save:object op:op path:path key:key output:output width:width height:height
+                   resources:(id<OFENeoPicResources>)rh->rhApp]) NSLog(@"NeoPic export failed");
+        return;
+    }
+    case 30:
+        [self captureFrame];
+        if (!library) { [self getZoneInfos]; ho->roc->rcChanged = YES; }
+        return;
+    case 32: x = number(0); y = number(1); break;
     case 8: path = string(1); break;
     case 17: x = number(1); break;
     case 5: case 16: x = number(0); y = number(1); z = number(2); break;
@@ -297,22 +395,55 @@ static NSString* Relative(NSString* path,NSString* base) {
     case 2: case 9: case 35: case 37: case 38: case 44: case 45: break;
     default: return;
     }
+    if (op == 1 && target && (![target ensure:Normalize(path) key:key] || !object)) return;
     [engine change:object action:op peer:peer path:Normalize(path) key:key list:list x:x y:y z:z
          resources:(id<OFENeoPicResources>)rh->rhApp];
-    if (!library) { [self getZoneInfos]; ho->roc->rcChanged = YES; }
+    if (op == 13) callback = x != 0;
+    if (op == 0 || op == 4 || op == 22) [self dispatchEvents];
+    if (object && !library) { [self getZoneInfos]; ho->roc->rcChanged = YES; }
 }
 - (CValue*)expression:(int)op {
     auto next = [&] { return Normalize([[ho getExpParam] getString]); };
     switch (op) {
     case 9: return [rh getTempString:[engine text:object op:14].lastPathComponent];
     case 10: case 14: case 26: case 33: return [rh getTempString:[engine text:object op:op]];
-    case 11: case 12: case 13: [ho getExpParam]; [ho getExpParam]; return [rh getTempValue:0];
-    case 15: return [rh getTempString:Relative([engine text:object op:14],next())];
-    case 16: case 31: return [rh getTempString:@""];
+    case 11: case 32: {
+        NSString* file = op == 11 ? next() : @"";
+        NSString* key = op == 11 ? [[ho getExpParam] getString] : @"";
+        if (op == 11 && ![self ensure:file key:key]) return [rh getTempValue:0];
+        return [rh getTempValue:[engine imageHandle:object op:op path:file key:key
+                                    resources:(id<OFENeoPicResources>)rh->rhApp]];
+    }
+    case 12: case 13: {
+        int value = [[ho getExpParam] getInt];
+        BOOL real = [[ho getExpParam] getInt] != 0;
+        return [rh getTempValue:[engine coordinate:object op:op value:value real:real
+            origin:(op == 12 ? rh->rh3DisplayX : rh->rh3DisplayY)
+            extent:(op == 12 ? rh->rh3WindowSx : rh->rh3WindowSy)]];
+    }
+    case 15: return [rh getTempString:Relative([engine text:object op:14],next(),YES)];
+    case 16: case 31: return [rh getTempString:[engine text:object op:op]];
     case 19: return [rh getTempString:next().lastPathComponent];
-    case 20: { NSString* file = next(); return [rh getTempString:Relative(file,next())]; }
-    case 22: [ho getExpParam]; return [rh getTempString:@""];
-    case 23: case 24: case 25: [ho getExpParam]; return [rh getTempValue:0];
+    case 20: { NSString* file = next(); return [rh getTempString:Relative(file,next(),NO)]; }
+    case 21: return [rh getTempValue:int([engine number:object op:op])];
+    case 22: case 34: {
+        int index = op == 22 ? [[ho getExpParam] getInt] : 0;
+        const auto* renderer = index == 0 ? glGetString(GL_RENDERER) : nullptr;
+        if (op == 34) return [rh getTempValue:renderer ? 1 : 0];
+        return [rh getTempString:renderer ? [NSString stringWithUTF8String:(const char*)renderer] : @""];
+    }
+    case 23: {
+        uint64_t bytes = 0;
+        if ([[ho getExpParam] getInt] == 0) {
+            NSMapTable* cache = objc_getAssociatedObject(engine,&texturesKey);
+            for (CImage* entry in [cache objectEnumerator]) {
+                if (entry->textureId != (unsigned)-1 && entry->textureWidth > 0 && entry->textureHeight > 0)
+                    bytes += uint64_t(entry->textureWidth)*entry->textureHeight*4;
+            }
+        }
+        return [rh getTempValue:int(bytes >> 20)];
+    }
+    case 24: case 25: [ho getExpParam]; return [rh getTempValue:-1];
     default: {
         double value = [engine number:object op:op];
         return ((op >= 6 && op <= 8) || op == 30) ? [rh getTempDouble:value] : [rh getTempValue:int(value)];

@@ -48,7 +48,9 @@ struct AppleAssets final : neopic::Assets {
     explicit AppleAssets(id<OFENeoPicResources> source) : app(source) {}
     std::unique_ptr<Assets> Worker() override { return std::make_unique<AppleAssets>(nil); }
     int MemoryMB() override {
-        if (os_proc_available_memory() < (64u << 20)) return -1;
+        return os_proc_available_memory() < (64u << 20) ? -1 : Footprint();
+    }
+    static int Footprint() {
         task_vm_info_data_t usage{};
         mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
         if (task_info(mach_task_self(),TASK_VM_INFO,reinterpret_cast<task_info_t>(&usage),&count) != KERN_SUCCESS)
@@ -94,35 +96,53 @@ struct AppleAssets final : neopic::Assets {
             return {static_cast<const char*>(data.bytes),data.length};
         }
     }
+    static std::shared_ptr<NeoPicPixels> Pixels(UIImage* image) {
+        CGImageRef cg = image.CGImage;
+        if (!cg) throw std::runtime_error("Invalid NeoPic image");
+        const auto w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
+        if (w > 32768 || h > 32768 || !NeoPicPixels::Valid({int(w),int(h)}))
+            throw std::runtime_error("Oversized NeoPic image");
+        auto pixels = std::make_shared<NeoPicPixels>(NeoPicTexture::Size{int(w),int(h)});
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(pixels->Data(),w,h,8,w*4,space,
+            kCGBitmapByteOrder32Little | static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedFirst));
+        CGColorSpaceRelease(space);
+        if (!ctx) throw std::runtime_error("NeoPic bitmap allocation failed");
+        CGContextDrawImage(ctx,CGRectMake(0,0,w,h),cg);
+        CGContextRelease(ctx);
+        // Convert Core Graphics premultiplied BGRA to the common straight ARGB words.
+        for (size_t i = 0; i < w*h; ++i) {
+            auto& p = pixels->Data()[i];
+            auto a = p >> 24;
+            if (!a || a == 255) continue;
+            auto channel = [=](int shift) { return std::min(255u,(((p >> shift)&255)*255+a/2)/a); };
+            p = a<<24 | channel(16)<<16 | channel(8)<<8 | channel(0);
+        }
+        return pixels;
+    }
     NeoPicTextureHandle Image(const std::wstring& path,const std::string* bytes) override {
         @autoreleasepool {
             NSData* data = bytes ? [NSData dataWithBytes:bytes->data() length:bytes->size()] : Data(path);
             UIImage* image = [UIImage imageWithData:data];
-            CGImageRef cg = image.CGImage;
-            if (!cg) throw std::runtime_error("Invalid NeoPic image");
-            const auto w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
-            if (w > 32768 || h > 32768 || !NeoPicPixels::Valid({int(w),int(h)}))
-                throw std::runtime_error("Oversized NeoPic image");
-            auto pixels = std::make_shared<NeoPicPixels>(NeoPicTexture::Size{int(w),int(h)});
-            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-            CGContextRef ctx = CGBitmapContextCreate(pixels->Data(),w,h,8,w*4,space,
-                kCGBitmapByteOrder32Little | static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedFirst));
-            CGColorSpaceRelease(space);
-            if (!ctx) throw std::runtime_error("NeoPic bitmap allocation failed");
-            CGContextDrawImage(ctx,CGRectMake(0,0,w,h),cg);
-            CGContextRelease(ctx);
-            // Convert Core Graphics premultiplied BGRA to the common straight ARGB words.
-            for (size_t i = 0; i < w*h; ++i) {
-                auto& p = pixels->Data()[i];
-                auto a = p >> 24;
-                if (!a || a == 255) continue;
-                auto channel = [=](int shift) { return std::min(255u,(((p >> shift)&255)*255+a/2)/a); };
-                p = a<<24 | channel(16)<<16 | channel(8)<<8 | channel(0);
-            }
-            return pixels;
+            return Pixels(image);
         }
     }
 };
+UIImage* PlatformImage(const NeoPicPixels& pixels) {
+    const auto [w,h] = pixels.GetSize();
+    CGColorSpaceRef color = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(nullptr,w,h,8,w*4,color,
+        kCGBitmapByteOrder32Big | static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast));
+    CGColorSpaceRelease(color);
+    if (!ctx) return nil;
+    pixels.Upload(static_cast<uint8_t*>(CGBitmapContextGetData(ctx)),size_t(w)*h*4,true);
+    CGImageRef result = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (!result) return nil;
+    UIImage* output = [UIImage imageWithCGImage:result];
+    CGImageRelease(result);
+    return output;
+}
 template<class T, class F> T Guard(T fallback,F fn) noexcept {
     try { return fn(); }
     catch (const std::exception& e) { NSLog(@"NeoPic: %s",e.what()); }
@@ -157,9 +177,69 @@ template<class T, class F> T Guard(T fallback,F fn) noexcept {
      resources:(id<OFENeoPicResources>)resources {
     Guard(false,[&] {
         AppleAssets files(resources);
-        state.objects.at(object).Change(files,op,peer ? &state.objects.at(peer) : nullptr,
-                                       Wide(path),x,y,z,Wide(key),Wide(list));
+        state.Action(files,object,op,peer,Wide(path),x,y,z,Wide(key),Wide(list));
         return true;
+    });
+}
+- (int)publishImage:(UIImage*)image {
+    return Guard(0,[&] { return state.Publish(AppleAssets::Pixels(image),true); });
+}
+- (int)publishList:(NSArray<NSString*>*)names {
+    for (NSString* name in names) if ([name containsString:@"|"]) return 0;
+    return Guard(0,[&] { return state.PublishList(Wide([names componentsJoinedByString:@"|"])); });
+}
+- (void)releaseHandle:(int)handle { state.Release(handle); }
+- (UIImage*)imageForHandle:(int)handle {
+    auto image = state.Resolve(handle);
+    return image ? PlatformImage(*image) : nil;
+}
+- (int)eventStep:(int64_t)object begin:(BOOL)begin {
+    return Guard(-1,[&] { return state.objects.at(object).EventStep(begin); });
+}
+- (int)coordinate:(int64_t)object op:(int)op value:(int)value real:(BOOL)real origin:(int)origin extent:(int)extent {
+    return Guard(0,[&] { return state.objects.at(object).Coordinate(op,value,real,origin,extent); });
+}
+- (int)imageHandle:(int64_t)object op:(int)op path:(NSString*)path key:(NSString*)key
+         resources:(id<OFENeoPicResources>)resources {
+    return Guard(0,[&] {
+        AppleAssets files(resources);
+        return state.Handle(files,object,op,Wide(path),Wide(key));
+    });
+}
+- (NSData*)backdrop:(int64_t)object geometry:(int*)geometry premultiply:(BOOL)premultiply {
+    return Guard<NSData*>(nil,[&]() -> NSData* {
+        AppleAssets files(nil);
+        auto bitmap = state.Output(files,object,11,{}, {},0,0);
+        if (!bitmap.image) return nil;
+        auto [w,h] = bitmap.image->GetSize();
+        geometry[0] = w; geometry[1] = h;
+        geometry[2] = bitmap.hotX; geometry[3] = bitmap.hotY;
+        NSMutableData* data = [NSMutableData dataWithLength:size_t(w)*h*4];
+        bitmap.image->Upload(static_cast<uint8_t*>(data.mutableBytes),data.length,premultiply);
+        return data;
+    });
+}
+- (BOOL)save:(int64_t)object op:(int)op path:(NSString*)path key:(NSString*)key output:(NSString*)output
+       width:(int)width height:(int)height resources:(id<OFENeoPicResources>)resources {
+    return Guard(false,[&]() -> bool {
+        NSString* ext = output.pathExtension.lowercaseString;
+        bool png = [ext isEqualToString:@"png"];
+        if (!png && ![ext isEqualToString:@"jpeg"] && ![ext isEqualToString:@"jpg"]) return false;
+        if ([output containsString:@"://"] && ![output hasPrefix:@"file://"]) return false;
+        NSURL* url = Locations(output).firstObject;
+        if (!url.isFileURL) return false;
+        if (!output.isAbsolutePath && ![output hasPrefix:@"file://"] &&
+            [output.pathComponents containsObject:@".."]) return false;
+        AppleAssets files(resources);
+        auto data = state.Output(files,object,op,Wide(path),Wide(key),width,height);
+        if (!data.image) return false;
+        UIImage* image = PlatformImage(*data.image);
+        if (!image) return false;
+        NSData* encoded = png ? UIImagePNGRepresentation(image) : UIImageJPEGRepresentation(image,1.0);
+        Scope access(url);
+        if (!encoded || ![NSFileManager.defaultManager createDirectoryAtURL:url.URLByDeletingLastPathComponent
+                                                withIntermediateDirectories:YES attributes:nil error:nullptr]) return false;
+        return [encoded writeToURL:url options:NSDataWritingAtomic error:nullptr];
     });
 }
 - (OFENeoPicTexture)effectImage:(int64_t)object peer:(int64_t)peer parameter:(int)index
@@ -197,6 +277,7 @@ template<class T, class F> T Guard(T fallback,F fn) noexcept {
     return Guard(false,[&] { return state.objects.at(object).Condition(op,Wide(name)); });
 }
 - (double)number:(int64_t)object op:(int)op {
+    if (op == 21) return AppleAssets::Footprint();
     return Guard(0.,[&] { return state.Number(object,op); });
 }
 - (NSString*)text:(int64_t)object op:(int)op {

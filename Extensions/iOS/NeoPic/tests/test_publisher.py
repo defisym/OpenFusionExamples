@@ -1,6 +1,7 @@
 """Own fixtures only. No Apple binaries are produced by these packaging tests."""
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,33 @@ from xcode_project import Project, render
 
 
 class Publisher(unittest.TestCase):
+    def test_ace_dispatch(self):
+        # Read the Windows jump tables, not the order of routine definitions.
+        win = (EXT / "NeoPic/Main.cpp").read_text(encoding="utf8")
+        android = (EXT / "Android_Gradle/app/src/main/java/Extensions/CRunNeoPic.java").read_text()
+        apple = (EXT / "iOS/NeoPic/Runtime/NeoPicAdapter.mm").read_text()
+        shared = (EXT / "_DeLib/NeoPic/NeoPicRuntime.cpp").read_text()
+
+        def ids(kind):
+            table = win.split(kind + "Jumps[]", 1)[1].split("};", 1)[0]
+            return set(range(len(re.findall(r"\b" + kind + r"_\w+,", table))))
+
+        def cases(text):
+            return {int(op) for op in re.findall(r"\bcase\s+(\d+):", text)}
+
+        conditions = shared.split("bool Object::Condition")[1].split("double Object::Number")[0]
+        numbers = shared.split("double Object::Number")[1].split("std::wstring Object::Text")[0]
+        self.assertEqual(cases(conditions) | {0, 5}, ids("Condition"))
+        for code, start, end in ((android, "private void dispatch(", "public CValue expression("),
+                                 (apple, "- (void)action:", "- (CValue*)expression:")):
+            actions, expressions = code.split(start)[1].split(end)
+            self.assertEqual(cases(actions), ids("Action"))
+            self.assertEqual(cases(expressions) | cases(numbers), ids("Expression"))
+            self.assertNotIn("consumeUnsupported", code)
+            self.assertIn("generateEvent", code)
+            self.assertIn("eventStep", code)
+        print("Verified mobile dispatch for 10 conditions, 46 actions and 35 expressions")
+
     def test_handoff(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

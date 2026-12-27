@@ -2,7 +2,22 @@
 #import <Foundation/Foundation.h>
 
 // Only signatures touched by the exporter glue. No licensed SDK is needed in CI.
-@class CCreateObjectInfo, CRunExtension, CRun, CValue;
+@class CCreateObjectInfo, CRunExtension, CRun, CValue, CRunApp;
+@interface UIImage : NSObject
+@end
+enum { CM_BITMAP=1, RH3SCROLLING_REDRAWALL=4, GL_RENDERER=7937 };
+static inline const unsigned char* glGetString(int) { return (const unsigned char*)"test"; }
+@interface COIList : NSObject
+- (id)getOIFromHandle:(short)handle;
+@end
+@interface CBkd2 : NSObject {
+@public unsigned short img; int x,y,inkEffect,inkEffectParam,bkdEffectShader;
+    short nLayer,obstacleType,colMode;
+}
+- (id)initWithCRun:(CRun*)run;
+- (int)checkOrCreateEffectIfNeeded:(CRunApp*)app andCOI:(id)oi;
+@end
+class CRenderer;
 enum { REFLAG_DISPLAY=1, BOP_COPY=0, BOP_BLEND=1, BOP_EFFECTEX=13, BOP_MASK=4095,
        BOP_RGBAFILTER=4096, AH2OPT2_PREMULTIPLIEDIMAGES=8 };
 int SemiTranspToAlpha(int);
@@ -14,10 +29,13 @@ int SemiTranspToAlpha(int);
 @end
 @interface CValue : NSObject
 - (NSString*)getString;
+- (int)getInt;
 @end
 enum { EFFECTPARAM_SURFACE = 3, GL_REPEAT = 0x2901 };
 @class CImage;
 @interface CImageBank : NSObject
+- (unsigned short)addImage:(CImage*)source withXSpot:(short)x andYSpot:(short)y andXAP:(short)xa
+                   andYAP:(short)ya andCount:(short)count;
 - (CImage*)getImageFromHandle:(unsigned short)handle;
 @end
 @interface CEffectParam : NSObject {
@@ -29,10 +47,13 @@ enum { EFFECTPARAM_SURFACE = 3, GL_REPEAT = 0x2901 };
 }
 - (int)getIndexShader;
 @end
-@interface CRunApp : NSObject { @public int hdr2Options2; CImageBank* imageBank; }
+@interface CRunApp : NSObject { @public int hdr2Options2; CImageBank* imageBank; COIList* OIList; CRenderer* renderer; }
 - (NSData*)loadResourceData:(NSString*)path;
 @end
-@interface CRun : NSObject { @public CRunApp* rhApp; int rhWindowX,rhWindowY; }
+@interface CRun : NSObject { @public CRunApp* rhApp; int rhWindowX,rhWindowY;
+    int rh3WindowSx,rh3WindowSy,rh3DisplayX,rh3DisplayY,rh3Scrolling;
+}
+- (void)addBackdrop2:(CBkd2*)item;
 - (CValue*)getTempDouble:(double)d;
 - (CValue*)getTempValue:(int)n;
 - (CValue*)getTempString:(NSString*)s;
@@ -45,7 +66,7 @@ enum { EFFECTPARAM_SURFACE = 3, GL_REPEAT = 0x2901 };
 @end
 @interface CObject : NSObject {
 @public CObjInfo* hoOiList; CRSpr* ros; CRCom* roc; CEffectEx* hoEffect;
-    int hoX,hoY,hoImgWidth,hoImgHeight,hoImgXSpot,hoImgYSpot;
+    int hoX,hoY,hoImgWidth,hoImgHeight,hoImgXSpot,hoImgYSpot,hoLayer; short hoOi;
 }
 - (void)generateEvent:(int)event withParam:(int)param;
 @end
@@ -60,12 +81,14 @@ enum { EFFECTPARAM_SURFACE = 3, GL_REPEAT = 0x2901 };
 @end
 @interface CActExtension : CCndExtension
 - (CObject*)getParamObject:(CRun*)run withNum:(int)index;
+- (short)getParamAltValue:(CRun*)run withNum:(int)index;
+- (int)getParamExpression:(CRun*)run withNum:(int)index;
 - (double)getParamExpDouble:(CRun*)run withNum:(int)index;
 @end
 @interface CBitmap : NSObject { @public unsigned int* data; }
 - (id)initWithoutContext:(int)w withHeight:(int)h;
 @end
-@interface CTexture : NSObject
+@interface CTexture : NSObject { @public unsigned textureId; int textureWidth,textureHeight; }
 - (void)updateTextureMode:(int)mode;
 @end
 @interface CImage : CTexture
@@ -74,6 +97,8 @@ enum { EFFECTPARAM_SURFACE = 3, GL_REPEAT = 0x2901 };
 @end
 class CRenderer {
 public:
+    struct { void* frameRtt; int width,height; } renderScene{};
+    UIImage* readFBO(int);
     void setEffectShader(int);
     void setSurfaceTextureAtIndex(CTexture*, NSString*, int);
     void removeEffectShader();

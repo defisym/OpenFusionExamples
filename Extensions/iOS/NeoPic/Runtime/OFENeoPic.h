@@ -17,7 +17,19 @@ typedef struct {
     int width, height;
 } OFENeoPicTexture;
 
+@class UIImage;
 @interface OFENeoPic : NSObject
+- (int)publishImage:(UIImage*)image;
+- (int)publishList:(NSArray<NSString*>*)names;
+- (void)releaseHandle:(int)handle;
+- (UIImage*)imageForHandle:(int)handle;
+- (int)eventStep:(int64_t)object begin:(BOOL)begin;
+- (int)coordinate:(int64_t)object op:(int)op value:(int)value real:(BOOL)real origin:(int)origin extent:(int)extent;
+- (int)imageHandle:(int64_t)object op:(int)op path:(NSString*)path key:(NSString*)key
+         resources:(id<OFENeoPicResources>)resources;
+- (NSData*)backdrop:(int64_t)object geometry:(int*)geometry premultiply:(BOOL)premultiply;
+- (BOOL)save:(int64_t)object op:(int)op path:(NSString*)path key:(NSString*)key output:(NSString*)output
+       width:(int)width height:(int)height resources:(id<OFENeoPicResources>)resources;
 - (int64_t)create:(NSString*)name library:(BOOL)library keep:(BOOL)keep filter:(BOOL)filter
            anchor:(int)anchor clean:(BOOL)clean limit:(int)limit;
 - (void)close:(int64_t)object;

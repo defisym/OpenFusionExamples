@@ -7,6 +7,13 @@
 #include <cstdlib>
 
 static bool readLibrary;
+static int operation,changes,released;
+@implementation UIImage
+@end
+UIImage* CRenderer::readFBO(int scene) {
+    assert(scene == 1);
+    return [[UIImage alloc] init];
+}
 static CExtension* lib;
 static NSString* name;
 static int loads, cleared, live, draws, unit;
@@ -29,13 +36,16 @@ static CTexture* bound[3];
 @end
 @implementation CCndExtension
 - (NSString*)getParamExpString:(CRun*)run withNum:(int)i {
+    if (operation == 31) return i == 0 ? @"input" : i == 1 ? @"key" : @"out.png";
     assert(i >= 1 && i <= 3);
     return i == 1 ? @"dir\\file" : i == 2 ? @"password" : name;
 }
 @end
 @implementation CActExtension
 - (CObject*)getParamObject:(CRun*)run withNum:(int)i { assert(i == 0); return lib; }
-- (double)getParamExpDouble:(CRun*)run withNum:(int)i { abort(); }
+- (int)getParamExpression:(CRun*)run withNum:(int)i { return i*10; }
+- (short)getParamAltValue:(CRun*)run withNum:(int)i { return 2; }
+- (double)getParamExpDouble:(CRun*)run withNum:(int)i { return i == 1 ? 1.5 : i+2; }
 @end
 
 #pragma clang diagnostic push
@@ -47,6 +57,28 @@ static CTexture* bound[3];
     return library ? 1 : 2;
 }
 - (void)close:(int64_t)object {}
+- (int)publishImage:(UIImage*)image { assert(image); return 72; }
+- (void)releaseHandle:(int)handle { assert(handle == 72); ++released; }
+- (NSData*)backdrop:(int64_t)object geometry:(int*)g premultiply:(BOOL)premultiply {
+    unsigned int value = 0xff112233;
+    g[0] = g[1] = 1;
+    return [NSData dataWithBytes:&value length:4];
+}
+- (void)change:(int64_t)object action:(int)op peer:(int64_t)peer path:(NSString*)path
+           key:(NSString*)key list:(NSString*)list x:(double)x y:(double)y z:(double)z
+     resources:(id<OFENeoPicResources>)resources {
+    assert(object == 2);
+    if (operation == 30) assert(op == 23 && x == 72 && [path isEqualToString:@"_TempCapture"]);
+    else assert(op == 24 && x == 2 && y == 1.5 && z == 4);
+    ++changes;
+}
+- (BOOL)save:(int64_t)object op:(int)op path:(NSString*)path key:(NSString*)key output:(NSString*)output
+       width:(int)w height:(int)h resources:(id<OFENeoPicResources>)resources {
+    assert(object == 2 && op == 31 && w == 30 && h == 40);
+    assert([path isEqualToString:@"input"] && [key isEqualToString:@"key"] && [output isEqualToString:@"out.png"]);
+    ++changes;
+    return YES;
+}
 - (OFENeoPicTexture)effectImage:(int64_t)object peer:(int64_t)peer parameter:(int)index
                            path:(NSString*)path key:(NSString*)key resources:(id<OFENeoPicResources>)resources {
     assert(object == 2 && peer == 1 && [path isEqualToString:@"dir/file"] && [key isEqualToString:@"password"]);
@@ -79,6 +111,8 @@ static CTexture* bound[3];
 - (void)dealloc { free(data); [super dealloc]; }
 @end
 @implementation CImageBank
+- (unsigned short)addImage:(CImage*)source withXSpot:(short)x andYSpot:(short)y andXAP:(short)xa
+                   andYAP:(short)ya andCount:(short)count { return 12; }
 - (CImage*)getImageFromHandle:(unsigned short)handle { assert(handle == 12); return bank; }
 @end
 @implementation CTexture
@@ -155,6 +189,20 @@ int main() {
         pic->ho->hoEffect = nil;
         @autoreleasepool { [pic displayRunObject:&renderer]; }
         assert(cleared == 2 && live == 2);
+        run->rhApp->renderer = &renderer;
+        renderer.renderScene = {&renderer,2,2};
+        pic->ho->ros->rsEffectShader = -1;
+        operation = 11;
+        [pic action:operation withActExtension:act];
+        assert(run->rh3Scrolling == (2 | RH3SCROLLING_REDRAWALL));
+        operation = 24;
+        [pic action:operation withActExtension:act];
+        operation = 30;
+        [pic action:operation withActExtension:act];
+        operation = 31;
+        [pic action:operation withActExtension:act];
+        assert(changes == 3 && released == 1);
+        NSLog(@"PASS NeoPic backdrop, blur, frame capture and scaled export dispatch");
         [pic destroyRunObject:NO];
         [pic release];
         [source release];

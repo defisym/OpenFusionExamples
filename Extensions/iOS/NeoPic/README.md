@@ -14,6 +14,30 @@ folders and bundle resources only. Use files or bundle assets for preload.
 Memory accounting uses the process footprint, cache estimates and an early
 warning when available process memory drops below 64 MiB.
 
+## Platform integration
+
+The common mobile ACE table and handle lifetime rules are documented in
+NeoPic-JNI.md. On iOS obtain the application bridge from a live CRunNeoPic
+instance via sharedRuntime. Use publishImage:, imageForHandle:, publishList:
+and releaseHandle: for explicit image and list exchange. No cSurface pointer
+or C++ vector address crosses the Fusion integer ABI.
+
+* A11 uploads the transformed pixels to CImageBank, then passes a CBkd2
+  to CRun.addBackdrop2. The CExtension convenience method in the inspected
+  exporter has an empty body. A30 reads the frame RTT with readFBO(1).
+  The exporter supplies the swapped projection and returns a retained UIImage.
+  Validate the actual frame timing, orientation, scrolling and collision masks
+  in a Fusion app on a device.
+* A29/A31 write [PNG](https://developer.apple.com/documentation/uikit/uiimage/pngdata%28%29)
+  or JPEG atomically. Use relative names in Documents, writable absolute
+  paths or local file URLs. Bundle and asset URLs are read-only.
+* E21 uses the process physical footprint. E22/E34 identify the current
+  [OpenGL ES renderer](https://developer.apple.com/documentation/opengles/glgetstring%28_%3A%29).
+  E23 counts live uploaded NeoPic texture dimensions at four bytes per pixel.
+  E24/E25 return -1, as in Windows with DXGI disabled. A Metal
+  [working set recommendation](https://developer.apple.com/documentation/metal/mtldevice/recommendedmaxworkingsetsize)
+  does not describe the Fusion OpenGL context's VRAM budget or reservations.
+
 ## Set Effect Image Param (Action 25)
 
 On the display, pass the Lib, file, decryption key and exact Fusion surface
@@ -52,8 +76,8 @@ NeoPic.ext.
 Run tests/test_publisher.py on Windows or macOS to check the .ext round trip,
 ABI header validation and idempotent Xcode configuration using owned fixtures.
 On macOS, tests/check_adapter.py checks the glue against the Apple SDK and
-Fusion declarations. It also runs Action 25 against a recording renderer and
-a stub native bridge on macOS to verify binding order and cleanup. Pass --native with a directory containing the two verified
+Fusion declarations. It also exercises sampler order, cleanup, backdrop,
+capture, blur and export dispatch with a recording renderer and ABI stub on macOS. Pass --native with a directory containing the two verified
 component folders to package NeoPic.ext and link its contents against the real
 OFEEncryption framework for all three targets. Only the Fusion symbols are
 substituted. Run an actual Fusion export to verify SDK integration and rendering. See ../../Android_Gradle/NeoPic-JNI.md for mobile ACE coverage.
