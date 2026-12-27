@@ -143,6 +143,11 @@ public:
                 int(std::ceil(scaled.width*s + scaled.height*c - 1e-7))};
     }
 
+    std::shared_ptr<Image> Transformed(const NeoPicTexture& input, const Transform& t, int& hx, int& hy);
+    static std::shared_ptr<Image> Resize(const Image& image, Size size);
+    static std::shared_ptr<Image> ChangeAlpha(const Image& image, int color, int alpha);
+    static std::shared_ptr<Image> StackBlur(const Image& image, int radius, float scale, int divide);
+    static std::shared_ptr<Image> Perspective(const Image& image, const std::wstring& matrix, int& hx, int& hy);
     void WithTransformedBitmap(const NeoPicTexture& input, const Transform& t,
                                const BitmapCallback& callback) override;
 };

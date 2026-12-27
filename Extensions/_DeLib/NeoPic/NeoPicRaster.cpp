@@ -1,4 +1,7 @@
 #include "NeoPicRaster.h"
+#include <bit>
+#include <sstream>
+#include <thread>
 
 namespace {
 using Image = NeoPicPixels;
@@ -27,14 +30,21 @@ std::uint32_t Filter(const Image& src, double x, double y) {
 
 void NeoPicRaster::WithTransformedBitmap(const NeoPicTexture& input, const Transform& t,
                                                   const BitmapCallback& callback) {
+    int hx, hy;
+    if (auto result = Transformed(input,t,hx,hy)) callback(*result,hx,hy);
+}
+
+std::shared_ptr<Image> NeoPicRaster::Transformed(const NeoPicTexture& input, const Transform& t,
+                                                  int& hx, int& hy) {
     const auto& src = Native(input);
     const auto [w,h] = src.GetSize();
     const auto sx = std::abs(t.scaleX), sy = std::abs(t.scaleY);
-    if (!sx || !sy) return;
-    int hx = int(t.hotX * sx), hy = int(t.hotY * sy);
+    if (!sx || !sy) return {};
+    hx = int(t.hotX * sx);
+    hy = int(t.hotY * sy);
     const auto size = Bounds(t.Scaled(src.GetSize()), t.angle, hx, hy);
     auto dst = Allocate(size);
-    if (!dst) return;
+    if (!dst) return {};
     const auto rad = t.angle * std::numbers::pi / 180.;
     const auto c = std::cos(rad), s = std::sin(rad);
     for (int y = 0; y < size.height; ++y) {
@@ -45,5 +55,139 @@ void NeoPicRaster::WithTransformedBitmap(const NeoPicTexture& input, const Trans
             dst->Data()[y * size.width + x] = t.resample ? Filter(src,u,v) : src.Data()[int(v)*w + int(u)];
         }
     }
-    callback(*dst, hx, hy);
+    return dst;
+}
+
+std::shared_ptr<Image> NeoPicRaster::Resize(const Image& src, Size size) {
+    auto dst = Allocate(size);
+    if (!dst) return {};
+    const auto [w,h] = src.GetSize();
+    for (int y = 0; y < size.height; ++y)
+        for (int x = 0; x < size.width; ++x)
+            dst->Data()[y*size.width+x] = Filter(src,(x+.5)*w/size.width,(y+.5)*h/size.height);
+    return dst;
+}
+
+std::shared_ptr<Image> NeoPicRaster::ChangeAlpha(const Image& src, int color, int alpha) {
+    auto dst = Allocate(src.GetSize());
+    // Fusion's RGB() stores red in the least significant byte.
+    auto rgb = std::uint32_t(color);
+    auto match = color == -1 ? src.Data()[0] & 0xffffffu
+        : ((rgb & 255)<<16) | (rgb & 0xff00) | ((rgb>>16)&255);
+    for (std::size_t n = 0; n < src.pixels.size(); ++n) {
+        auto p = src.Data()[n], value = p & 0xffffffu;
+        dst->Data()[n] = value == match ? value : alpha == -1 ? p : value | (std::uint32_t(alpha)<<24);
+    }
+    return dst;
+}
+
+namespace {
+// Fusion's separable StackBlur kernel on packed ARGB, including the alpha
+// channel. Running sums give constant work per pixel even at radius 254.
+void BlurPass(const Image& src, Image& dst, int radius, bool vertical, int workers) {
+    auto [w,h] = src.GetSize();
+    int lines = vertical ? w : h, length = vertical ? h : w, stride = vertical ? w : 1;
+    const unsigned divisor = (radius+1)*(radius+1);
+    const int shift = int(std::bit_width(divisor))+8;
+    const unsigned multiplier = ((1u<<shift)+divisor-1)/divisor;
+    workers = std::min(lines,workers);
+    auto process = [&](int worker) {
+        for (int row = worker; row < lines; row += workers) {
+            const int offset = vertical ? row : row*w;
+            auto sample = [&](int x) { return src.Data()[offset+std::clamp(x,0,length-1)*stride]; };
+            int sum[4]{}, left[4]{}, right[4]{};
+            auto channel = [](unsigned p,int c) { return int((p >> (8*c)) & 255); };
+            for (int j = -radius; j <= radius+1; ++j) {
+                const auto p = sample(j);
+                for (int c = 0; c < 4; ++c) {
+                    const auto v = channel(p,c);
+                    sum[c] += (radius+1-std::abs(j))*v;
+                    (j <= 0 ? left : right)[c] += v;
+                }
+            }
+            for (int x = 0; x < length; ++x) {
+                unsigned result = 0;
+                const auto first = sample(x-radius), mid = sample(x+1), last = sample(x+radius+2);
+                for (int c = 0; c < 4; ++c) {
+                    result |= ((unsigned(sum[c])*multiplier)>>shift) << (8*c);
+                    sum[c] += right[c]-left[c];
+                    left[c] += channel(mid,c)-channel(first,c);
+                    right[c] += channel(last,c)-channel(mid,c);
+                }
+                dst.Data()[offset+x*stride] = result;
+            }
+        }
+    };
+    std::vector<std::thread> threads;
+    threads.reserve(workers-1);
+    int next = 1;
+    try {
+        for (; next < workers; ++next) threads.emplace_back(process,next);
+    } catch (const std::system_error&) {
+        for (; next < workers; ++next) process(next);
+    }
+    process(0);
+    for (auto& thread : threads) thread.join();
+}
+}
+
+std::shared_ptr<Image> NeoPicRaster::StackBlur(const Image& src, int radius, float scale, int divide) {
+    scale = std::max(1.f,scale);
+    radius = std::clamp(radius,0,254);
+    int cores = std::max(1,int(std::thread::hardware_concurrency()));
+    int workers = divide == -1 ? cores : std::clamp(divide,1,cores);
+    const auto [w,h] = src.GetSize();
+    Size size{std::max(1,int(w/scale)),std::max(1,int(h/scale))};
+    auto reduced = scale == 1 ? nullptr : Resize(src,size);
+    auto tmp = Allocate(size);
+    BlurPass(reduced ? *reduced : src,*tmp,radius,false,workers);
+    auto result = reduced ? std::move(reduced) : Allocate(size);
+    BlurPass(*tmp,*result,radius,true,workers);
+    tmp.reset();
+    return scale == 1 ? result : Resize(*result,src.GetSize());
+}
+
+std::shared_ptr<Image> NeoPicRaster::Perspective(const Image& src, const std::wstring& matrix,
+                                                 int& hx, int& hy) {
+    // Parse Fusion's {{a,b,c},{d,e,f},{g,h,i}} in the invariant locale.
+    auto text = matrix;
+    for (auto& c : text) if (c == L'{' || c == L'}' || c == L',') c = L' ';
+    std::wistringstream input(text);
+    input.imbue(std::locale::classic());
+    double m[9];
+    for (double& value : m) if (!(input >> value) || !std::isfinite(value)) return {};
+    if (!(input >> std::ws).eof()) return {};
+    const auto [a,b,c,d,e,f,g,h,i] = m;
+    if (a == 1 && e == 1 && i == 1 && !b && !c && !d && !f && !g && !h) return {};
+    // Homogeneous division cancels the inverse determinant.
+    const double inverse[] = {e*i-f*h,c*h-b*i,b*f-c*e, f*g-d*i,a*i-c*g,c*d-a*f,
+                              d*h-e*g,b*g-a*h,a*e-b*d};
+    double det = a*inverse[0]+b*inverse[3]+c*inverse[6];
+    if (!std::isfinite(det) || det == 0 || !i) return {};
+    auto project = [](const double* mat, double x, double y) {
+        double z = mat[6]*x+mat[7]*y+mat[8];
+        return std::pair{(mat[0]*x+mat[1]*y+mat[2])/z,(mat[3]*x+mat[4]*y+mat[5])/z};
+    };
+    auto valid = [](double v) { return std::isfinite(v) && std::abs(v) <= INT32_MAX; };
+    auto [w,height] = src.GetSize();
+    double left = c/i, top = f/i, right = left, bottom = top;
+    for (int y : {0,height}) for (int x : {0,w}) {
+        if ((g*x+h*y+i)/i <= 0) return {}; // Horizon crosses the image.
+        auto [u,v] = project(m,x,y);
+        if (!valid(u) || !valid(v)) return {};
+        left = std::min(left,u); right = std::max(right,u);
+        top = std::min(top,v); bottom = std::max(bottom,v);
+    }
+    auto [hotX,hotY] = project(m,hx,hy);
+    if (!valid(hotX) || !valid(hotY) || right-left > 32768 || bottom-top > 32768) return {};
+    Size size{int(right-left),int(bottom-top)};
+    auto result = Allocate(size);
+    if (!result) return {};
+    for (int y = 0; y < size.height; ++y) for (int x = 0; x < size.width; ++x) {
+        auto [u,v] = project(inverse,double(int(left))+x,double(int(top))+y);
+        if (std::isfinite(u) && std::isfinite(v))
+            result->Data()[y*size.width+x] = src.Data()[int(std::clamp(v,0.,height-1.))*w+int(std::clamp(u,0.,w-1.))];
+    }
+    hx = int(hotX); hy = int(hotY);
+    return result;
 }

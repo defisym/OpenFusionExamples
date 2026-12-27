@@ -33,6 +33,25 @@ int main() {
     CHECK(!renderer.OffsetImage(input,-1,0,true)->IsTransparent());
     CHECK(!renderer.Mosaic(input,{0,10}));
 
+    auto keyed = NeoPicRaster::ChangeAlpha(input,0x0000ff,128);
+    CHECK(keyed->Data()[0] == 0x00ff0000 && keyed->Data()[1] == 0x800000ff);
+    CHECK(NeoPicRaster::ChangeAlpha(input,-1,-1)->IsTransparent());
+    CHECK(input.Data()[0] == 0xffff0000);
+    Image impulse({3,1});
+    impulse.Data()[1] = 0xffffffff;
+    auto blur = NeoPicRaster::StackBlur(impulse,1,1,2);
+    CHECK(blur->Data()[0] == 0x3f3f3f3f && blur->Data()[1] == 0x7f7f7f7f && blur->Data()[2] == 0x3f3f3f3f);
+    Image solid({1,1});
+    solid.Data()[0] = 0xffffffff;
+    CHECK(NeoPicRaster::StackBlur(solid,254,100,-1)->Data()[0] == 0xffffffff);
+    int hx = 1, hy = 0;
+    CHECK(!NeoPicRaster::Perspective(input,L"{{1,0,0},{0,0,0},{0,0,1}}",hx,hy));
+    CHECK(!NeoPicRaster::Perspective(input,L"{{1,0,0},{0,1,0},{-1,0,1}}",hx,hy));
+    auto warp = NeoPicRaster::Perspective(input,L"{{2,0,0},{0,1,0},{0,0,1}}",hx,hy);
+    CHECK(warp && warp->GetSize() == Image::Size{4,1} && hx == 2 && hy == 0);
+    CHECK(warp->Data()[1] == 0xffff0000 && warp->Data()[2] == 0x000000ff);
+    CHECK(!NeoPicRaster::Resize(input,{INT32_MAX,2}));
+
     NeoPicRenderer::Tiles tiles;
     for (int i = 0; i < 9; ++i) {
         auto tile = std::make_shared<Image>(Image::Size{2,2});
