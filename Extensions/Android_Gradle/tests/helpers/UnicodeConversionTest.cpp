@@ -31,6 +31,29 @@ int main() {
     check(to_utf16_bytes(std::wstring_view(L"A\0B", 3)) == std::vector<std::uint8_t>({0x41, 0, 0, 0, 0x42, 0}));
     check(to_utf16_string(std::string_view("\xf4\x8f\xbf\xbf")) == u"\U0010ffff");
 
+    UnicodeIndexMap map;
+    const std::u32string points = U"A\u4e2d\U0001f600";
+    check(to_utf32_string(utf8, &map) == points);
+    check(map.offsets == std::vector<std::size_t>({0, 1, 4, 8}));
+    check(map.sourceOffset(2) == 4 && map.codePointAt(6) == 2 && map.prefixLength(6) == 3);
+    check(map.codePointAt(8) == 3 && map.sourceOffset(3) == 8 && map.prefixLength(9) == std::size_t(-1));
+    check(to_utf8_string(points, &map) == utf8 && map.sourceOffset(3) == 8);
+    check(to_utf32_string(units, &map) == points);
+    check(map.offsets == std::vector<std::size_t>({0, 1, 2, 4}));
+    check(map.codePointAt(3) == 2 && map.prefixLength(3) == 3);
+    check(to_utf16_string(points, &map) == units && map.sourceOffset(3) == 4);
+    check(to_utf32_string(wide, &map) == points && map.sourceOffset(3) == wide.size());
+    check(utf32_to_wide(points, &map) == wide && map.sourceOffset(3) == wide.size());
+    check(to_utf32_string(u"", &map).empty() && map.offsets == std::vector<std::size_t>{0});
+    check(to_utf32_string(std::u16string_view(u"A\0B", 3)) == std::u32string(U"A\0B", 3));
+    check(to_utf32_string(std::u16string{0xd800, u'x', 0xdc00}, &map) == U"\ufffdx\ufffd");
+    check(map.offsets == std::vector<std::size_t>({0, 1, 2, 3}));
+    const std::u32string edges{0, 0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff};
+    check(to_utf32_string(to_utf8_string(edges)) == edges);
+    check(to_utf32_string(to_utf16_string(edges)) == edges);
+    check(to_utf32_string(utf32_to_wide(edges)) == edges);
+    check(to_utf32_string(to_utf8_string(std::u32string{0xd800, 0x110000})) == U"\ufffd\ufffd");
+
     // Wide input historically preserves raw UTF-16 units, including isolated surrogates.
     const std::wstring surrogate(1, static_cast<wchar_t>(0xd800));
     check(to_utf16_string(std::wstring_view(surrogate)) == std::u16string(1, 0xd800));
@@ -39,6 +62,7 @@ int main() {
     for (const auto* text : {"\x80", "\xc0\x80", "\xe4\xb8", "\xe4x\xad",
             "\xed\xa0\x80", "\xf0\x9f", "\xf4\x90\x80\x80", "\xf5\x80\x80\x80"}) {
         invalid([&] { to_utf16_string(std::string_view(text)); });
+        invalid([&] { to_utf32_string(std::string_view(text)); });
     }
     if (sizeof(wchar_t) > 2) {
         const std::wstring outside(1, static_cast<wchar_t>(0x110000));
