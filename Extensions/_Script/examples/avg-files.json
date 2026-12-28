@@ -1,0 +1,18 @@
+{
+    "resources": [
+        "data",
+        "localization",
+        "settings/settings_Template.ini",
+        "settings/settings_Dynamic.ini",
+        "savings/_Sys",
+        "savings/_Global/Appreciation_Definition",
+        "savings/_Global/Data_Template.sav"
+    ],
+    "defaults": {
+        "settings/settings.ini": "settings/settings.ini",
+        "savings/_Global/_Cache": "savings/_Global/_Cache",
+        "savings/_Global/_GlobalProgress": "savings/_Global/_GlobalProgress",
+        "savings/_Global/Appreciation_Progress": "savings/_Global/Appreciation_Progress"
+    },
+    "writable": ["savings", "data/dialogue/_External"]
+}
