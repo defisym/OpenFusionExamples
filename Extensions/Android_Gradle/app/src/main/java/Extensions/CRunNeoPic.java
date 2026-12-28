@@ -58,6 +58,13 @@ public final class CRunNeoPic extends CRunExtension {
         samplers.detach(storage);
         if (image != null) { storage.detach(image); image = null; }
     }
+    @Override public void pauseRunObject() {
+        // Preserve pending screenshots while the old EGL context is still current.
+        if (live()) {
+            try { NeoPicNative.preserveCaptures(storage.handle); }
+            catch (RuntimeException ex) { failure(ex); }
+        }
+    }
     @Override public void destroyRunObject(boolean fast) {
         reinitDisplay();
         if (object != 0) NeoPicNative.close(storage.handle, object);

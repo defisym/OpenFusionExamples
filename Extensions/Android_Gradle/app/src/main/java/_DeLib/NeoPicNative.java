@@ -20,6 +20,9 @@ public final class NeoPicNative {
     public static synchronized native int imageHandle(long app, long object, NeoPicStorage storage,
                                                       int op, String path, String key);
     static synchronized native int publishList(long app, String list);
+    static synchronized native void capture(long app, long object, int width, int height, Object snapshot);
+    static synchronized native Object snapshot(long app, long object, long token);
+    public static synchronized native void preserveCaptures(long app);
     static synchronized native int publishImage(long app, int width, int height, int[] data);
     static synchronized native void releaseHandle(long app, int handle);
     static synchronized native int[] bitmap(long app, long object, NeoPicStorage storage,

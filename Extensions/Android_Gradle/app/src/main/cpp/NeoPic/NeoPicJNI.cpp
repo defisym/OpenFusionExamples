@@ -4,11 +4,84 @@
 namespace {
 // Entry points synchronize on NeoPicNative.class. Only the preload reader
 // owns a global storage reference. Its worker acquires its own JNIEnv.
-std::map<jlong,neopic::Application> apps;
 jlong nextId = 1;
-neopic::Object& Get(jlong app,jlong id) { return apps.at(app).objects.at(id); }
 struct JavaFailure {};
 void Check(JNIEnv* e) { if (e->ExceptionCheck()) throw JavaFailure{}; }
+
+// Capture resources are tied to the native image ID, not a display object.
+// This keeps library entries, aliases and callbacks alive across slot changes.
+struct Capture {
+    std::weak_ptr<NeoPicPixels> pixels;
+    jobject snapshot = nullptr;
+    bool ready = false;
+};
+struct AndroidApplication : neopic::Application {
+    std::map<std::uint64_t,Capture> captures;
+
+    void Collect(JNIEnv* env, bool all = false) {
+        for (auto it = captures.begin(); it != captures.end();) {
+            if (!all && !it->second.pixels.expired()) { ++it; continue; }
+            auto snapshot = it->second.snapshot;
+            auto cls = env->GetObjectClass(snapshot);
+            auto close = env->GetMethodID(cls, "close", "()V");
+            if (close) env->CallVoidMethod(snapshot, close);
+            env->DeleteLocalRef(cls);
+            env->DeleteGlobalRef(snapshot);
+            it = captures.erase(it);
+            Check(env);
+        }
+    }
+
+    // The existing raster ABI reserves an ARGB buffer even for a texture.
+    // Fill it only when a consumer actually needs pixels, then reuse that copy.
+    void Read(JNIEnv* env, const NeoPicPixels* image) {
+        if (!image || captures.empty()) return;
+        auto it = captures.find(image->id);
+        if (it == captures.end() || it->second.ready) return;
+        auto& capture = it->second;
+        auto target = capture.pixels.lock();
+        if (!target) throw std::runtime_error("Expired capture");
+        auto cls = env->GetObjectClass(capture.snapshot);
+        auto read = env->GetMethodID(cls, "readPixels", "()[I");
+        env->DeleteLocalRef(cls);
+        Check(env);
+        auto data = static_cast<jintArray>(env->CallObjectMethod(capture.snapshot, read));
+        Check(env);
+        const auto [width,height] = target->GetSize();
+        if (!data || env->GetArrayLength(data) != width * height)
+            throw std::runtime_error("Invalid capture pixels");
+        env->GetIntArrayRegion(data, 0, width * height, reinterpret_cast<jint*>(target->Data()));
+        env->DeleteLocalRef(data);
+        Check(env);
+        capture.ready = true;
+    }
+
+    void ReadSource(JNIEnv* env, neopic::Object& object, const std::wstring& path) {
+        if (captures.empty()) return;
+        if (!object.library) {
+            Read(env, dynamic_cast<const NeoPicPixels*>(object.picture.Original().get()));
+            return;
+        }
+        auto name = path;
+        std::replace(name.begin(),name.end(),L'\\',L'/');
+        auto entry = object.library->entries.find(name);
+        if (entry != object.library->entries.end())
+            Read(env, dynamic_cast<const NeoPicPixels*>(entry->second.Base().get()));
+    }
+
+    void ReadTiles(JNIEnv* env, const neopic::Object& object) {
+        if (!object.slice || !object.tiles.library || captures.empty()) return;
+        for (const auto& item : object.tiles.library->entries)
+            Read(env, dynamic_cast<const NeoPicPixels*>(item.second.Base().get()));
+    }
+
+    void ReadAll(JNIEnv* env) {
+        for (auto& pair : captures)
+            if (auto image = pair.second.pixels.lock()) Read(env, image.get());
+    }
+};
+std::map<jlong,AndroidApplication> apps;
+neopic::Object& Get(jlong app,jlong id) { return apps.at(app).objects.at(id); }
 
 template<class T, class F>
 T Guard(JNIEnv* e, T fallback, F run) noexcept {
@@ -167,8 +240,11 @@ NATIVE jlong EXPORT(create)(JNIEnv* e,jclass,jlong app,jstring name,jboolean lib
 }
 NATIVE void EXPORT(close)(JNIEnv* e,jclass,jlong app,jlong id) {
     Guard(e,false,[&] {
-        if (!id) apps.erase(app);
-        else if (auto it = apps.find(app); it != apps.end()) it->second.objects.erase(id);
+        if (auto it = apps.find(app); it != apps.end()) {
+            if (id) it->second.objects.erase(id);
+            it->second.Collect(e,!id);
+            if (!id) apps.erase(it);
+        }
         return true;
     });
 }
@@ -176,7 +252,17 @@ NATIVE void EXPORT(action)(JNIEnv* e,jclass,jlong app,jlong id,jobject storage,j
                            jlong peer,jstring path,jdouble x,jdouble y,jdouble z,jstring key,jstring list) {
     Guard(e,false,[&] {
         Files assets(e,storage);
-        apps.at(app).Action(assets,id,op,peer,Wide(e,path),x,y,z,Wide(e,key),Wide(e,list));
+        auto& owner = apps.at(app);
+        auto file = Wide(e,path);
+        // Pixel comparison, perspective, offset, blur, mosaic and alpha editing.
+        switch (op) {
+        case 45: owner.ReadTiles(e,owner.objects.at(id)); break;
+        case 4: case 15: case 16: case 24: case 28: case 32:
+            owner.ReadSource(e,owner.objects.at(id),file);
+            break;
+        }
+        owner.Action(assets,id,op,peer,file,x,y,z,Wide(e,key),Wide(e,list));
+        owner.Collect(e);
         return true;
     });
 }
@@ -197,6 +283,38 @@ NATIVE jint EXPORT(imageHandle)(JNIEnv* e,jclass,jlong app,jlong id,jobject stor
 NATIVE jint EXPORT(publishList)(JNIEnv* e,jclass,jlong app,jstring list) {
     return Guard<jint>(e,0,[&] { return apps.at(app).PublishList(Wide(e,list)); });
 }
+NATIVE void EXPORT(capture)(JNIEnv* e,jclass,jlong app,jlong id,jint w,jint h,jobject snapshot) {
+    Guard(e,false,[&] {
+        auto& owner = apps.at(app);
+        auto& object = owner.objects.at(id);
+        if (!snapshot) throw std::invalid_argument("Missing capture texture");
+        auto image = std::make_shared<NeoPicPixels>(NeoPicTexture::Size{w,h});
+        auto& entry = owner.captures[image->id];
+        entry.pixels = image;
+        entry.snapshot = e->NewGlobalRef(snapshot);
+        if (!entry.snapshot) { owner.captures.erase(image->id); Check(e); return false; }
+        try {
+            object.Import(image,L"_TempCapture");
+        } catch (...) {
+            e->DeleteGlobalRef(entry.snapshot);
+            owner.captures.erase(image->id);
+            throw;
+        }
+        owner.Collect(e);
+        return true;
+    });
+}
+NATIVE jobject EXPORT(snapshot)(JNIEnv* e,jclass,jlong app,jlong id,jlong token) {
+    return Guard<jobject>(e,nullptr,[&]() -> jobject {
+        auto& owner = apps.at(app);
+        auto it = owner.captures.find(token);
+        if (it == owner.captures.end() || !Get(app,id).Pixels(token)) return nullptr;
+        return e->NewLocalRef(it->second.snapshot);
+    });
+}
+NATIVE void EXPORT(preserveCaptures)(JNIEnv* e,jclass,jlong app) {
+    Guard(e,false,[&] { apps.at(app).ReadAll(e); return true; });
+}
 NATIVE jint EXPORT(publishImage)(JNIEnv* e,jclass,jlong app,jint w,jint h,jintArray data) {
     return Guard<jint>(e,0,[&] {
         if (!data || !NeoPicPixels::Valid({w,h}) || e->GetArrayLength(data) != w*h) return 0;
@@ -215,7 +333,12 @@ NATIVE jintArray EXPORT(bitmap)(JNIEnv* e,jclass,jlong app,jlong id,jobject stor
         auto& owner = apps.at(app);
         neopic::Application::Bitmap data;
         if (op == 23) data.image = owner.Resolve(width);
-        else data = owner.Output(assets,id,op,Wide(e,path),Wide(e,key),width,height);
+        else {
+            auto file = Wide(e,path);
+            owner.ReadSource(e,owner.objects.at(id),file);
+            data = owner.Output(assets,id,op,file,Wide(e,key),width,height);
+        }
+        owner.Read(e,data.image.get());
         if (!data.image) return nullptr;
         const auto [w,h] = data.image->GetSize();
         jint header[] = {w,h,data.hotX,data.hotY};
@@ -242,14 +365,22 @@ NATIVE void EXPORT(clearEffectImage)(JNIEnv* e,jclass,jlong app,jlong id,jint pa
     Guard(e,false,[&] { Get(app,id).ClearEffectImage(parameter); return true; });
 }
 NATIVE jint EXPORT(tick)(JNIEnv* e,jclass,jlong app,jlong id,jobject storage) {
-    return Guard<jint>(e,0,[&] { Files assets(e,storage); return Get(app,id).Tick(assets); });
+    return Guard<jint>(e,0,[&] {
+        Files assets(e,storage);
+        auto& object = Get(app,id);
+        apps.at(app).ReadTiles(e,object);
+        return object.Tick(assets);
+    });
 }
 NATIVE jlong EXPORT(frame)(JNIEnv* e,jclass,jlong app,jlong id,jint x,jint y,jint wx,jint wy,
                            jint rgba,jintArray geometry,jfloatArray scales) {
     return Guard<jlong>(e,0,[&]() -> jlong {
         jint info[13];
         jfloat values[3];
-        auto token = Get(app,id).Frame(x,y,wx,wy,rgba,info,values);
+        auto& object = Get(app,id);
+        if (object.transform.scaleX < 0 || object.transform.scaleY < 0)
+            apps.at(app).ReadSource(e,object,{});
+        auto token = object.Frame(x,y,wx,wy,rgba,info,values);
         if (!token) return 0;
         e->SetIntArrayRegion(geometry,0,jsize(std::size(info)),info); Check(e);
         e->SetFloatArrayRegion(scales,0,jsize(std::size(values)),values); Check(e);
@@ -263,12 +394,14 @@ NATIVE jboolean EXPORT(upload)(JNIEnv* e,jclass,jlong app,jlong id,jlong token,
         if (!image || !buffer) return JNI_FALSE;
         const auto bytes = e->GetDirectBufferCapacity(buffer);
         if (bytes < 0) return JNI_FALSE;
+        apps.at(app).Read(e,image);
         image->Upload(static_cast<std::uint8_t*>(e->GetDirectBufferAddress(buffer)),bytes,premul);
         return JNI_TRUE;
     });
 }
 NATIVE jboolean EXPORT(condition)(JNIEnv* e,jclass,jlong app,jlong id,jint op,jstring path) {
     return Guard<jboolean>(e,JNI_FALSE,[&]() -> bool {
+        if (op == 3) apps.at(app).ReadSource(e,Get(app,id),{});
         return Get(app,id).Condition(op,Wide(e,path));
     });
 }

@@ -76,6 +76,14 @@ public final class NeoPicStorage extends FusionStorage {
         int w = run.rh3WindowSx, h = run.rh3WindowSy;
         GLRenderer renderer = GLRenderer.inst;
         if (renderer == null || !validSize(w,h) || EGL14.EGL_NO_CONTEXT.equals(EGL14.eglGetCurrentContext())) return;
+        FusionFrameCapture snapshot = FusionFrameCapture.capture(w,h,true);
+        if (snapshot != null) {
+            try {
+                NeoPicNative.capture(handle, object, w, h, snapshot);
+                snapshot = null; // JNI now retains it for every native image alias.
+            } finally { if (snapshot != null) snapshot.close(); }
+            return;
+        }
         int[] pixels = new int[w*h];
         renderer.renderFlush();
         // The exporter handles framebuffer orientation and supplies straight ARGB.
@@ -150,9 +158,16 @@ public final class NeoPicStorage extends FusionStorage {
         NeoPicImage current = images.get(cacheKey);
         if (current == null || !current.valid()) {
             if (current != null) current.close();
-            int bytes = width * height * 4; // C++ validates the pixel count before allocation.
-            if (staging == null || staging.capacity() < bytes) staging = ByteBuffer.allocateDirect(bytes);
-            current = new NeoPicImage(handle, object, token, cacheKey, width, height, filter, staging);
+            // Shader samplers change GL_REPEAT and must remain separate.
+            FusionFrameCapture snapshot = cacheKey > 0
+                    ? (FusionFrameCapture)NeoPicNative.snapshot(handle, object, token) : null;
+            if (snapshot != null && snapshot.texture() != null) {
+                current = new NeoPicImage(cacheKey, snapshot);
+            } else {
+                int bytes = width * height * 4;
+                if (staging == null || staging.capacity() < bytes) staging = ByteBuffer.allocateDirect(bytes);
+                current = new NeoPicImage(handle, object, token, cacheKey, width, height, filter, staging);
+            }
             images.put(cacheKey, current);
         }
         ++current.users;

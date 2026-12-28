@@ -6,6 +6,6 @@
   "native_api": 26,
   "abis": ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"],
   "java": ["Application/NeoPicEffect.java", "Extensions/CRunNeoPic.java", "_DeLib/NeoPicNative.java", "_DeLib/NeoPicStorage.java",
-           "_DeLib/NeoPicImage.java", "_DeLib/FusionStorage.java", "_DeLib/AndroidFiles.java",
+           "_DeLib/NeoPicImage.java", "_DeLib/FusionFrameCapture.java", "_DeLib/FusionStorage.java", "_DeLib/AndroidFiles.java",
            "_DeLib/StringListRef.java", "_DeLib/FileAccess.java", "_DeLib/FusionInput.java"]
 }

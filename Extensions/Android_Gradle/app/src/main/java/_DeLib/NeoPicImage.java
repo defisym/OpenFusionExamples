@@ -14,6 +14,15 @@ public final class NeoPicImage {
     int users;
     private final EGLContext context;
     private CImage image;
+    private boolean borrowed;
+
+    NeoPicImage(long cacheKey, FusionFrameCapture snapshot) {
+        this.cacheKey = cacheKey;
+        bytes = (long)snapshot.width * snapshot.height * 4;
+        context = EGL14.eglGetCurrentContext();
+        image = snapshot.texture();
+        borrowed = true;
+    }
 
     NeoPicImage(long app, long object, long token, long cacheKey, int w, int h, boolean filter, ByteBuffer pixels) {
         this.cacheKey = cacheKey;
@@ -53,7 +62,7 @@ public final class NeoPicImage {
     void close() {
         if (image == null) return;
         if (valid() && GLRenderer.inst != null) GLRenderer.inst.renderFlush();
-        image.destroy();
+        if (!borrowed) image.destroy();
         image = null;
     }
 

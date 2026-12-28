@@ -114,13 +114,15 @@ def publish(opts):
                 if not any(" UND " in line and entry in line for line in symbols.splitlines()):
                     raise ValueError(f"Missing shared encryption import {entry} on {abi}")
             for name in ("open", "create", "close", "action", "eventStep", "coordinate", "imageHandle",
-                         "publishList", "publishImage", "releaseHandle", "bitmap", "effectImage", "clearEffectImage", "tick", "frame", "upload", "condition", "number", "text"):
+                         "capture", "snapshot", "preserveCaptures", "publishList", "publishImage", "releaseHandle", "bitmap", "effectImage", "clearEffectImage", "tick", "frame", "upload", "condition", "number", "text"):
                 if "Java__1DeLib_NeoPicNative_" + name not in symbols:
                     raise ValueError(f"Missing NeoPic JNI export for {abi}: {name}")
         rules = stage / "app/libs/NeoPic-JNI-rules.jar"
         rules.parent.mkdir(parents=True)
         with zipfile.ZipFile(rules, "w") as jar:
             jar.writestr(zipfile.ZipInfo("META-INF/proguard/NeoPic.pro"), "-keep class Extensions.CRunNeoPic { *; }\n"
+                         "-keep class _DeLib.FusionFrameCapture { *; }\n"
+                         "-keepclassmembers class OpenGL.GLRenderer { public void readFrameToTexture(...); }\n"
                          "-keep class _DeLib.NeoPicNative { *; }\n-keep class _DeLib.NeoPicStorage { *; }\n")
         license_file = next((opts.json_root / "nlohmann").glob("LICENSE*"))
         shutil.copyfile(license_file, stage / "nlohmann-LICENSE.txt")
