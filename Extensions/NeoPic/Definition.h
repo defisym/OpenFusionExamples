@@ -3,10 +3,11 @@
 #include <mutex>
 #include <condition_variable>
 
-#include <chrono>
+#include <thread>
 #include <algorithm>
 #include <ranges>
 
+#include "NeoPicCache.h"
 #include "EffectEx.h"
 #include "Encryption.h"
 #include "WindowsCommon.h"
@@ -29,40 +30,13 @@ struct ZoomScale {
 	}
 };
 
-struct OffsetCoef {
-	int XOffset;
-	int YOffset;
-	bool Wrap;
-
-	inline bool operator ==(const OffsetCoef& B) const {
-		return (this->XOffset == B.XOffset) && (this->YOffset == B.YOffset) && (this->Wrap == B.Wrap);
-	}
-};
-
 struct LoadCallbackInfo {
 	std::wstring callbackFileName;
-	LPSURFACE* ppSf;
-
-	inline LPSURFACE GetSurfacePointer() const {
-		return ppSf == nullptr ? nullptr : *ppSf;
-	}
-};
-
-struct Count {
-	size_t totalRef = 0;		// total ref times, count objects have used this
-	size_t priority = 0;		// lib size when first object ref this
-	size_t curRef = 0;			// current ref times, currently curRef objects are using this
-								// erase safely if curRef == 0
-	std::vector<tagRDATA*> pRefObj;
-
-	Count() = default;
-
-	inline size_t GetWeight(size_t countWeight) const {
-		return this->totalRef * countWeight + this->priority;
-	}
+	NeoPicTextureHandle texture;
 };
 
 struct ShaderRef {
+	bool operator()(const NeoPicTexture& texture) const;
 	LPRO pObject = nullptr;
 
 	CEffectEx* pEffect = nullptr;
@@ -79,205 +53,13 @@ struct ShaderRef {
 	}
 };
 
-struct SurfaceMemUsage {
-	uint64_t estimateRAMSizeMB = 0;
-	uint64_t estimateVRAMSizeMB = 0;
-
-	SurfaceMemUsage() = default;
-	SurfaceMemUsage(uint64_t estimateRAMSizeMB, uint64_t estimateVRAMSizeMB) {
-		this->estimateRAMSizeMB = estimateRAMSizeMB;
-		this->estimateVRAMSizeMB = estimateVRAMSizeMB;
-	}
-	SurfaceMemUsage(LPSURFACE pSf);
-
-	inline void AddRAMUsage(uint64_t sizeMB) {
-		estimateRAMSizeMB += sizeMB;
-	}
-
-	inline void AddVRAMUsage(uint64_t sizeMB) {
-		estimateVRAMSizeMB += sizeMB;
-	}
-
-	inline SurfaceMemUsage operator+(const SurfaceMemUsage& usage) const {
-		return { this->estimateRAMSizeMB + usage.estimateRAMSizeMB,
-			this->estimateVRAMSizeMB + usage.estimateVRAMSizeMB };
-	}
-
-	inline SurfaceMemUsage& operator+=(const SurfaceMemUsage& usage) {
-		this->estimateRAMSizeMB += usage.estimateRAMSizeMB;
-		this->estimateVRAMSizeMB += usage.estimateVRAMSizeMB;
-
-		return *this;
-	}
-
-	inline SurfaceMemUsage operator-(const SurfaceMemUsage& usage) const {
-		return { this->estimateRAMSizeMB - usage.estimateRAMSizeMB,
-			this->estimateVRAMSizeMB - usage.estimateVRAMSizeMB };
-	}
-
-	inline SurfaceMemUsage& operator-=(const SurfaceMemUsage& usage) {
-		this->estimateRAMSizeMB -= usage.estimateRAMSizeMB;
-		this->estimateVRAMSizeMB -= usage.estimateVRAMSizeMB;
-
-		return *this;
-	}
-};
-
-// extra surfaces for flipping
-constexpr auto SurfaceLibSfNum = 4;
-
-struct SurfaceLibValue;
-
-inline BOOL GetTransparent(LPSURFACE pSf);
-
-struct SurfaceLibValue {
-	LPSURFACE pSf = nullptr;
-
-	// don't change position, refered in GetEstimateMemUsage
-	LPSURFACE pSf_VF = nullptr;
-	LPSURFACE pSf_HF = nullptr;
-	LPSURFACE pSf_VHF = nullptr;
-
-	std::wstring Hash;
-	BOOL isTransparent = -1;		// constexpr BOOL transpTBD = -1;
-
-	Count refCount = Count();
-
-	bool bUsedInShader = false;
-	std::vector<ShaderRef>* pShaderList = nullptr;
-
-	SurfaceLibValue() = default;
-	SurfaceLibValue(const LPSURFACE pSf, const std::wstring& hash, const BOOL bTransp) {
-		UpdateSurface(pSf, hash, bTransp);
-	}
-
-	inline void UpdateSurface(const LPSURFACE pSf, const std::wstring& hash, const BOOL bTransp) {
-		this->pSf = pSf;
-		this->Hash = hash;
-
-		this->isTransparent = bTransp;
-
-		UpdateRefObject();
-	}
-
-	inline void RefImage(LPRDATA rdPtr) {
-		refCount.curRef++;
-		refCount.pRefObj.emplace_back(rdPtr);
-
-		refCount.totalRef++;
-	}
-	inline void UnrefImage(LPRDATA rdPtr) {
-		refCount.curRef--;
-
-		auto toRemove = std::ranges::remove_if(refCount.pRefObj,
-			[&] (const LPRDATA pObject) {
-				return rdPtr == pObject;
-		});
-		refCount.pRefObj.erase(toRemove.begin(), toRemove.end());
-	}
-
-	inline void UpdateRefObject() const;
-
-	inline void RefShader(const ShaderRef& info) {
-		bUsedInShader = true;
-
-		if (pShaderList == nullptr) {
-			pShaderList = new std::remove_pointer_t<decltype(pShaderList)>;
-		}
-
-		pShaderList->emplace_back(info);
-	}
-	inline bool UpdateShaderUsage();
-
-	template<typename T>
-	static inline void ReleasePointer(T*& p) {
-		delete p;
-		p = nullptr;
-	}
-
-	inline void Release() {
-		ReleasePointer(pSf);
-
-		ReleasePointer(pSf_VF);
-		ReleasePointer(pSf_HF);
-		ReleasePointer(pSf_VHF);
-
-		if (pShaderList != nullptr) {
-			ReleasePointer(pShaderList);
-		}
-	}
-
-	inline bool NotUsed() {
-		return refCount.curRef == 0 && !UpdateShaderUsage();
-	}
-
-	inline SurfaceMemUsage GetEstimateMemUsage() const;
-};
-
-using SurfaceLib = std::map<std::wstring, SurfaceLibValue>;
-using SurfaceLibIt = SurfaceLib::iterator;
-
-using RefCount = std::map<std::wstring, Count>;
-using RefCountIt = RefCount::iterator;
-
-using RefCountPair = std::pair<std::wstring, Count>;
-using RefCountVec = std::vector<RefCountPair>;
-
 using List = std::vector<std::wstring>;
 using KeepList = List;
 using pPreLoadList = List*;
 using PreLoadList = List;
 
 using FileList = List;
-using FileListMap = std::map<std::wstring, FileList*>;
-
-struct GlobalData;
-
-struct GarbageCollection {
-	GlobalData* pData = nullptr;
-	SurfaceLib* pLib = nullptr;
-
-	// TODO use priority queue
-	KeepList* pKeepList = nullptr;
-	RefCountVec* pCleanVec = nullptr;					// update when trigger clear
-
-	explicit GarbageCollection(GlobalData* pData);
-
-	~GarbageCollection() {
-		delete pKeepList;
-		delete pCleanVec;
-	}
-
-	inline void ClearKeepList() const { pKeepList->clear(); }
-	inline void AppendKeepList(const FileList& keepList, const std::wstring& basePath) const;
-
-	inline void UpdateCleanVec() const {
-		const auto mapSz = pLib->size();
-
-		pCleanVec->clear();
-		pCleanVec->reserve(mapSz);
-
-		for (auto& [name, libValue] : *pLib) {
-			if (libValue.NotUsed() // only release assets that currently is not used
-				&& std::ranges::find(*pKeepList, name) == pKeepList->end()) {
-				pCleanVec->emplace_back(name, libValue.refCount);
-			}
-		}
-
-		const auto countWeight = mapSz;		// weight of ref count
-		std::ranges::sort(*pCleanVec, [&] (const RefCountPair& l, const RefCountPair& r) {
-			return l.second.GetWeight(countWeight) > r.second.GetWeight(countWeight);	// decending
-			});
-	}
-	inline bool AbleToClean() const { return !pCleanVec->empty(); }
-	[[nodiscard]] inline auto GetCleanItem() const {
-		const auto item = pCleanVec->back();
-		pCleanVec->pop_back();
-
-		return item;
-	}
-	static inline void CleanComplete() {}
-};
+using FileListMap = std::map<std::wstring, FileList>;
 
 template<typename T>
 constexpr auto MemRange(T X) { return ::Range(X, (T)0, (T)MAX_MEMORYLIMIT); }
@@ -285,144 +67,46 @@ constexpr auto MemRange(T X) { return ::Range(X, (T)0, (T)MAX_MEMORYLIMIT); }
 constexpr auto DEFAULT_FILELISTSIZE = 1000;
 constexpr auto Delimiter = L'|';
 
-struct GlobalData {
-	SurfaceLib* pLib = nullptr;
-	SurfaceMemUsage estimateMemUsage;
-	ProcessHandle processHandle;
+// Each name has its own cache policy, directory index and preload worker.
+// The process handle and rendering capabilities belong to the application.
+struct NeoPicFusionLibrary : NeoPicLibrary {
+	const HANDLE process;
+	const bool autoClean;
+	const size_t memoryLimit;
+	const size_t sizeLimit;
+	FileListMap fileLists;
+	std::vector<LPRDATA> objects;
 
-	FileListMap* pFileListMap = nullptr;
+	NeoPicFusionLibrary(HANDLE process, bool clean, size_t memory, size_t size)
+		: process(process), autoClean(clean), memoryLimit(memory), sizeLimit(size) {}
 
-	bool bDX11 = false;
-	bool bPreMulAlpha = false;
-
-	inline static const decltype(std::chrono::steady_clock::now()) startTime = std::chrono::steady_clock::now();
-
-	//------------
-	// Cache
-	//------------
-
-	bool autoClean = false;
-	size_t memoryLimit = 0;
-	size_t sizeLimit = 0;
-
-	GarbageCollection* pGC = nullptr;
-
-#ifdef QUERY_VRAM
-    DXGI* pDXGI = nullptr;
-    VRAMUtilities* pVRAMU = nullptr;
-#endif
-
-	//------------
-	// Preload
-	//------------
-
-	struct PreloadHandler;
-
-	PreloadHandler* pPreloadHandler = nullptr;
-
-	GlobalData() {
-		//init general
-#ifdef QUERY_VRAM
-        try {
-            pDXGI = new DXGI;
-            pVRAMU = new VRAMUtilities(pDXGI->pDXGIFactory.Get());
-        } catch ([[maybe_unused]] D3DException& err) {
-            delete pDXGI;
-            pDXGI = nullptr;
-
-            delete pVRAMU;
-            pVRAMU = nullptr;
-        }
-#endif
-
-		//init specific
-		pLib = new SurfaceLib;
-
-		pGC = new GarbageCollection(this);
-
-		pFileListMap = new FileListMap;
-		pPreloadHandler = new PreloadHandler;
+	void RegisterInstance(LPRDATA object) {
+		objects.push_back(object);
+		if (objects.size() == 1) preload.ResumePreload(object);
 	}
 
-	~GlobalData() {
-#ifdef QUERY_VRAM
-		delete pVRAMU;
-        delete pDXGI;
-#endif
-
-		DeleteLib();
-
-		delete pGC;
-
-		for (const auto& pFileList : *pFileListMap | std::views::values) {
-			delete pFileList;
-		}
-
-		delete pFileListMap;
-		delete pPreloadHandler;
-	}
-	
-	inline void UpdateLib(const std::wstring& fileName, const std::wstring& hash, const LPSURFACE pSf) {
-		const auto it = pLib->find(fileName);
-		if (it != pLib->end()) {
-			// refered by shader, move
-			if(it->second.UpdateShaderUsage()) {
-				SurfaceLibValue keep = it->second;
-
-				// reset normal ref
-				keep.refCount = Count();
-				
-				const auto newName = std::format(L"{}", std::chrono::steady_clock::now() - startTime);
-				(*pLib)[newName] = keep;
-								
-				// reset shader ref
-				it->second.bUsedInShader = false;
-				SurfaceLibValue::ReleasePointer(it->second.pShaderList);
-
-				// surface moved to shader item, so reset it to avoid release
-				it->second.pSf = nullptr;
-				it->second.pSf_VF = nullptr;
-				it->second.pSf_HF = nullptr;
-				it->second.pSf_VHF = nullptr;
-			}
-
-			it->second.Release();
-			it->second.UpdateSurface(pSf, hash, GetTransparent(pSf));
-		}
-		else {
-			auto newValue = SurfaceLibValue(pSf, hash, GetTransparent(pSf));
-			newValue.refCount.priority = pLib->size();
-
-			(*pLib)[fileName] = newValue;
-		}
-
-		estimateMemUsage += SurfaceMemUsage(pSf);
+	void UnregisterInstance(LPRDATA object) {
+		std::erase(objects, object);
+		preload.ReplaceObject(object, ActiveObject());
 	}
 
-	inline void UpdateLib(const std::wstring& fileName, const SurfaceLibValue& libValue) {
-		UpdateLib(fileName, libValue.Hash, libValue.pSf);
+	LPRDATA ActiveObject(LPRDATA preferred = nullptr) const {
+		if (objects.empty()) return nullptr;
+		if (preferred && std::ranges::find(objects, preferred) != objects.end()) return preferred;
+		return objects.front();
 	}
 
-	inline void DeleteLib() {
-		for (auto& libValue : *pLib | std::views::values) {
-			estimateMemUsage -= libValue.GetEstimateMemUsage();
-			libValue.Release();
-		}
-
-		delete pLib;
-	}
-
-	inline void UpdateShaderUsage() const {
-		for (auto& libValue : *pLib | std::views::values) {
-			libValue.UpdateShaderUsage();
-		}
+	void AppendKeepList(const FileList& names, const std::wstring& basePath) {
+		FileList paths;
+		GetFullPathByFileName(paths, names, basePath);
+		gc.AppendKeepList(paths);
 	}
 
 	inline bool NeedUpdateLib(const LPCWSTR Item) const {
 		const auto fullPath = GetFullPathNameStr(Item);
-		const auto it = pLib->find(fullPath);
+		const auto it = entries.find(fullPath);
 
-		if (it != pLib->end()
+		if (it != entries.end()
 			&& it->second.Hash != GetFileHash(fullPath)) {
 			return true;
 		}
@@ -430,48 +114,9 @@ struct GlobalData {
 		return false;
 	}
 
-	inline void EraseLib(const LPCWSTR Item) {
-		const auto fullPath = GetFullPathNameStr(Item);
-		const auto it = pLib->find(fullPath);
-
-		if (it != pLib->end() && it->second.NotUsed()) {
-			estimateMemUsage -= it->second.GetEstimateMemUsage();
-			it->second.Release();
-
-			pLib->erase(it);
-		}
+	inline void EraseLib(const LPCWSTR item) {
+		EraseUnused(GetFullPathNameStr(item));
 	}
-
-	// this function won't check if it's safe to release
-	inline void EraseLibWithoutCheck(const std::wstring& fullPath) {
-		const auto it = pLib->find(fullPath);
-
-		if (it != pLib->end()) {
-			estimateMemUsage -= it->second.GetEstimateMemUsage();
-			it->second.Release();
-
-			pLib->erase(it);
-		}
-	}
-
-	inline void ResetLib() {
-		std::erase_if(*pLib, [&] (std::pair<const std::wstring, SurfaceLibValue>& item) {
-			auto& [fileName, libValue] = item;
-
-			if (!libValue.NotUsed()) { return false; }
-
-			estimateMemUsage -= libValue.GetEstimateMemUsage();
-			libValue.Release();
-
-			return true;
-		});
-	}
-
-	//------------
-	// Cache
-	//------------
-
-	inline static SurfaceMemUsage GetEstimateMemUsage(SurfaceLib* pLib);	
 
 	inline static SIZE_T GetMemoryUsageMB(SurfaceMemUsage usage, HANDLE hProcess) {
 		const auto [estimateRAMSizeMB, estimateVRAMSizeMB] = usage;
@@ -480,23 +125,8 @@ struct GlobalData {
 			, static_cast<SIZE_T>((std::max)(estimateRAMSizeMB, estimateVRAMSizeMB)));
 	}
 
-	inline static SIZE_T GetMemoryUsageMB(SurfaceMemUsage usage, DWORD processID) {
-		const auto [estimateRAMSizeMB, estimateVRAMSizeMB] = usage;
-
-		return (std::max)(GetProcessMemoryUsageMB(processID)
-			, static_cast<SIZE_T>((std::max)(estimateRAMSizeMB, estimateVRAMSizeMB)));
-	}
-
-	inline static SIZE_T GetMemoryUsageMB(SurfaceLib* pLib, HANDLE hProcess) {
-		return GetMemoryUsageMB(GetEstimateMemUsage(pLib), hProcess);
-	}
-
-	inline static SIZE_T GetMemoryUsageMB(SurfaceLib* pLib, DWORD processID) {
-		return GetMemoryUsageMB(GetEstimateMemUsage(pLib), processID);
-	}
-
 	inline SIZE_T GetMemoryUsageMB() const {
-		return GetMemoryUsageMB(estimateMemUsage, processHandle.hProcess);		
+		return GetMemoryUsageMB(GetEstimateMemUsage(), process);
 	}
 
 	inline static auto GetMemLimit(size_t memLimit) {
@@ -507,32 +137,19 @@ struct GlobalData {
 		return GetMemLimit(memLimit) <= GetMemoryUsageMB();
 	}
 
-	inline FileList* GetFileList(const std::wstring& basePath) const {
-		FileList* pFileList = nullptr;
-
+	inline FileList* GetFileList(const std::wstring& basePath) {
 		const auto fullPath = GetFullPathNameStr(basePath);
-		const bool removeSlash = fullPath.find_last_of(L'\\') == fullPath.size() - 1;
-		const auto searchPath = fullPath.substr(0, fullPath.size() - removeSlash);
-
-		const auto fileListMapIt = pFileListMap->find(fullPath);
-
-		if (fileListMapIt == pFileListMap->end()) {
-			pFileList = new FileList;
-			pFileList->reserve(DEFAULT_FILELISTSIZE);
-
-			::GetFileList(pFileList, searchPath);
-
-			(*pFileListMap)[searchPath] = pFileList;
+		const auto searchPath = fullPath.ends_with(L'\\') ? fullPath.substr(0, fullPath.size() - 1) : fullPath;
+		auto [it, inserted] = fileLists.try_emplace(searchPath);
+		if (inserted) {
+			it->second.reserve(DEFAULT_FILELISTSIZE);
+			::GetFileList(&it->second, searchPath);
 		}
-		else {
-			pFileList = fileListMapIt->second;
-		}
-
-		return pFileList;
+		return &it->second;
 	}
 
 	// search files in base path, if contains, update in list to full path
-	inline void GetFullPathByFileName(FileList& outList, const FileList& inList, const std::wstring& basePath) const {
+	inline void GetFullPathByFileName(FileList& outList, const FileList& inList, const std::wstring& basePath) {
 		outList.reserve(inList.size());
 
 		const auto pFileList = GetFileList(basePath);
@@ -562,12 +179,6 @@ struct GlobalData {
 		}
 	}
 
-	inline void SetClean(const bool autoClean, const size_t memoryLimit, const size_t sizeLimit) {
-		this->autoClean = autoClean;
-		this->memoryLimit = memoryLimit;
-		this->sizeLimit = sizeLimit;
-	}
-		
 	inline void AutoClean() {
 		if (!autoClean) { return; }
 
@@ -576,7 +187,7 @@ struct GlobalData {
 
 	// clean cache lower than given limit
 	inline void CleanCache(bool forceClean = false, size_t memLimit = -1)  {
-		if (pPreloadHandler->IsPreloading()) {
+		if (preload.IsPreloading()) {
 			return;
 		}
 
@@ -594,168 +205,67 @@ struct GlobalData {
 			? memLimit
 			: memoryLimit / 2;
 
-		pGC->UpdateCleanVec();
-
-		while (pGC->AbleToClean()
-			&& tarMemLimit <= GetMemoryUsageMB()) {
-			// check is done when generating clean list
-			EraseLibWithoutCheck(pGC->GetCleanItem().first);
+		gc.UpdateCleanVec();
+		while (gc.AbleToClean() && tarMemLimit <= GetMemoryUsageMB()) {
+			EraseUnused(gc.GetCleanItem().first);
 		}
-
-		pGC->CleanComplete();
 	}
 
 	//------------
 	// Preload
 	//------------
 
+	// Staging belongs to the worker until it finishes. Only the runtime
+	// thread may merge textures, collect entries or inspect shader bindings.
 	struct PreloadHandler {
-		PreLoadList* pPreloadList = nullptr;
-		SurfaceLib* pPreloadLib = nullptr;
-
-		LPRDATA rdPtr = nullptr;
-		std::atomic<HANDLE> threadHandle = nullptr;
-		std::atomic<DWORD> threadID = 0;
-
-		std::atomic<bool> bForceExit = false;
-		std::atomic<bool> bPreloading = false;
-		std::atomic<bool> bPreloadMerge = false;
+		PreLoadList files;
+		NeoPicPreload pending;
+		std::thread worker;
+		std::atomic<bool> loading = false;
+		std::atomic<bool> ready = false;
 
 		std::mutex mtx;
 		std::condition_variable cv;
-		std::atomic<bool> bPaused = false;
+		LPRDATA rdPtr = nullptr;
+		bool stopping = false;
 
-		PreloadHandler() {
-			pPreloadList = new PreLoadList;
-			pPreloadLib = new SurfaceLib;
+		~PreloadHandler() { StopPreload(); }
+
+		void ReplaceObject(LPRDATA object, LPRDATA replacement) {
+			// Wait for any in-flight decode before releasing the runtime object.
+			std::lock_guard lock(mtx);
+			if (rdPtr == object) rdPtr = replacement;
 		}
-		~PreloadHandler() {
-			StopPreload();
-
-			delete pPreloadList;
-			delete pPreloadLib;
-		}
-		
-		//------------
-		// Control
-		//------------
-
-		inline void UpdateRdPtr(LPRDATA rdPtr) {
-			std::unique_lock<std::mutex> lock(mtx);
-			this->rdPtr = rdPtr;
-		}
-
-		inline void StartPreload(LPRDATA rdPtr, std::thread& thread) {
-			StartPreload(rdPtr, thread.native_handle());
-		}
-
-		// the handle passed in will be duplicated
-		inline void StartPreload(LPRDATA rdPtr, HANDLE handle) {
-			this->rdPtr = rdPtr;
-
-			// duplicate the handle passed in
-			HANDLE duplicatedHandle = nullptr;
-			const auto bRet = DuplicateHandle(GetCurrentProcess(), handle,
-				GetCurrentProcess(), &duplicatedHandle,
-				THREAD_QUERY_INFORMATION | THREAD_TERMINATE, NULL, NULL);
-
-			this->threadHandle = duplicatedHandle;
-			this->threadID = GetProcessId(this->threadHandle);
-
-			this->bForceExit = false;
-			this->bPreloading = true;
-			this->bPreloadMerge = false;
-
-			this->bPaused = false;
-
-			this->pPreloadLib->clear();
-		}
-
-		inline void FinishPreload() {
-			this->rdPtr = nullptr;
-
-			// close the duplicate handle
-			const auto bRet = CloseHandle(this->threadHandle);
-
-			this->threadHandle = nullptr;
-			this->threadID = 0;
-
-			this->bForceExit = false;
-			this->bPreloading = false;
-			this->bPreloadMerge = true;
-
-			this->bPaused = false;
-		}
-
-		inline void PausePreload() {
-			if (!PreloadValid()) {
-				return;
-			}
-
-			UpdateRdPtr(nullptr);
-
-			while (true) {
-				if (this->bPaused) {
-					break;
-				}
-			}
-		}
-
-		inline void ResumePreload(LPRDATA rdPtr) {
-			if (PreloadValid()) {
-				return;
-			}
-
-			UpdateRdPtr(rdPtr);
+		void ResumePreload(LPRDATA object) {
+			std::lock_guard lock(mtx);
+			if (!rdPtr) rdPtr = object;
 			cv.notify_all();
 		}
-		
-		inline void StopPreload() {
-			if (IsPreloading()) {
-				this->bForceExit = true;
-				ResumePreload(nullptr);
-
-				DWORD ret;
-				while (GetExitCodeThread(this->threadHandle, &ret)) {
-					if (ret == 0) {
-						break;
-					}
-				}
+		void StopPreload() {
+			{
+				std::lock_guard lock(mtx);
+				stopping = true;
 			}
+			cv.notify_all();
+			if (worker.joinable()) worker.join();
 		}
-		
-		//------------
-		// State
-		//------------
+		bool IsPreloading() const { return loading; }
+		bool AbleToMerge() const { return !loading && ready; }
+	} preload;
 
-		inline bool PreloadValid() const {
-			return IsPreloading() && this->rdPtr != nullptr;
-		}
-
-		inline bool IsPreloading() const {
-			return this->bPreloading;
-		}
-
-		inline bool AbleToMerge() const {
-			return !IsPreloading() && this->bPreloadMerge;
-		}
-	};	
-
-	inline void MergeLib(LPRDATA rdPtr) const;
-
-	inline void PreloadLib(PreloadHandler* pPreloadHandler, const std::wstring& Key,
-		const std::function<void()>& callback) const;
+	inline void MergeLib();
+	inline void PreloadLib(PreloadHandler* handler, const std::wstring& key) const;
 
 	inline void StartPreloadProcess(LPRDATA rdPtr, FileList* pList,
 		bool fullPath, const std::wstring& BasePath,
 		const std::wstring& Key) {
-		if(pPreloadHandler->IsPreloading()) {
-			return;
+		auto& handler = preload;
+		if (handler.IsPreloading()) return;
+		if (handler.AbleToMerge()) {
+			MergeLib();
+			// A nested event can start another job or destroy this caller.
+			if (handler.worker.joinable() || ActiveObject(rdPtr) != rdPtr) return;
 		}
-
-		// filter duplicate items
-		auto roRemove = std::ranges::unique(*pList);
-		pList->erase(roRemove.begin(), roRemove.end());
 
 		// Get real path
 		FileList* list;
@@ -769,31 +279,50 @@ struct GlobalData {
 			list = pList;
 		}
 
-		// filter exist items
-		pPreloadHandler->pPreloadList->clear();
-		pPreloadHandler->pPreloadList->reserve(pList->size());
-
-		for (auto& it : *list) {
-			std::wstring fullPathStr = GetFullPathNameStr(it);
-
-			if (std::ranges::find_if(*pLib, [fullPathStr] (auto& p) {
-				return p.first == fullPathStr;
-				}) == pLib->end()) {
-				pPreloadHandler->pPreloadList->emplace_back(fullPathStr);
-			}
+		handler.files.clear();
+		handler.files.reserve(list->size());
+		for (const auto& file : *list) {
+			auto path = GetFullPathNameStr(file);
+			if (!entries.contains(path)) handler.files.emplace_back(std::move(path));
 		}
-		
-		std::thread pl(&GlobalData::PreloadLib, this,
-			pPreloadHandler, Key,
-			[&] () {
-				pPreloadHandler->FinishPreload();
-				// in case if subprocess end due to memory limit
-				CleanCache();
-		});
 
-		pPreloadHandler->StartPreload(rdPtr, pl);
-
-		pl.detach();
+		handler.rdPtr = rdPtr;
+		handler.stopping = false;
+		handler.loading = true;
+		handler.worker = std::thread(&NeoPicFusionLibrary::PreloadLib, this, &handler, Key);
 	}
 };
 
+struct GlobalData {
+	ProcessHandle processHandle;
+	bool bDX11 = false;
+	bool bPreMulAlpha = false;
+	NeoPicLibraryRegistry<NeoPicFusionLibrary> libraries;
+
+#ifdef QUERY_VRAM
+    DXGI* pDXGI = nullptr;
+    VRAMUtilities* pVRAMU = nullptr;
+#endif
+
+	GlobalData() {
+#ifdef QUERY_VRAM
+        try {
+            pDXGI = new DXGI;
+            pVRAMU = new VRAMUtilities(pDXGI->pDXGIFactory.Get());
+        } catch ([[maybe_unused]] D3DException& err) {
+            delete pDXGI;
+            pDXGI = nullptr;
+
+            delete pVRAMU;
+            pVRAMU = nullptr;
+        }
+#endif
+	}
+
+	~GlobalData() {
+#ifdef QUERY_VRAM
+		delete pVRAMU;
+        delete pDXGI;
+#endif
+	}
+};

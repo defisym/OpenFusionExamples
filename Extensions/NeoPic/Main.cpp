@@ -194,32 +194,14 @@ long WINAPI DLLExport Condition_CanDisplay(LPRDATA rdPtr, long param1, long para
 }
 
 long WINAPI DLLExport Condition_CurrentDisplayTransparent(LPRDATA rdPtr, long param1, long param2) {
-	if (!CanDisplay(rdPtr)) {
-		rdPtr->bCurrentDisplayTransparent = true;
-	}
-	else {
-		if (rdPtr->fromLib) {
-			if (rdPtr->pLibValue->isTransparent == transpTBD) {	// not updated yet
-				rdPtr->pLibValue->isTransparent = IsTransparent(rdPtr->src);
-			}
-
-			rdPtr->bCurrentDisplayTransparent = rdPtr->pLibValue->isTransparent;
-		}
-		else {
-			if (rdPtr->isTransparent == transpTBD) {
-				rdPtr->bCurrentDisplayTransparent = IsTransparent(rdPtr->src);
-			}
-		}
-	}
-
-	return rdPtr->bCurrentDisplayTransparent;
+	return !CanDisplay(rdPtr) || rdPtr->pPicture->IsTransparent();
 }
 
 long WINAPI DLLExport Condition_LibHasItem(LPRDATA rdPtr, long param1, long param2) {
 	const auto pFileName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 	const auto fullPath = GetFullPathNameStr(pFileName);
 
-	return rdPtr->isLib && rdPtr->pLib->find(fullPath) != rdPtr->pLib->end() ? true : false;
+	return rdPtr->isLib && rdPtr->pLib->entries.contains(fullPath);
 }
 
 long WINAPI DLLExport Condition_OnAnimationFinished(LPRDATA rdPtr, long param1, long param2) {
@@ -308,7 +290,7 @@ short WINAPI DLLExport Action_SetPreloadList(LPRDATA rdPtr, long param1, long pa
 
 	if (rdPtr->isLib) {		
 		List list = SplitString(listSrc, Delimiter);		
-		rdPtr->pData->StartPreloadProcess(rdPtr, &list, false, basePath, Key);
+		rdPtr->pLib->StartPreloadProcess(rdPtr, &list, false, basePath, Key);
 	}
 
 	return 0;
@@ -326,14 +308,14 @@ short WINAPI DLLExport Action_SetPreloadListByPointer(LPRDATA rdPtr, long param1
 		auto pList = ConvertToType<pPreLoadList>(list);
 
 		if (pList != nullptr) {
-			rdPtr->pData->StartPreloadProcess(rdPtr, pList, false, BasePath, Key);
+			rdPtr->pLib->StartPreloadProcess(rdPtr, pList, false, BasePath, Key);
 		}
 #else				
 		//load base path instead for test		
 		List fileList;
 		GetFileList(&fileList, BasePath);
 
-		rdPtr->pData->StartPreloadProcess(rdPtr, &fileList, true, BasePath, Key);
+		rdPtr->pLib->StartPreloadProcess(rdPtr, &fileList, true, BasePath, Key);
 #endif // !_DEBUG	
 	}
 
@@ -345,8 +327,8 @@ short WINAPI DLLExport Action_SetPreloadPath(LPRDATA rdPtr, long param1, long pa
 	const auto Key = (LPCWSTR)CNC_GetStringParameter(rdPtr);
 
 	if (rdPtr->isLib) {
-		const auto pFileList = rdPtr->pData->GetFileList(BasePath);
-		rdPtr->pData->StartPreloadProcess(rdPtr, pFileList, true, BasePath, Key);
+		const auto pFileList = rdPtr->pLib->GetFileList(BasePath);
+		rdPtr->pLib->StartPreloadProcess(rdPtr, pFileList, true, BasePath, Key);
 	}
 
 	return 0;
@@ -356,7 +338,7 @@ short WINAPI DLLExport Action_CleanCache(LPRDATA rdPtr, long param1, long param2
 	const size_t memLimit = (size_t)CNC_GetIntParameter(rdPtr);
 
 	if (rdPtr->isLib) {
-		rdPtr->pData->CleanCache(true, memLimit);
+		rdPtr->pLib->CleanCache(true, memLimit);
 	}
 
 	return 0;
@@ -368,11 +350,11 @@ short WINAPI DLLExport Action_SetKeepList(LPRDATA rdPtr, long param1, long param
 
 	if (rdPtr->isLib) {
 		if(keepListSrc.empty()) {
-			rdPtr->pData->pGC->ClearKeepList();
+			rdPtr->pLib->gc.ClearKeepList();
 		}
 		else {
 			const KeepList keepList = SplitString(keepListSrc, Delimiter);
-			rdPtr->pData->pGC->AppendKeepList(keepList, basePath);
+			rdPtr->pLib->AppendKeepList(keepList, basePath);
 		}
 	}
 
@@ -388,16 +370,16 @@ short WINAPI DLLExport Action_SetKeepListByPointer(LPRDATA rdPtr, long param1, l
 		// only works in runtime due to /MD & /MDd
 		auto pKeepList = ConvertToType<pPreLoadList>(list);
 		if (pKeepList == nullptr) {
-			rdPtr->pData->pGC->ClearKeepList();
+			rdPtr->pLib->gc.ClearKeepList();
 		}
 		else {
-			rdPtr->pData->pGC->AppendKeepList(*pKeepList, basePath);
+			rdPtr->pLib->AppendKeepList(*pKeepList, basePath);
 		}
 #else				
 		//load base path instead for test		
 		List keepList;
 		GetFileList(&keepList, basePath);
-		rdPtr->pData->pGC->AppendKeepList(keepList, basePath);
+		rdPtr->pLib->AppendKeepList(keepList, basePath);
 #endif // !_DEBUG	
 	}
 
@@ -408,12 +390,12 @@ short WINAPI DLLExport Action_IterateRefCount(LPRDATA rdPtr, long param1, long p
 	auto num = (int)CNC_GetIntParameter(rdPtr);
 
 	if (rdPtr->isLib) {
-		const auto mapSz = rdPtr->pLib->size();
+		const auto mapSz = rdPtr->pLib->entries.size();
 
 		RefCountVec refVec;
 		refVec.reserve(mapSz);
 
-		for (auto& it : *rdPtr->pLib) {
+		for (auto& it : rdPtr->pLib->entries) {
 			refVec.emplace_back(it.first, it.second.refCount);
 		}
 
@@ -440,7 +422,7 @@ short WINAPI DLLExport Action_IterateRefCount(LPRDATA rdPtr, long param1, long p
 
 short WINAPI DLLExport Action_ResetLib(LPRDATA rdPtr, long param1, long param2) {
 	if(rdPtr->isLib){
-		rdPtr->pData->ResetLib();
+		rdPtr->pLib->ResetLib();
 	}
 
 	return 0;
@@ -450,7 +432,7 @@ short WINAPI DLLExport Action_EraseLib(LPRDATA rdPtr, long param1, long param2) 
 	const auto FilePath = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 	
 	if (rdPtr->isLib) {
-		rdPtr->pData->EraseLib(FilePath);		
+		rdPtr->pLib->EraseLib(FilePath);
 	}
 
 	return 0;
@@ -461,7 +443,7 @@ short WINAPI DLLExport Action_UpdateLib(LPRDATA rdPtr, long param1, long param2)
 	const auto Key = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 	
 	if (rdPtr->isLib) {		
-		if (rdPtr->pData->NeedUpdateLib(FilePath)) {
+		if (rdPtr->pLib->NeedUpdateLib(FilePath)) {
 			LoadFromFile(rdPtr, FilePath, Key);
 		}
 	}
@@ -474,7 +456,7 @@ short WINAPI DLLExport Action_AttachObjectToLib(LPRDATA rdPtr, long param1, long
 	const auto pFileName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 
 	if (CanDisplay(rdPtr)) {
-		if (rdPtr->fromLib) {
+		if (rdPtr->pPicture->Entry()) {
 			return 0;
 		}
 
@@ -482,20 +464,9 @@ short WINAPI DLLExport Action_AttachObjectToLib(LPRDATA rdPtr, long param1, long
 			return 0;
 		}
 
-		//__SavetoFile(rdPtr, CreateCloneSurface(rdPtr, rdPtr->pSf_Nor),L"F:\\Trans.png");
-
 		const auto fullPath = GetFullPathNameStr(pFileName);
-
 		*rdPtr->FilePath = fullPath;
-		object->pData->UpdateLib(fullPath, fullPath, rdPtr->pSf_Nor);
-
-		const auto pLibValue = &object->pLib->find(fullPath)->second;
-		pLibValue->pSf_VF = rdPtr->pSf_VF;
-		pLibValue->pSf_HF = rdPtr->pSf_HF;
-		pLibValue->pSf_VHF = rdPtr->pSf_VHF;
-
-		rdPtr->fromLib = true;
-		AttachToLib(rdPtr, pLibValue);
+		rdPtr->pPicture->Publish(*object->pLib, fullPath);
 	}
 
 	return 0;
@@ -503,18 +474,12 @@ short WINAPI DLLExport Action_AttachObjectToLib(LPRDATA rdPtr, long param1, long
 
 short WINAPI DLLExport Action_DetachObjectFromLib(LPRDATA rdPtr, long param1, long param2) {
 	if (CanDisplay(rdPtr)) {
-		if (!rdPtr->fromLib) {
+		if (!rdPtr->pPicture->Entry()) {
 			return 0;
 		}
 
-		// protect old path & key
-		const auto oldPath = *rdPtr->FilePath;
-		const auto oldKey = *rdPtr->Key;
-
-		LoadFromPointer(rdPtr, rdPtr->FilePath->c_str(), rdPtr->src);
-
-		*rdPtr->FilePath = oldPath;
-		*rdPtr->Key = oldKey;
+		auto copy = NeoPicImageIOFusion::Clone(rdPtr, rdPtr->pPicture->Source());
+		if (SetLocalPicture(rdPtr, std::move(copy))) NewPic(rdPtr);
 	}
 
 	return 0;
@@ -554,8 +519,9 @@ short WINAPI DLLExport Action_Stretch(LPRDATA rdPtr, long param1, long param2) {
 	rdPtr->pAI->StopAnimation();
 
 	if (CanDisplay(rdPtr)) {
-		const float XScale = (1.0f * Width / rdPtr->src->GetWidth());
-		const float YScale = (1.0f * Height / rdPtr->src->GetHeight());
+		const auto size = rdPtr->pPicture->Source()->GetSize();
+		const float XScale = 1.0f * Width / size.width;
+		const float YScale = 1.0f * Height / size.height;
 
 		Zoom(rdPtr, XScale, YScale);
 		rdPtr->pAI->objectCoef.UpdateInternal(rdPtr->zoomScale);
@@ -591,21 +557,9 @@ short WINAPI DLLExport Action_Offset(LPRDATA rdPtr, long param1, long param2) {
 			return 0;
 		}
 
-		const OffsetCoef offset = { XOffset ,YOffset, Wrap };
-
-		const auto pRTT = GetRenderTargetSurface(rdPtr, rdPtr->src->GetWidth(), rdPtr->src->GetHeight());
-		pRTT->CreateAlpha();
-
-		ProcessHWA(rdPtr, rdPtr->src, [&] (const LPSURFACE pHWA) {
-			Offset(pHWA, pRTT, offset);
-			});
-
-		// ConvertToHWATexture can't handle HWA conversions
-		// so convert to bitmap first
-		DetachFromLib(rdPtr, ConvertBitmap(pRTT));		
+		auto image = rdPtr->pRenderer->OffsetImage(*rdPtr->pPicture->Source(), XOffset, YOffset, Wrap);
+		if (!SetLocalPicture(rdPtr, std::move(image))) return 0;
 		ReDisplay(rdPtr);
-
-		delete pRTT;
 	}
 
 	return 0;
@@ -615,21 +569,13 @@ short WINAPI DLLExport Action_AddBackdrop(LPRDATA rdPtr, long param1, long param
 	const int nObstacleType = ((LPEVP)param1)->evp.evpW.evpW0;
 	
 	if (CanDisplay(rdPtr)) {
-		GetTransformedBitmap(rdPtr,rdPtr->src, [&](LPSURFACE pBitmap) {
-			const auto xScale = abs(rdPtr->zoomScale.XScale);
-			const auto yScale = abs(rdPtr->zoomScale.YScale);
-
-			auto x = static_cast<int>(static_cast<float>(rdPtr->hotSpot.x) * xScale);
-			auto y = static_cast<int>(static_cast<float>(rdPtr->hotSpot.y) * yScale);
-
-			RotatePoint(rdPtr->angle, &x, &y,
-				static_cast<int>(static_cast<float>(rdPtr->src->GetWidth()) * xScale),
-				static_cast<int>(static_cast<float>(rdPtr->src->GetHeight()) * yScale));
-
-			AddBackdrop(rdPtr, pBitmap,
-				rdPtr->rHo.hoX - rdPtr->rHo.hoAdRunHeader->rhWindowX - x,
-				rdPtr->rHo.hoY - rdPtr->rHo.hoAdRunHeader->rhWindowY - y,
-				rdPtr->rs.rsEffect, rdPtr->rs.rsEffectParam, nObstacleType, rdPtr->rs.rsLayer);
+		WithPictureBitmap(rdPtr,
+			[&](const NeoPicTexture& bitmap, int x, int y) {
+				const auto pBitmap = NeoPicTextureFusion::Native(bitmap);
+				AddBackdrop(rdPtr, pBitmap,
+					rdPtr->rHo.hoX - rdPtr->rHo.hoAdRunHeader->rhWindowX - x,
+					rdPtr->rHo.hoY - rdPtr->rHo.hoAdRunHeader->rhWindowY - y,
+					rdPtr->rs.rsEffect, rdPtr->rs.rsEffectParam, nObstacleType, rdPtr->rs.rsLayer);
 			});
 	}
 	
@@ -639,11 +585,11 @@ short WINAPI DLLExport Action_AddBackdrop(LPRDATA rdPtr, long param1, long param
 short WINAPI DLLExport Action_UpdateLoadCallbackSf(LPRDATA rdPtr, long param1, long param2) {
 	const auto pSf = ConvertToType<LPSURFACE>(CNC_GetParameter(rdPtr));	
 
-	if (pSf->IsValid()) {
-		// files are loaded as bitmap
-		ProcessBitmap(rdPtr, pSf, [&] (const LPSURFACE pBitmap) {
-			(*rdPtr->pLoadCallbackInfo->ppSf)->Clone(*pBitmap);
-		});
+	auto& current = rdPtr->pLoadCallbackInfo->texture;
+	if (current) {
+		auto copy = NeoPicImageIOFusion::Clone(rdPtr, pSf);
+		if (rdPtr->HWA) copy = NeoPicImageIOFusion::Promote(rdPtr, std::move(copy));
+		if (copy) current = std::move(copy);
 	}
 
 	return 0;
@@ -724,18 +670,18 @@ short WINAPI DLLExport Action_PerspectiveTrans(LPRDATA rdPtr, long param1, long 
 		}
 
 		LPSURFACE pSf = nullptr;
-		ProcessBitmap(rdPtr->src, [&] (const LPSURFACE pBitmap) {
+		ProcessBitmap(NeoPicTextureFusion::Native(rdPtr->pPicture->Source()), [&] (const LPSURFACE pBitmap) {
 			const auto pResultSf = PerspectiveTransformation(pBitmap, matrix);			
 			if(pResultSf == nullptr){ return; }
 
-			pSf = PerspectiveTransformation(pBitmap, matrix);
+			pSf = pResultSf;
 
 			const auto newHotSpot = PerspectiveTransformationPoint(rdPtr->hotSpot.x, rdPtr->hotSpot.y, matrix);
 			rdPtr->hotSpot.x = static_cast<LONG>(std::get<0>(newHotSpot));
 			rdPtr->hotSpot.y = static_cast<LONG>(std::get<1>(newHotSpot));
 		});
 
-		DetachFromLib(rdPtr, pSf);
+		if (!SetLocalPicture(rdPtr, NeoPicTextureFusion::Adopt(pSf))) return 0;
 		ReDisplay(rdPtr);
 	}
 
@@ -752,12 +698,12 @@ short WINAPI DLLExport Action_StackBlur(LPRDATA rdPtr, long param1, long param2)
 
 	if (CanDisplay(rdPtr)) {
 		const auto pSf = new cSurface;
-		ProcessBitmap(rdPtr->src, [&] (const LPSURFACE pBitmap) {
+		ProcessBitmap(NeoPicTextureFusion::Native(rdPtr->pPicture->Source()), [&] (const LPSURFACE pBitmap) {
 			pSf->Clone(*pBitmap);
 			StackBlur(pSf, radius, scale, divide);
 		});
 
-		DetachFromLib(rdPtr, pSf);
+		if (!SetLocalPicture(rdPtr, NeoPicTextureFusion::Adopt(pSf))) return 0;
 		ReDisplay(rdPtr);
 	}
 
@@ -772,7 +718,7 @@ short WINAPI DLLExport Action_SetEffectSurfaceParam(LPRDATA rdPtr, long param1, 
 
 	const std::wstring paramName = (LPCTSTR)CNC_GetStringParameter(rdPtr);
 
-	if (!object->isLib) {
+	if (!ObjIsLib(object)) {
 		return 0;
 	}
 
@@ -781,9 +727,9 @@ short WINAPI DLLExport Action_SetEffectSurfaceParam(LPRDATA rdPtr, long param1, 
 	object->HWA = true;
 
 	do {
-		const auto it = LoadLib(rdPtr, object, pFilePath, pKey);
+		auto entry = LoadLib(rdPtr, object, pFilePath, pKey);
 
-		if (it == object->pLib->end()) {
+		if (!entry) {
 			break;
 		}
 		const auto pEffect = EffectUtilities::GetEffect(rdPtr->rs.rsEffect, rdPtr->rs.rsEffectParam);
@@ -793,15 +739,9 @@ short WINAPI DLLExport Action_SetEffectSurfaceParam(LPRDATA rdPtr, long param1, 
 		}
 
 		// set param
-		EffectUtilities::SetParam(pEffect, paramName, EFFECTPARAM_SURFACE, it->second.pSf);
-		it->second.RefShader(ShaderRef((LPRO)rdPtr, pEffect, paramName));
+		EffectUtilities::SetParam(pEffect, paramName, EFFECTPARAM_SURFACE, NeoPicTextureFusion::Native(entry->Base()));
+		entry->RefShader(ShaderRef((LPRO)rdPtr, pEffect, paramName));
 
-		// add to keep list
-		//auto fullPath = GetFullPathNameStr(pFilePath);
-
-		//if (std::find(object->pKeepList->begin(), object->pKeepList->end(), fullPath) == object->pKeepList->end()) {
-		//	object->pKeepList->emplace_back(fullPath);
-		//}
 	} while (0);
 
 	object->HWA = pLibHWAType;
@@ -817,34 +757,8 @@ short WINAPI DLLExport Action_FillMosaic(LPRDATA rdPtr, long param1, long param2
 	rdPtr->pNS->ResetNineSlice();
 
 	if (CanDisplay(rdPtr)) {
-		const auto pSf = CreateSurface(rdPtr->src->GetDepth(), width, height);
-
-		if (rdPtr->src->HasAlpha()) {
-			//_AddAlpha(pSf);
-			pSf->CreateAlpha();
-		}
-
-		ProcessBitmap(rdPtr, rdPtr->src, [&] (const LPSURFACE pBitmap) {
-			// Fill -> alpha channel issue
-			// Fill -> not work under HWA (blank result)
-			//CFillMosaic mosaic(pBitmap);		
-			//auto bResult = pSf->Fill(&mosaic);
-			
-			// if mod != 0 then need another blit
-			const auto itx = width / pBitmap->GetWidth() + ((width % pBitmap->GetWidth()) != 0);
-			const auto ity = height / pBitmap->GetHeight() + ((height % pBitmap->GetHeight()) != 0);
-
-			for (int y = 0; y < ity; y++) {
-				for (int x = 0; x < itx; x++) {
-					const auto destX = x * pBitmap->GetWidth();
-					const auto destY = y * pBitmap->GetHeight();
-
-					pBitmap->Blit(*pSf, destX, destY, BMODE_OPAQUE, BOP_COPY, 0, BLTF_COPYALPHA);
-				}
-			}
-		});
-	
-		DetachFromLib(rdPtr, pSf);
+		auto image = rdPtr->pRenderer->Mosaic(*rdPtr->pPicture->Source(), {width, height});
+		if (!SetLocalPicture(rdPtr, std::move(image))) return 0;
 		NewPic(rdPtr);
 	}
 
@@ -927,7 +841,8 @@ short WINAPI DLLExport Action_ChangeTransparentByColor(LPRDATA rdPtr, long param
 	rdPtr->pNS->ResetNineSlice();
 
 	if (CanDisplay(rdPtr)) {
-		const auto pSf = ConvertBitmap(rdPtr->src);
+		const auto source = NeoPicTextureFusion::Native(rdPtr->pPicture->Source());
+		const auto pSf = IsHWA(source) ? ConvertBitmap(source) : CreateCloneSurface(source);
 		// reset to 255
 		//_ForceAddAlpha(pSf);
 
@@ -961,7 +876,7 @@ short WINAPI DLLExport Action_ChangeTransparentByColor(LPRDATA rdPtr, long param
 			pSf->PremultiplyAlpha();
 		}
 
-		DetachFromLib(rdPtr, pSf);
+		if (!SetLocalPicture(rdPtr, NeoPicTextureFusion::Adopt(pSf))) return 0;
 		NewPic(rdPtr);
 	}
 
@@ -1062,7 +977,7 @@ short WINAPI DLLExport Action_LoadNineSlice(LPRDATA rdPtr, long param1, long par
 	rdPtr->pNS->LoadNineSlice(FilePath, Key);
 
 	// create default surface
-	DetachFromLib(rdPtr, CreateHWASurface(32, 4, 4));
+	SetLocalPicture(rdPtr, NeoPicTextureFusion::Adopt(CreateHWASurface(32, 4, 4)));
 
 	return 0;
 }
@@ -1283,7 +1198,7 @@ long WINAPI DLLExport Expression_GetVRAMUsageMB(LPRDATA rdPtr, long param1) {
 #ifdef QUERY_VRAM
     if (rdPtr->pVRAMU == nullptr) {
 #endif	
-        const auto [estimateRAMSizeMB, estimateVRAMSizeMB] = rdPtr->pData->GetEstimateMemUsage(rdPtr->pData->pLib);
+        const auto [estimateRAMSizeMB, estimateVRAMSizeMB] = rdPtr->pData->libraries.GetEstimateMemUsage();
 
         return static_cast<long>(estimateVRAMSizeMB);
 #ifdef QUERY_VRAM
@@ -1381,7 +1296,7 @@ long WINAPI DLLExport Expression_GetLoadCallbackFileName(LPRDATA rdPtr, long par
 }
 
 long WINAPI DLLExport Expression_GetLoadCallbackSf(LPRDATA rdPtr, long param1) {
-	return ConvertToLong<cSurface*>(rdPtr->pLoadCallbackInfo->GetSurfacePointer());
+	return ConvertToLong<cSurface*>(NeoPicTextureFusion::Native(rdPtr->pLoadCallbackInfo->texture));
 }
 
 // ----------------------------------------------------------

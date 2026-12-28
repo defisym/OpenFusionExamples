@@ -16,102 +16,53 @@ inline void UpdateHotSpot(LPRDATA rdPtr, HotSpotPos Type, int X = 0, int Y = 0);
 // ------------
 
 inline bool ObjIsLib(LPRDATA obj) {
-	if (!obj || obj->rHo.hoIdentifier != IDENTIFIER) {
-		return false;
-	}
+	return obj && obj->rHo.hoIdentifier == IDENTIFIER && obj->isLib && obj->pLib;
+}
 
-	if (!obj->isLib) {
-		return false;
-	}
+inline std::wstring NeoPicLibraryName(LPRDATA rdPtr) {
+	if (!rdPtr->rHo.hoOiList) return {};
+	const auto* name = GetObjectName(rdPtr);
+	const auto capacity = std::size(rdPtr->rHo.hoOiList->oilName);
+	return {name, std::find(name, name + capacity, L'\0')};
+}
 
+inline void BindNeoPicLibrary(LPRDATA rdPtr, const EDITDATA& edit) {
+	rdPtr->pLib = nullptr;
+	if (!rdPtr->isLib) return;
+
+	auto& app = *rdPtr->pData;
+	auto& lib = app.libraries.GetOrCreate(NeoPicLibraryName(rdPtr),
+		app.processHandle.hProcess, edit.autoClean, edit.memoryLimit, edit.sizeLimit);
+	lib.RegisterInstance(rdPtr);
+	rdPtr->pLib = &lib;
+}
+
+inline void UnbindNeoPicLibrary(LPRDATA rdPtr) {
+	if (!rdPtr->pLib) return;
+	rdPtr->pLib->UnregisterInstance(rdPtr);
+	rdPtr->pLib = nullptr;
+}
+
+// Animation and nine-slice sources may outlive the selected Lib object.
+// Resolve a live peer in the same library before each new load.
+struct NeoPicLibrarySource {
+	NeoPicFusionLibrary* library = nullptr;
+	LPRDATA preferred = nullptr;
+
+	void Set(LPRDATA object) {
+		library = ObjIsLib(object) ? object->pLib : nullptr;
+		preferred = library ? object : nullptr;
+	}
+	LPRDATA Object() const {
+		return library ? library->ActiveObject(preferred) : nullptr;
+	}
+};
+
+inline bool SetLocalPicture(LPRDATA rdPtr, NeoPicTextureHandle image) {
+	if (rdPtr->HWA) image = NeoPicImageIOFusion::Promote(rdPtr, std::move(image));
+	if (!image) return false;
+	rdPtr->pPicture->SetLocal(std::move(image));
 	return true;
-}
-
-inline void NewNonFromLib(LPRDATA rdPtr, LPSURFACE pSrc) {
-	rdPtr->src = pSrc;
-	rdPtr->pSf_Nor = pSrc;
-}
-inline void ResetNonFromLib(LPRDATA rdPtr) {
-	rdPtr->src = nullptr;
-
-	rdPtr->pSf_Nor = nullptr;
-	rdPtr->pSf_HF = nullptr;
-	rdPtr->pSf_VF = nullptr;
-	rdPtr->pSf_VHF = nullptr;
-}
-inline void ReleaseNonFromLib(LPRDATA rdPtr) {
-	// rdPtr->src must point to the following ones
-	delete rdPtr->pSf_Nor;
-	delete rdPtr->pSf_HF;
-	delete rdPtr->pSf_VF;
-	delete rdPtr->pSf_VHF;
-
-	ResetNonFromLib(rdPtr);
-}
-inline void ReleaseNonFromLibFlip(LPRDATA rdPtr) {
-	delete rdPtr->pSf_HF;
-	delete rdPtr->pSf_VF;
-	delete rdPtr->pSf_VHF;
-
-	rdPtr->pSf_HF = nullptr;
-	rdPtr->pSf_VF = nullptr;
-	rdPtr->pSf_VHF = nullptr;
-}
-
-inline size_t UpdateRef(LPRDATA rdPtr, bool add) {
-	if (rdPtr->pLibValue == nullptr) {
-		return static_cast<size_t>(-1);
-	}
-
-	if (add) {
-		rdPtr->pLibValue->RefImage(rdPtr);
-	}
-	else {
-		rdPtr->pLibValue->UnrefImage(rdPtr);
-	}
-
-	return rdPtr->pLibValue->refCount.curRef;
-
-}
-
-inline void DetachFromLib(LPRDATA rdPtr) {
-	if (rdPtr->fromLib) {
-		UpdateRef(rdPtr, false);
-
-		rdPtr->fromLib = false;
-
-		rdPtr->src = nullptr;
-		rdPtr->pLibValue = nullptr;
-	}
-	else {
-		ReleaseNonFromLib(rdPtr);
-	}
-}
-inline void DetachFromLib(LPRDATA rdPtr, LPSURFACE pNewSf) {
-	DetachFromLib(rdPtr);
-
-	rdPtr->src = pNewSf;
-
-	if (rdPtr->HWA) {
-		ConvertToHWATexture(rdPtr, rdPtr->src);
-	}
-
-	NewNonFromLib(rdPtr, rdPtr->src);
-}
-inline void AttachToLib(LPRDATA rdPtr, SurfaceLibValue* pLibValue) {
-	if (!rdPtr->fromLib) {
-		ReleaseNonFromLib(rdPtr);
-	}
-
-	// Update ref
-	UpdateRef(rdPtr, false);
-
-	rdPtr->fromLib = true;
-
-	rdPtr->src = pLibValue->pSf;
-	rdPtr->pLibValue = pLibValue;
-
-	UpdateRef(rdPtr, true);
 }
 
 // ------------
@@ -123,7 +74,9 @@ inline void AttachToLib(LPRDATA rdPtr, SurfaceLibValue* pLibValue) {
 // ------------
 
 inline bool CanDisplay(LPRDATA rdPtr) {
-	return !rdPtr->isLib && rdPtr->src != nullptr && rdPtr->src->IsValid();
+	if (rdPtr->isLib || !rdPtr->pPicture) return false;
+	const auto& image = rdPtr->pPicture->Source();
+	return image && image->IsValid();
 }
 
 inline long GetHotSpotX(LPRDATA rdPtr) {
@@ -135,23 +88,29 @@ inline long GetHotSpotY(LPRDATA rdPtr) {
 }
 
 inline int GetOriginalWidth(LPRDATA rdPtr) {
-	return CanDisplay(rdPtr) ? rdPtr->src->GetWidth() : -1;
+	return CanDisplay(rdPtr) ? rdPtr->pPicture->Source()->GetSize().width : -1;
 }
 
 inline int GetOriginalHeight(LPRDATA rdPtr) {
-	return CanDisplay(rdPtr) ? rdPtr->src->GetHeight() : -1;
+	return CanDisplay(rdPtr) ? rdPtr->pPicture->Source()->GetSize().height : -1;
+}
+
+inline NeoPicRenderer::Transform PictureTransform(LPRDATA rdPtr) {
+	return {rdPtr->zoomScale.XScale, rdPtr->zoomScale.YScale, rdPtr->angle,
+		static_cast<int>(rdPtr->hotSpot.x), static_cast<int>(rdPtr->hotSpot.y), rdPtr->stretchQuality};
+}
+
+inline NeoPicRenderer::Size CurrentPictureSize(LPRDATA rdPtr) {
+	if (!CanDisplay(rdPtr)) return {-1, -1};
+	return PictureTransform(rdPtr).Scaled(rdPtr->pPicture->Source()->GetSize());
 }
 
 inline int GetCurrentWidth(LPRDATA rdPtr) {
-	return CanDisplay(rdPtr)
-		? static_cast<int>(static_cast<float>(rdPtr->src->GetWidth()) * abs(rdPtr->zoomScale.XScale))
-		: -1;
+	return CurrentPictureSize(rdPtr).width;
 }
 
 inline int GetCurrentHeight(LPRDATA rdPtr) {
-	return CanDisplay(rdPtr)
-		? static_cast<int>(static_cast<float>(rdPtr->src->GetHeight()) * abs(rdPtr->zoomScale.YScale))
-		: -1;
+	return CurrentPictureSize(rdPtr).height;
 }
 
 inline float GetXZoomScale(LPRDATA rdPtr) {
@@ -203,7 +162,9 @@ inline std::wstring GetRelativeFilePath(std::wstring& FilePath, const std::wstri
 // ------------
 
 inline void UpdateHoImgInfo(LPRDATA rdPtr) {
-	UpdateHoImgInfo(rdPtr, rdPtr->src
+	if (!CanDisplay(rdPtr)) return;
+	const auto size = rdPtr->pPicture->Source()->GetSize();
+	UpdateHoImgInfo(rdPtr, size.width, size.height
 		, rdPtr->zoomScale.XScale, rdPtr->zoomScale.YScale
 		, rdPtr->hotSpotPos
 		, rdPtr->hotSpot.x, rdPtr->hotSpot.y
@@ -217,6 +178,20 @@ inline void ReDisplay(LPRDATA rdPtr) {
 		UpdateHoImgInfo(rdPtr);
 		FreeColMask(rdPtr->pColMask);
 	}
+}
+
+// A library reload invalidates the size and collision mask of each display.
+inline void RefreshPicture(LPRDATA rdPtr) {
+	if (!rdPtr->pPicture->Changed()) return;
+	rdPtr->pPicture->Refresh();
+	ReDisplay(rdPtr);
+}
+
+inline void WithPictureBitmap(LPRDATA rdPtr, const NeoPicRenderer::BitmapCallback& callback) {
+	RefreshPicture(rdPtr);
+	const auto transform = PictureTransform(rdPtr);
+	if (rdPtr->pRenderer->Select(*rdPtr->pPicture, transform))
+		rdPtr->pRenderer->WithTransformedBitmap(*rdPtr->pPicture->Source(), transform, callback);
 }
 
 // reset default values, then call ReDisplay
@@ -255,7 +230,7 @@ inline void UpdateHotSpot(LPRDATA rdPtr, int X, int Y) {
 inline void UpdateHotSpot(LPRDATA rdPtr, HotSpotPos Type, int X, int Y) {
 	rdPtr->hotSpotPos = Type;
 
-	if (rdPtr->src == nullptr || !rdPtr->src->IsValid()) {
+	if (!CanDisplay(rdPtr)) {
 		if (Type == HotSpotPos::CUSTOM) {
 			UpdateHotSpot(rdPtr, X, Y);
 		}
@@ -263,11 +238,9 @@ inline void UpdateHotSpot(LPRDATA rdPtr, HotSpotPos Type, int X, int Y) {
 		return;
 	}
 
-	//auto width = rdPtr->src->GetWidth();
-	//auto height = rdPtr->src->GetHeight();
-
-	const auto width = static_cast<int>(static_cast<float>(rdPtr->src->GetWidth()) * rdPtr->zoomScale.XScale);
-	const auto height = static_cast<int>(static_cast<float>(rdPtr->src->GetHeight()) * rdPtr->zoomScale.YScale);
+	const auto size = rdPtr->pPicture->Source()->GetSize();
+	const auto width = static_cast<int>(size.width * rdPtr->zoomScale.XScale);
+	const auto height = static_cast<int>(size.height * rdPtr->zoomScale.YScale);
 
 	UpdateHotSpot(Type, width, height, X, Y);
 	UpdateHotSpot(rdPtr, X, Y);
@@ -295,212 +268,9 @@ inline void Rotate(LPRDATA rdPtr, float Angle) {
 	ReDisplay(rdPtr);
 }
 
-inline auto Offset(LPSURFACE Src, LPSURFACE Des, const OffsetCoef& offsetCoef) {
-	return Offset(Src, Des, offsetCoef.XOffset, offsetCoef.YOffset, offsetCoef.Wrap);
-}
-
-inline auto GetRenderTargetSurface(LPRDATA rdPtr, int width, int height) {
-	if (rdPtr->HWA) {
-		return CreateHWASurface(rdPtr, rdPtr->src->GetDepth(), width, height, ST_HWA_RTTEXTURE);
-	}
-	else {
-		return CreateSurface(rdPtr->src->GetDepth(), width, height);
-	}
-}
-
-inline void GetTransformedBitmap(LPRDATA rdPtr, LPSURFACE pSrc, 
-	const std::function<void(LPSURFACE)>& callback) {
-	// get size
-	auto width = GetCurrentWidth(rdPtr);
-	auto height = GetCurrentHeight(rdPtr);
-
-	cSurface::GetSizeOfRotatedRect(&width, &height, static_cast<float>(GetAngle(rdPtr)));
-
-	const auto pRTT = GetRenderTargetSurface(rdPtr, width, height);
-	pRTT->CreateAlpha();
-	
-	ProcessHWA(rdPtr, pSrc, [&] (const LPSURFACE pHWA) {
-		pRTT->BeginRendering(TRUE, 0);
-		const auto ds = pHWA->GetRenderTargetSurface();
-
-		// ignoreShader
-		//const auto bo = BOP_COPY;
-		//const auto param = 0;
-		// keepShader
-		const auto bo = static_cast<BlitOp>(rdPtr->rs.rsEffect & EFFECT_MASK);
-		const auto param = rdPtr->rs.rsEffectParam;
-		DWORD flags = 0;
-
-		if (rdPtr->stretchQuality) {
-			flags |= STRF_RESAMPLE | STRF_COPYALPHA;
-		}
-
-		const auto xScale = abs(rdPtr->zoomScale.XScale);
-		const auto yScale = abs(rdPtr->zoomScale.YScale);
-
-		auto x = static_cast<int>(static_cast<float>(rdPtr->hotSpot.x) * xScale);
-		auto y = static_cast<int>(static_cast<float>(rdPtr->hotSpot.y) * yScale);
-
-		RotatePoint(rdPtr->angle, &x, &y,
-			static_cast<int>(static_cast<float>(pHWA->GetWidth()) * xScale),
-			static_cast<int>(static_cast<float>(pHWA->GetHeight()) * yScale));
-
-		const auto blitResult = pHWA->BlitEx(*pRTT
-			, static_cast<float>(x), static_cast<float>(y)
-			, xScale, yScale
-			, 0, 0, pHWA->GetWidth(), pHWA->GetHeight()
-			, &rdPtr->hotSpot, static_cast<float>(rdPtr->angle)
-			, BMODE_TRANSP
-			, bo, param, flags);
-
-		pHWA->ReleaseRenderTargetSurface(ds);
-		pRTT->EndRendering();
-
-		if(!blitResult) {
-			return;
-		}
-
-		ProcessBitmap(rdPtr, pRTT, callback);
-		});
-
-	delete pRTT;
-}
-
-inline void HandleFlip(LPRDATA rdPtr
-	,LPSURFACE& pDisplay
-	,const LPSURFACE pBase, LPSURFACE& pHF, LPSURFACE& pVF, LPSURFACE& pVHF) {
-	const bool bFlipH = rdPtr->zoomScale.XScale < 0;
-	const bool bFlipV = rdPtr->zoomScale.YScale < 0;
-
-	auto FlipCore = [rdPtr](const LPSURFACE pBase, LPSURFACE& pResult
-		, BOOL(cSurface::* pFlipFunc)()) {
-		if (pResult != nullptr) {
-			return pResult;
-		}
-
-		LPSURFACE pFlip = nullptr;
-
-		//auto DoFlip = [&] (const LPSURFACE pSf) {
-		//	pFlip->Clone(*pSf);
-		//	(pFlip->*pFlipFunc)();
-		//};
-
-		if (rdPtr->pData->bDX11) {
-			pFlip = CreateCloneSurface(rdPtr, pBase);
-			(pFlip->*pFlipFunc)();
-		}
-		// bug of DX9 runtime, the source was changed if use DoFlip directly
-		else {
-			const auto bBaseHwa = IsHWA(pBase);
-
-			pFlip = new cSurface;
-
-			ProcessBitmap(pBase, [&] (const LPSURFACE pBitmap) {
-				pFlip->Clone(*pBitmap);
-				(pFlip->*pFlipFunc)();
-				});
-
-			if (bBaseHwa) {
-				ConvertToHWATexture(rdPtr, pFlip);
-			}
-		}
-		
-		pResult = pFlip;
-
-		return pResult;
-	};
-
-	auto FlipX = [&]() {
-		return FlipCore(pBase, pHF, &cSurface::ReverseX);
-	};
-	auto FlipY = [&]() {
-		return FlipCore(pBase, pVF, &cSurface::ReverseY);
-	};
-	std::function<LPSURFACE()> FlipXY;
-
-	FlipXY = [&]() {
-		if (pVHF != nullptr) {
-			return pVHF;
-		}
-
-		const bool bXFlipped = pHF != nullptr;
-		const bool bYFlipped = pVF != nullptr;
-
-		if (bXFlipped) {
-			return FlipCore(pHF, pVHF, &cSurface::ReverseY);
-		}
-
-		if (bYFlipped) {
-			return FlipCore(pVF, pVHF, &cSurface::ReverseX);
-		}
-
-		// if not flipped, flip
-		FlipX();
-
-		// call again
-		return FlipXY();
-	};
-
-	do {
-		if (!bFlipH && !bFlipV) {
-			pDisplay = pBase;
-
-			break;
-		}
-
-		if (bFlipH && bFlipV) {
-			pDisplay = FlipXY();
-
-			break;
-		}
-
-		if (bFlipH) {
-			pDisplay = FlipX();
-
-			break;
-		}
-
-		if (bFlipV) {
-			pDisplay = FlipY();
-
-			break;
-		}
-	} while (0);
-}
-
-inline void HandleFlip(LPRDATA rdPtr) {
-#ifdef _DEBUG
-	//__SavetoClipBoard(rdPtr->pSf_Nor);
-#endif
-
-	if (rdPtr->fromLib) {
-		const auto pLibItem = rdPtr->pLibValue;
-
-		HandleFlip(rdPtr
-			, rdPtr->src
-			, pLibItem->pSf, pLibItem->pSf_HF, pLibItem->pSf_VF, pLibItem->pSf_VHF);
-	}
-	else {
-		HandleFlip(rdPtr
-			, rdPtr->src
-			, rdPtr->pSf_Nor, rdPtr->pSf_HF, rdPtr->pSf_VF, rdPtr->pSf_VHF);
-	}
-
-#ifdef _DEBUG
-	//__SavetoClipBoard(rdPtr->pSf_Nor);
-#endif
-}
-
 // ------------
 // Load functions
 // ------------
-
-// Create new surface according to HWA
-inline auto CreateNewSurface(LPRDATA rdPtr, bool HWA) {
-	return HWA
-		? CreateHWASurface(rdPtr, 32, 4, 4, ST_HWA_ROMTEXTURE)
-		: CreateSurface(32, 4, 4);
-}
 
 // trigger clean up and retry loading
 // usage: LoadWrapper(rdPtr, [&] () {});
@@ -508,177 +278,101 @@ inline void LoadWrapper(LPRDATA rdPtr, const std::function<void()>& opt) {
 	try {
 		opt();
 	} catch ([[maybe_unused]]std::bad_alloc& e) {
-		rdPtr->pData->pPreloadHandler->StopPreload();
-		rdPtr->pData->CleanCache(true);
+		if (rdPtr->pLib) {
+			rdPtr->pLib->preload.StopPreload();
+			rdPtr->pLib->CleanCache(true);
+		} else {
+			// A local display has no owning library. Reclaim unused entries
+			// under process memory pressure without cancelling unrelated jobs.
+			rdPtr->pData->libraries.ForEach([](NeoPicFusionLibrary& lib) {
+				lib.CleanCache(true);
+			});
+		}
 
 		opt();
 	}
 }
 
 
-// Load file then convert to Src type
-inline bool LoadFromFile(LPSURFACE& Src, LPCWSTR FilePath, LPCWSTR Key, LPRDATA rdPtr, int width, int height, bool NoStretch, bool bHighQuality) {
-	// HWA?
-	const auto srcHWA = IsHWA(Src);
-	bool ret = true;
-
-	// Load by bitmap, as HWA texture cannot add alpha channel
-	const LPSURFACE pBitmap = srcHWA ? CreateNewSurface(rdPtr, false) : Src;
-
-	if (StrEmpty(Key)) {
-		ret = _LoadFromFile(pBitmap, FilePath, rdPtr, width, height, NoStretch, bHighQuality);
-	}
-	else {
-		Encryption E;
-		E.GenerateKey(Key);
-
-		E.OpenFile(FilePath);
-		E.Decrypt();
-
-		ret = _LoadFromMemFile(pBitmap, E.GetOutputData(), E.GetOutputDataLength(), rdPtr, width, height, NoStretch, bHighQuality);
-	}
-
-	// Add alpha to avoid Fusion set (0,0,0) to transparent
-	_AddAlpha(pBitmap);
-
-	if (srcHWA) {
-		delete Src;
-		Src = pBitmap;
-
-		ConvertToHWATexture(rdPtr, Src);
-	}
-
-	return ret;
-}
-
 inline void LoadFromFile(LPRDATA rdPtr, LPCWSTR FileName, LPCWSTR Key = L"") {
 	const auto fullPath = GetFullPathNameStr(FileName);
-
-	auto loadCallback = [&] (LPSURFACE* ppSf,
-		const std::function<void(LPSURFACE pSf)>& changed) {
-			if (rdPtr->bLoadCallback) {
-				rdPtr->pLoadCallbackInfo->callbackFileName = FileName;
-				rdPtr->pLoadCallbackInfo->ppSf = ppSf;
-
-				// process will do clone first
-				// so update back must change the address
-				const auto pOldSf = *ppSf;
-
-				CallEvent(ONLOADCALLBACK);
-
-					if (pOldSf != *ppSf) {
-						changed(*ppSf);
-					}
-			}
-	};
-
-	auto loadCore = [&] (const std::function<void(LPSURFACE pSf)>& success) {
-		LoadWrapper(rdPtr, [&] () {
-			auto pSf = CreateNewSurface(rdPtr, rdPtr->HWA);
-			const auto bRet = LoadFromFile(pSf,
-				fullPath.c_str(), Key,
-				rdPtr, -1, -1,
-				true, rdPtr->stretchQuality);
-
-			if (bRet && pSf->IsValid()) {
-				success(pSf);
-			}
-			else {
-				delete pSf;
-			}
-		});		
-	};
+	NeoPicTextureHandle image;
+	LoadWrapper(rdPtr, [&] {
+		image = NeoPicImageIOFusion::Load(rdPtr, fullPath.c_str(), Key, rdPtr->HWA);
+	});
+	if (!image) return;
 
 	if (rdPtr->isLib) {
-		//if (rdPtr->pLib->contains(fullPath)) {
-		//	return;
-		//}
-
-		loadCore([&] (LPSURFACE pSf) {
-			rdPtr->pData->UpdateLib(fullPath, GetFileHash(fullPath), pSf);
-
-			//auto newValue = SurfaceLibValue(pSf, GetFileHash(fullPath), GetTransparent(pSf));
-			//newValue.refCount.priority = rdPtr->pLib->size();
-
-			//(*rdPtr->pLib)[fullPath] = newValue;
-
-			loadCallback(&pSf, [&] (const LPSURFACE pCallbackSf) {
-				const auto it = rdPtr->pLib->find(fullPath);
-				it->second.pSf = pCallbackSf;
-				it->second.isTransparent = GetTransparent(pCallbackSf);
-			});
-		});
+		rdPtr->pLib->UpdateLib(fullPath, GetFileHash(fullPath), image);
+	} else {
+		rdPtr->pPicture->SetLocal(image);
 	}
-	else {
-		loadCore([&] (LPSURFACE pSf) {
-			DetachFromLib(rdPtr, pSf);
 
-			loadCallback(&pSf, [&] (const LPSURFACE pCallbackSf) {
-				DetachFromLib(rdPtr, pCallbackSf);
-			});
+	if (rdPtr->bLoadCallback) {
+		// Nested load events get their own handle. A nested replacement or
+		// erase takes precedence over the outer callback.
+		auto& info = *rdPtr->pLoadCallbackInfo;
+		auto previous = std::exchange(info, LoadCallbackInfo{FileName, image});
+		CallEvent(ONLOADCALLBACK);
+		auto result = std::exchange(info, std::move(previous)).texture;
+		if (!info.texture) info.callbackFileName = FileName;
+		if (result && result != image) {
+			if (rdPtr->isLib) {
+				const auto it = rdPtr->pLib->entries.find(fullPath);
+				if (it != rdPtr->pLib->entries.end() && it->second.Base() == image)
+					rdPtr->pLib->UpdateLib(fullPath, it->second.Hash, std::move(result));
+			} else if (rdPtr->pPicture->Source() == image) {
+				rdPtr->pPicture->SetLocal(std::move(result));
+			}
+		}
+	}
 
-			NewPic(rdPtr);
-
-			*rdPtr->FilePath = FileName;
-			*rdPtr->Key = Key;
-
-			GetFileName(rdPtr);
-		});
+	if (!rdPtr->isLib) {
+		NewPic(rdPtr);
+		*rdPtr->FilePath = FileName;
+		*rdPtr->Key = Key;
+		GetFileName(rdPtr);
 	}
 }
 
-// lib load core
-inline SurfaceLibIt LoadLib(LPRDATA rdPtr, LPRDATA obj, LPCWSTR FileName, LPCWSTR Key = L"") {
-	if (!ObjIsLib(obj)) {
-		return obj->pLib->end();
-	}
+inline SurfaceLibValue* LoadLib(LPRDATA rdPtr, LPRDATA obj, LPCWSTR fileName, LPCWSTR key = L"") {
+	if (!ObjIsLib(obj)) return nullptr;
+	const auto path = GetFullPathNameStr(fileName);
+	auto& lib = obj->pLib->entries;
+	if (!lib.contains(path)) LoadFromFile(obj, fileName, key);
+	auto it = lib.find(path);
+	if (it == lib.end()) return nullptr;
+	if (!obj->HWA || it->second.Base()->IsHardware()) return &it->second;
 
-	const auto fullPath = GetFullPathNameStr(FileName);
-
-	auto it = obj->pLib->find(fullPath);
-
-	if (it == obj->pLib->end()) {
-		LoadFromFile(obj, FileName, Key);
-	}
-
-	it = obj->pLib->find(fullPath);
-	if (it == obj->pLib->end()) {
-		return obj->pLib->end();
-	}
-
-	// convert to HWA if needed
-	if (obj->HWA && !IsHWA(it->second.pSf)) {
-		LoadWrapper(rdPtr, [&] () {
-			ConvertToHWATexture(rdPtr, it->second.pSf);
-		});
-	}
-
-	return it;
+	// A low-memory retry can evict the slot. Keep the decoded pixels and
+	// their original file hash alive and look up the slot again afterwards.
+	const auto source = it->second.Base();
+	const auto hash = it->second.Hash;
+	NeoPicTextureHandle promoted;
+	LoadWrapper(obj, [&] {
+		promoted = NeoPicImageIOFusion::Promote(rdPtr, source);
+	});
+	if (!promoted) return nullptr;
+	it = lib.find(path);
+	if (it != lib.end() && it->second.Base() != source) return &it->second;
+	return &obj->pLib->UpdateLib(path, hash, std::move(promoted));
 }
 
 inline void LoadFromLib(LPRDATA rdPtr, LPRO object, LPCWSTR FileName, LPCWSTR Key = L"") {
-	const LPRDATA obj = (LPRDATA)object;
+	const auto obj = reinterpret_cast<LPRDATA>(object);
+	auto entry = LoadLib(rdPtr, obj, FileName, Key);
+	if (!entry) return;
 
-	if (!ObjIsLib(obj)) {
-		return;
-	}
-
-	const auto fullPath = GetFullPathNameStr(FileName);
-
-	// load
-	const auto it = LoadLib(rdPtr, obj, FileName, Key);
-	if (it == obj->pLib->end()) {
-		return;
-	}
-
-	// update src
 	if (!rdPtr->isLib) {
-		AttachToLib(rdPtr, &(it->second));
+		rdPtr->pPicture->Attach(*entry);
 		NewPic(rdPtr);
-	}
-	else {
-		if (!rdPtr->pLib->contains(fullPath)) {
-			(*rdPtr->pLib)[it->first] = it->second;
+	} else if (rdPtr->pLib != obj->pLib) {
+		const auto fullPath = GetFullPathNameStr(FileName);
+		if (!rdPtr->pLib->entries.contains(fullPath)) {
+			// Explicit imports between named libraries get independent pixels.
+			auto copy = NeoPicImageIOFusion::Clone(rdPtr, entry->Base());
+			if (!copy) return;
+			rdPtr->pLib->UpdateLib(fullPath, entry->Hash, std::move(copy));
 		}
 	}
 
@@ -699,24 +393,11 @@ inline void LoadFromDisplay(LPRDATA rdPtr, LPRO object, bool CopyCoef = false) {
 		return;
 	}
 
-	if (obj->isLib) {
+	if (!CanDisplay(obj)) return;
+	if (auto entry = obj->pPicture->Entry()) {
+		rdPtr->pPicture->Attach(*entry);
+	} else if (!SetLocalPicture(rdPtr, NeoPicImageIOFusion::Clone(rdPtr, obj->pPicture->Source()))) {
 		return;
-	}
-
-	if (!obj->src->IsValid()) {
-		return;
-	}
-
-	if (obj->fromLib) {
-		AttachToLib(rdPtr, obj->pLibValue);
-	}
-	else {
-		//const auto pSf = CreateNewSurface(rdPtr, rdPtr->HWA);
-		//pSf->Clone(*obj->src);
-
-		const auto pSf = CreateCloneSurface(rdPtr, obj->src);
-
-		DetachFromLib(rdPtr, pSf);
 	}
 
 	*rdPtr->FileName = *obj->FileName;
@@ -734,27 +415,8 @@ constexpr auto LoadFromPointerFlags_NoFullPath = 0b0000'0000'0000'0000'0000'0000
 
 inline void LoadFromPointer(LPRDATA rdPtr, LPCWSTR pFileName, LPSURFACE pSf
 	, DWORD dwFlags = 0) {
-	if (pSf == nullptr) {
-		return;
-	}
-
-	//auto pSave = new cSurface;
-
-	//ProcessBitmap(rdPtr, pSf, [&] (const LPSURFACE pBitmap) {
-	//	pSave->Clone(*pBitmap);
-
-	//	if (rdPtr->HWA) {
-	//		ConvertToHWATexture(rdPtr, pSave);
-	//	}
-	//	});
-
-	const auto pSave = CreateCloneSurface(rdPtr, pSf);
-
-	if (!pSave->IsValid()) {
-		delete pSave;
-
-		return;
-	}
+	auto image = NeoPicImageIOFusion::Clone(rdPtr, pSf);
+	if (!image) return;
 
 	const auto bNoFullPath = dwFlags & LoadFromPointerFlags_NoFullPath;
 	const auto fullPath = bNoFullPath
@@ -762,10 +424,10 @@ inline void LoadFromPointer(LPRDATA rdPtr, LPCWSTR pFileName, LPSURFACE pSf
 		: GetFullPathNameStr(pFileName);
 
 	if (rdPtr->isLib) {
-		rdPtr->pData->UpdateLib(fullPath, fullPath, pSave);
+		rdPtr->pLib->UpdateLib(fullPath, fullPath, std::move(image));
 	}
 	else {
-		DetachFromLib(rdPtr, pSave);
+		if (!SetLocalPicture(rdPtr, std::move(image))) return;
 		NewPic(rdPtr);
 
 		*rdPtr->FilePath = fullPath + L"\\" + L"LoadFromPointer";
@@ -776,250 +438,47 @@ inline void LoadFromPointer(LPRDATA rdPtr, LPCWSTR pFileName, LPSURFACE pSf
 }
 
 inline LPSURFACE GetSurfacePointer(LPRDATA rdPtr, const std::wstring& FilePath, const std::wstring& Key) {
-	cSurface* ret = nullptr;
-
-	if (!rdPtr->isLib) {
-		ret = rdPtr->src;
-	}
-	else {
-		const auto it = LoadLib(rdPtr, rdPtr, FilePath.c_str(), Key.c_str());
-
-		if (it == rdPtr->pLib->end()) {
-			ret = nullptr;
-		}
-		else {
-			ret = it->second.pSf;
-		}
-	}
-
-	return ret;
+	if (!rdPtr->isLib) return NeoPicTextureFusion::Native(rdPtr->pPicture->Source());
+	const auto entry = LoadLib(rdPtr, rdPtr, FilePath.c_str(), Key.c_str());
+	return entry ? NeoPicTextureFusion::Native(entry->Base()) : nullptr;
 }
 
-// ------------
-// Member Functions
-// ------------
-
-// ------------
-// GarbageCollection
-// ------------
-
-inline GarbageCollection::GarbageCollection(GlobalData* pData) {
-	this->pData = pData;
-	this->pLib = pData->pLib;
-
-	this->pKeepList = new KeepList;
-	this->pCleanVec = new RefCountVec;
+inline void NeoPicFusionLibrary::MergeLib() {
+	auto& handler = preload;
+	if (!handler.AbleToMerge() || !handler.rdPtr) return;
+	// Route the event to the initiating instance or its surviving peer,
+	// even when another instance reaches HandleRunObject first.
+	const auto rdPtr = handler.rdPtr;
+	if (handler.worker.joinable()) handler.worker.join();
+	handler.ready = false;
+	CleanCache();
+	Merge(handler.pending);
+	CallEvent(ONPRELOADCOMPLETE);
 }
 
-inline void GarbageCollection::AppendKeepList(const FileList& keepList, const std::wstring& basePath) const {
-	const auto pAppendKeepList = new FileList;
-	pData->GetFullPathByFileName(*pAppendKeepList, keepList, basePath);
+inline void NeoPicFusionLibrary::PreloadLib(PreloadHandler* handler, const std::wstring& key) const {
+	SurfaceMemUsage staged;
+	const auto limit = GetMemLimit(memoryLimit) / 2;
+	try {
+		for (const auto& path : handler->files) {
+			const auto pendingMB = (std::max)(staged.estimateRAMSizeMB, staged.estimateVRAMSizeMB);
+			if (limit <= pendingMB + GetMemoryUsageMB() || SystemMemoryNotEnough()) break;
 
-	for (auto& it : *pAppendKeepList) {
-		if (std::ranges::find(*pKeepList, it) == pKeepList->end()) {
-			pKeepList->emplace_back(it);
+			std::unique_lock lock(handler->mtx);
+			handler->cv.wait(lock, [&] { return handler->stopping || handler->rdPtr; });
+			if (handler->stopping) break;
+			if (handler->pending.contains(path)) continue;
+			auto image = NeoPicImageIOFusion::Load(handler->rdPtr, path.c_str(), key.c_str(), false);
+			if (!image) continue;
+			staged += image->GetEstimateMemUsage();
+			handler->pending.try_emplace(path, GetFileHash(path), std::move(image));
 		}
+	} catch (const std::bad_alloc&) {
+		// Publish the completed prefix and let the runtime reclaim unused entries.
 	}
 
-	delete pAppendKeepList;
-}
-
-// ------------
-// SurfaceMemUsage
-// ------------
-
-inline SurfaceMemUsage::SurfaceMemUsage(LPSURFACE pSf) {
-	const bool bHWA = IsHWA(pSf);
-
-	const auto estimateSizeMB = GetEstimateSizeMB(pSf);
-
-	if (!bHWA) {
-		this->AddRAMUsage(estimateSizeMB);
-	}
-	else {
-		this->AddVRAMUsage(estimateSizeMB);
-	}
-}
-
-// ------------
-// SurfaceLibValue
-// ------------
-
-inline void SurfaceLibValue::UpdateRefObject() const {
-	for (const auto& it : refCount.pRefObj) {
-		it->src = pSf;
-	}
-}
-
-inline bool SurfaceLibValue::UpdateShaderUsage() {
-	do {
-		if (!bUsedInShader) {
-			break;
-		}
-
-		const auto removeIt = std::ranges::remove_if(*pShaderList,
-			[&] (const ShaderRef& info) {
-				if (IsDestroyed(info.pObject)) {
-					return true;
-				}
-
-				const auto rdPtr = reinterpret_cast<LPRDATA>(info.pObject);
-
-				const auto pEffect = EffectUtilities::GetEffect(rdPtr->rs.rsEffect, rdPtr->rs.rsEffectParam);
-
-				if (pEffect == nullptr) {
-					return true;
-				}
-
-				if (pEffect != info.pEffect) {
-					return true;
-				}
-
-				if (pEffect->m_pFxBuf != info.m_pFxBuf) {
-					return true;
-				}
-
-				const auto paramIndex = EffectUtilities::GetParamIndex(pEffect, info.paramName);
-
-				if (paramIndex == -1) {
-					return true;
-				}
-
-				const auto paramType = pEffect->GetParamType(paramIndex);
-
-				if (paramType != EFFECTPARAM_SURFACE) {
-					return true;
-				}
-
-				const auto pSfImpl = pEffect->GetParamSurfaceValue(paramIndex);
-
-				if (pSfImpl != GetSurfaceImplementation(*pSf)) {
-					return true;
-				}
-
-				return false;
-		});
-
-		pShaderList->erase(removeIt.begin(), removeIt.end());
-
-		bUsedInShader = !pShaderList->empty();
-	} while (false);
-
-	return bUsedInShader;
-}
-
-inline SurfaceMemUsage SurfaceLibValue::GetEstimateMemUsage() const {
-	SurfaceMemUsage estimateMemUsage;
-
-	const LPSURFACE* pSfArrary = &this->pSf;
-
-	for (int i = 0; i < SurfaceLibSfNum; i++) {
-		const auto pSfToEstimate = *(pSfArrary + i);
-
-		if (pSfToEstimate == nullptr) {
-			continue;
-		}
-
-		estimateMemUsage += SurfaceMemUsage(pSfToEstimate);
-	}
-
-	return estimateMemUsage;
-}
-
-// ------------
-// GlobalData
-// ------------
-
-inline SurfaceMemUsage GlobalData::GetEstimateMemUsage(SurfaceLib* pLib) {
-	// optimize it by add/sub value when modifing lib instead of iterate if has performance issue (unlikely)
-	SurfaceMemUsage estimateMemUsage;
-
-	for (auto& libValue : *pLib | std::views::values) {
-		estimateMemUsage += libValue.GetEstimateMemUsage();
-	}
-
-	return estimateMemUsage;
-}
-
-inline void GlobalData::MergeLib(LPRDATA rdPtr) const {
-	if (pPreloadHandler->AbleToMerge()) {
-		for (auto& [name, libValue] : *pPreloadHandler->pPreloadLib) {
-			// won't replace current ones
-			if (!pLib->contains(name)) {
-				libValue.refCount.priority = pLib->size();
-				(*pLib)[name] = libValue;
-			}
-		}
-				
-		pPreloadHandler->bPreloadMerge = false;
-
-		CallEvent(ONPRELOADCOMPLETE);
-	}
-}
-
-inline void GlobalData::PreloadLib(PreloadHandler* pPreloadHandler, const std::wstring& Key,
-	const std::function<void()>& callback) const {
-	if (pPreloadHandler->pPreloadList->empty()) {
-		callback();
-
-		return;
-	}
-
-	SurfaceMemUsage memUsage;
-	const auto memLimit = GetMemLimit(memoryLimit) / 2;
-
-	for (auto& it : *pPreloadHandler->pPreloadList) {
-		// child thread will return 0 when calling GetProcessMemoryUsageMB with child pid
-		// so only calulate preload lib usage
-		const auto [estimateRAMSizeMB, estimateVRAMSizeMB] = memUsage;
-		const auto curThreadUsage = static_cast<SIZE_T>((std::max)(estimateRAMSizeMB, estimateVRAMSizeMB));
-
-		// parent usage
-		const auto parentThreadUsage = GetMemoryUsageMB();
-		const auto totalUsage = curThreadUsage + parentThreadUsage;
-
-		// Stop loading when exceed limit
-		if (memLimit <= totalUsage || SystemMemoryNotEnough()) {
-			break;
-		}
-
-		std::unique_lock<std::mutex> lock(pPreloadHandler->mtx);
-		if (pPreloadHandler->rdPtr == nullptr) {
-			pPreloadHandler->bPaused = true;
-			pPreloadHandler->cv.wait(lock);
-		}
-		else {
-			pPreloadHandler->bPaused = false;
-
-			// memory is checked above, so here will not OOM
-			// can only load bitmap in sub thread, cannot load HWA here
-			LPSURFACE pBitmap = CreateSurface(32, 4, 4);
-			LoadFromFile(pBitmap,
-				it.c_str(), Key.c_str(),
-				pPreloadHandler->rdPtr, -1, -1,
-				true, pPreloadHandler->rdPtr->stretchQuality);
-
-			if (pBitmap->IsValid()) {
-				const auto newItem = SurfaceLibValue(pBitmap, GetFileHash(it), GetTransparent(pBitmap));
-				memUsage += newItem.GetEstimateMemUsage();
-
-				(*pPreloadHandler->pPreloadLib)[it] = newItem;
-			}
-			else {
-				delete pBitmap;
-			}
-		}
-
-		// Stop loading
-		if (pPreloadHandler->bForceExit) {
-			for (auto& libValue : *pPreloadHandler->pPreloadLib | std::views::values) {
-				memUsage -= libValue.GetEstimateMemUsage();
-				libValue.Release();
-			}
-
-			break;
-		}
-	}
-
-	callback();
+	std::lock_guard lock(handler->mtx);
+	if (handler->stopping) handler->pending.clear();
+	handler->ready = !handler->stopping;
+	handler->loading = false;
 }
