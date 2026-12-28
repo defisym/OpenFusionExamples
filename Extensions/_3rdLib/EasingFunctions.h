@@ -1,8 +1,16 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+
+#include "StringUtilities.h"
+
 // Origin version by Anders Riggelsen (Andos)
 
 namespace Easing {
+	// Keep the precision used by the original Fusion runtime.
+	inline constexpr double pi = 3.1415926535;
+
 	//Easing parameter value struct
 	struct EaseVars {
 		double overshoot;
@@ -10,20 +18,20 @@ namespace Easing {
 		double period;
 	};
 
-	inline double linear(double step, EaseVars vars) { return step; }
-	inline double quad(double step, EaseVars vars) { return pow(step, 2.0); }
-	inline double cubic(double step, EaseVars vars) { return pow(step, 3.0); }
-	inline double quart(double step, EaseVars vars) { return pow(step, 4.0); }
-	inline double quint(double step, EaseVars vars) { return pow(step, 5.0); }
-	inline double sine(double step, EaseVars vars) { return 1.0 - sin((1 - step) * 90.0 * PI / 180.0); }
-	inline double expo(double step, EaseVars vars) { return pow(2.0, step * 10.0) / 1024.0; }
-	inline double circ(double step, EaseVars vars) { return 1.0f - sqrt(1.0 - pow(step, 2.0)); }
-	inline double back(double step, EaseVars vars) { return (vars.overshoot + 1.0) * pow(step, 3.0) - vars.overshoot * pow(step, 2.0); }
+	inline double linear(double step, EaseVars) { return step; }
+	inline double quad(double step, EaseVars) { return std::pow(step, 2.0); }
+	inline double cubic(double step, EaseVars) { return std::pow(step, 3.0); }
+	inline double quart(double step, EaseVars) { return std::pow(step, 4.0); }
+	inline double quint(double step, EaseVars) { return std::pow(step, 5.0); }
+	inline double sine(double step, EaseVars) { return 1.0 - std::sin((1 - step) * 90.0 * pi / 180.0); }
+	inline double expo(double step, EaseVars) { return std::pow(2.0, step * 10.0) / 1024.0; }
+	inline double circ(double step, EaseVars) { return 1.0f - std::sqrt(1.0 - std::pow(step, 2.0)); }
+	inline double back(double step, EaseVars vars) { return (vars.overshoot + 1.0) * std::pow(step, 3.0) - vars.overshoot * std::pow(step, 2.0); }
 	inline double elastic(double step, EaseVars vars) {
 		step -= 1.0;
 		float amp = (float)(std::max)(1.0, vars.amplitude);
-		float s = (float)(vars.period / (2.0 * PI) * asin(1.0 / amp));
-		return -(amp * pow(2.0, 10 * step) * sin((step - s) * (2 * PI) / vars.period));
+		float s = (float)(vars.period / (2.0 * pi) * std::asin(1.0 / amp));
+		return -(amp * std::pow(2.0, 10 * step) * std::sin((step - s) * (2 * pi) / vars.period));
 	}
 	inline double bounce(double step, EaseVars vars) {
 		step = 1 - step;
