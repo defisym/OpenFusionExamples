@@ -3,7 +3,9 @@
 #include <vector>
 #include <ranges>
 
+#ifndef SPLIT_NO_FILE
 #include "Encryption.h"
+#endif
 #include "GeneralDefinition.h"
 
 #define NEWLINE     L"\r\n"
