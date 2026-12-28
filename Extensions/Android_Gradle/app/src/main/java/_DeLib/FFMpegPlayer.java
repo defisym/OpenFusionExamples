@@ -19,6 +19,11 @@ import javax.net.ssl.X509TrustManager;
 /** Serialized JNI ownership; playback, clocks and decoding belong to the shared C++ core. */
 public final class FFMpegPlayer implements AutoCloseable {
     static { System.loadLibrary("ofe_ffmpeg"); }
+    private static final java.util.concurrent.atomic.AtomicLong nextOpen = new java.util.concurrent.atomic.AtomicLong();
+    public static long newOpenId() { return nextOpen.incrementAndGet(); }
+    public static native void beginOpening(long id);
+    public static native void cancelOpening(long id);
+    public static native void endOpening(long id);
     private long handle;
     private boolean retained;
     private boolean playing, suspended;

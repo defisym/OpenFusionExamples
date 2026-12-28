@@ -4,6 +4,10 @@ import Actions.CActExtension;
 import Conditions.CCndExtension;
 import Expressions.CValue;
 import OpenGL.GLRenderer;
+import android.opengl.EGL14;
+import android.util.Pair;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import RunLoop.CCreateObjectInfo;
 import Runtime.MMFRuntime;
 import Services.CBinaryFile;
@@ -21,6 +25,12 @@ public final class CRunFFMpeg extends CRunExtension {
     private int width, height, threads, volume = 100;
     private boolean stretch, autoPlay, loop, accurate, cache, wantedHardware, copyToTexture, mute;
     private boolean playing, finished, hidden, suspended;
+    private static final ExecutorService OPENERS = Executors.newCachedThreadPool(
+        r -> new Thread(r, "OFE.FFmpeg.Open"));
+    private Future<Pair<FFMpegPlayer, MediaSource>> opening;
+    private AtomicBoolean abandoned;
+    private long request, openingPosition;
+    private long pendingPosition = -1;
     private float tempo = 1;
     private final CValue result = new CValue(0);
     @Override public int getNumberOfConditions() { return 8; }
@@ -36,43 +46,111 @@ public final class CRunFFMpeg extends CRunExtension {
         wantedHardware = copyToTexture;
         ho.hoImgWidth = width; ho.hoImgHeight = height; return true;
     }
+    // The worker owns both resources until get() hands them to the event thread.
+    private void abandonOpening() {
+        Future<Pair<FFMpegPlayer, MediaSource>> old = opening;
+        if (old == null) return;
+        opening = null;
+        abandoned.set(true);
+        FFMpegPlayer.cancelOpening(request);
+        OPENERS.execute(() -> {
+            try {
+                Pair<FFMpegPlayer, MediaSource> result = old.get();
+                try { result.first.close(); }
+                finally { if (result.second != null) result.second.close(); }
+            } catch (ExecutionException ignored) {
+                // The worker cleaned up an unsuccessful or interrupted open.
+            } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+        });
+    }
     private void release() {
+        abandonOpening();
+        pendingPosition = -1;
         if (player != null) { player.close(); player = null; }
         texture.close();
         if (source != null) { source.close(); source = null; }
     }
     private void failure(Exception ex) { android.util.Log.e("OFE.FFMpeg", ex.getMessage(), ex); }
+    private static boolean displayReady() {
+        return GLRenderer.inst != null && !EGL14.EGL_NO_CONTEXT.equals(EGL14.eglGetCurrentContext());
+    }
     private void open(String path, String password, long position) {
         release(); name = path; key = password; finished = hidden = false;
+        playing = autoPlay;
+        if (!displayReady()) { pendingPosition = position; return; }
+        startPlayer(position);
+    }
+    private void startPlayer(long position) {
+        openingPosition = position;
+        final String path = name, password = key, video = videoCodec, audio = audioCodec;
+        final int count = threads;
+        final boolean silent = mute, precise = accurate, cached = cache;
+        final boolean directHttps = !cached && password.isEmpty() && path.regionMatches(true, 0, "https://", 0, 8);
+        final AtomicBoolean cancelled = abandoned = new AtomicBoolean();
         try {
-            boolean decryptOnRead = !cache && !password.isEmpty();
+            final long id = request = FFMpegPlayer.newOpenId();
+            // Capture Fusion storage and create GLES objects only on their owner thread.
+            android.content.Context context = MMFRuntime.inst.getApplicationContext();
+            MediaSource.Resolver files = directHttps ? null : FFMpegStorage.get(rh, MMFRuntime.inst).files;
             android.view.Surface surface = wantedHardware ? texture.decoderSurface() : null;
-            if (path.startsWith("content://")) {
-                // Honor an explicitly populated cache, but do not materialize an
-                // entire selected media file merely because Cache is enabled.
-                if (cache) source = FFMpegStorage.get(rh, MMFRuntime.inst).files.findCached(path, password);
-                player = source == null
-                    ? FFMpegPlayer.openContent(MMFRuntime.inst, path, surface, threads, videoCodec, audioCodec, mute, password)
-                    : new FFMpegPlayer(MMFRuntime.inst, source.path, surface, threads, videoCodec, audioCodec, mute);
-            } else if (!cache && password.isEmpty() && path.regionMatches(true, 0, "https://", 0, 8)) {
-                player = FFMpegPlayer.openHttps(MMFRuntime.inst, path, surface, threads, videoCodec, audioCodec, mute);
-            } else {
-                MediaSource.Resolver files = FFMpegStorage.get(rh, MMFRuntime.inst).files;
-                source = decryptOnRead ? files.openFile(path, "") : files.open(path, password, cache);
-                player = new FFMpegPlayer(MMFRuntime.inst, source.path, surface, threads, videoCodec,
-                                          audioCodec, mute, decryptOnRead ? password : "");
-            }
+            CountDownLatch first = texture.openingSignal();
+            opening = OPENERS.submit(() -> {
+                FFMpegPlayer next = null;
+                MediaSource lease = null;
+                FFMpegPlayer.beginOpening(id);
+                try {
+                    if (cancelled.get()) throw new CancellationException();
+                    android.util.Log.d("OFE.FFMpeg", "Preparing #" + id);
+                    boolean decrypt = !cached && !password.isEmpty();
+                    if (path.startsWith("content://")) {
+                        if (cached) lease = files.findCached(path, password);
+                        next = lease == null
+                            ? FFMpegPlayer.openContent(context, path, surface, count, video, audio, silent, password)
+                            : new FFMpegPlayer(context, lease.path, surface, count, video, audio, silent);
+                    } else if (directHttps) {
+                        next = FFMpegPlayer.openHttps(context, path, surface, count, video, audio, silent);
+                    } else {
+                        lease = decrypt ? files.openFile(path, "") : files.open(path, password, cached);
+                        next = new FFMpegPlayer(context, lease.path, surface, count, video, audio, silent, decrypt ? password : "");
+                    }
+                    if (cancelled.get()) throw new CancellationException();
+                    next.start(position, precise);
+                    if (next.info()[4] != 0) FFMpegTexture.awaitOpeningFrame(first);
+                    android.util.Log.d("OFE.FFMpeg", "First frame ready #" + id);
+                    return Pair.create(next, lease);
+                } catch (Exception | Error ex) {
+                    try { if (next != null) next.close(); }
+                    finally { if (lease != null) lease.close(); }
+                    throw ex;
+                } finally { FFMpegPlayer.endOpening(id); }
+            });
+        } catch (Exception ex) { openFailed(ex); }
+    }
+    private void openFailed(Exception ex) {
+        release(); playing = false; failure(ex); ho.generateEvent(5, 0);
+    }
+    private boolean finishOpening(boolean wait) {
+        if (opening == null) return player != null;
+        if (!wait && !opening.isDone()) return false;
+        try {
+            if (!opening.isDone()) android.util.Log.d("OFE.FFMpeg", "Waiting for first frame #" + request);
+            Pair<FFMpegPlayer, MediaSource> result = opening.get();
+            opening = null;
+            player = result.first; source = result.second;
             player.volume(volume); player.tempo(tempo);
-            player.start(position, accurate);
-            if (player.info()[4] != 0) texture.awaitOpeningFrame();
-            updateTexture();
-            playing = autoPlay; player.play(playing); player.suspend(suspended);
+            if (displayReady() && texture.contextValid()) updateTexture();
+            else { reinitDisplay(); return false; }
+            player.suspend(suspended); player.play(playing);
+            android.util.Log.d("OFE.FFMpeg", "Published #" + request);
+            return true;
         } catch (Exception ex) {
-            release(); playing = false; failure(ex); ho.generateEvent(5, 0);
+            if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            openFailed(ex);
+            return false;
         }
     }
     private void updateTexture() {
-        if (player == null) return;
+        if (player == null || pendingPosition >= 0 || !displayReady()) return;
         long[] info = player.info();
         int w = (int)info[0], h = (int)info[1];
         if (info[6] != 0) { if (info[4] != 0) texture.copyHardware(w, h); else texture.copySoftware(player, w, h); }
@@ -80,9 +158,21 @@ public final class CRunFFMpeg extends CRunExtension {
         ho.hoImgXSpot = ho.hoImgYSpot = 0;
     }
     @Override public int handleRunObject() {
-        if (player == null) return 0;
+        if (opening != null) {
+            if (!displayReady() || suspended) return 0;
+            return finishOpening(false) ? REFLAG_DISPLAY : 0;
+        }
+        if (player == null && pendingPosition < 0) return 0;
         try {
-            if (!texture.contextValid()) { reinitDisplay(); return REFLAG_DISPLAY; }
+            if (!displayReady()) return 0;
+            if (pendingPosition < 0 && !texture.contextValid()) reinitDisplay();
+            if (pendingPosition >= 0) {
+                if (suspended) return 0;
+                long position = pendingPosition;
+                release();
+                startPlayer(position);
+                return REFLAG_DISPLAY;
+            }
             int state = player.tick(loop, accurate);
             if ((state & FFMpegPlayer.FRAME) != 0) { hidden = false; updateTexture(); }
             else if (player.info()[4] != 0) updateTexture(); // SurfaceTexture callbacks can arrive after the decode tick.
@@ -98,7 +188,7 @@ public final class CRunFFMpeg extends CRunExtension {
         }
     }
     private boolean currentTextureReady() {
-        if (player == null || hidden) return false;
+        if (player == null || hidden || pendingPosition >= 0 || !displayReady() || !texture.contextValid()) return false;
         if (texture.texture() >= 0) return true;
         try {
             // MediaCodec may signal SurfaceTexture after the first frame was decoded.
@@ -118,15 +208,24 @@ public final class CRunFFMpeg extends CRunExtension {
             ho.ros.rsEffectShader, ho.ros.rsEffect, ho.ros.rsEffectParam);
     }
     @Override public void reinitDisplay() {
-        if (player == null) { texture.close(); return; }
-        long position = player.info()[3]; boolean resume = playing;
-        open(name, key, position);
-        if (player != null) { playing = resume; player.play(resume); }
+        // Fusion can resume before its EGL context exists. Keep the old session
+        // suspended until the first renderable tick or an explicit open/close.
+        if (opening != null) {
+            if (!texture.contextValid()) {
+                abandonOpening();
+                pendingPosition = openingPosition;
+            }
+            return;
+        }
+        if (player == null || pendingPosition >= 0) return;
+        player.suspend(true);
+        pendingPosition = Math.max(0L, player.info()[3]);
     }
     @Override public void pauseRunObject() { suspended = true; if (player != null) player.suspend(true); }
-    @Override public void continueRunObject() { suspended = false; if (player != null) player.suspend(false); }
+    @Override public void continueRunObject() { suspended = false; if (player != null && pendingPosition < 0) player.suspend(false); }
     @Override public void destroyRunObject(boolean fast) { release(); }
     @Override public boolean condition(int id, CCndExtension cnd) {
+        if (id == 0 || id == 1 || id == 3 || id == 6) finishOpening(true);
         switch (id) {
             case 0: return player != null;
             case 1: return player != null && playing && !finished;
@@ -139,7 +238,12 @@ public final class CRunFFMpeg extends CRunExtension {
         }
     }
     private void seek(long ms, int flags) {
-        if (player == null) return;
+        if (pendingPosition >= 0) {
+            pendingPosition = Math.max(0L, ms);
+            finished = hidden = false;
+            return;
+        }
+        if (!finishOpening(true)) return;
         boolean updated = player.seek(ms, flags, accurate);
         finished = hidden = false;
         if (updated) updateTexture();
@@ -186,6 +290,7 @@ public final class CRunFFMpeg extends CRunExtension {
         } catch (Exception ex) { failure(ex); }
     }
     @Override public CValue expression(int id) {
+        if (id == 1 || id == 2 || id == 6 || id == 7 || id == 9 || id == 10) finishOpening(true);
         switch (id) {
             case 0: result.forceString(name); break;
             case 1: result.forceInt(player == null ? -1 : (int)player.info()[3]); break;
