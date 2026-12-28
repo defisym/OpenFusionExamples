@@ -182,11 +182,6 @@
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <OutputFile>.\Release/Template.bsc</OutputFile>
     </Bscmake>
-    <PostBuildEvent>
-      <Message>Copy file to installer directory</Message>
-      <Command>copy $(TargetPath) ".\ToInstall\Files\Extensions\Unicode"
-copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Extensions\Unicode"</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Run_Only Unicode|Win32'">
     <Midl>
@@ -238,11 +233,6 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Extensions\Un
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <OutputFile>.\Run_Only/Template.bsc</OutputFile>
     </Bscmake>
-    <PostBuildEvent>
-      <Message>Copy extension to installer directory</Message>
-      <Command>copy $(TargetPath) ".\ToInstall\Files\Data\Runtime\Unicode"
-copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\Unicode"</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\_DeLib\Encryption.cpp" />
@@ -307,4 +297,22 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Run_Only Unicode'">
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+  <Target Name="BuildStringSplitterEditor" DependsOnTargets="Build" Returns="$(TargetPath)" />
+  <Target Name="PublishStringSplitter" AfterTargets="Build"
+          Condition="'$(DesignTimeBuild)'!='true' And '$(StringSplitterNested)'!='true' And ('$(Configuration)'=='Run_Only Unicode' Or '$(Configuration)'=='Release Unicode')">
+    <PropertyGroup>
+      <FusionRoot Condition="'$(FusionRoot)'==''">C:\Steam\steamapps\common\Clickteam Fusion 2.5</FusionRoot>
+    </PropertyGroup>
+    <Copy Condition="'$(Configuration)'=='Release Unicode'" SourceFiles="$(TargetPath)" DestinationFolder="$(ProjectDir)ToInstall\Files\Extensions\Unicode" />
+    <Copy Condition="'$(Configuration)'=='Release Unicode' And Exists('$(FusionRoot)\Extensions\Unicode')" SourceFiles="$(TargetPath)" DestinationFolder="$(FusionRoot)\Extensions\Unicode" />
+    <MSBuild Condition="'$(Configuration)'=='Run_Only Unicode'" Projects="$(MSBuildProjectFullPath)"
+             Targets="BuildStringSplitterEditor" Properties="Configuration=Release Unicode;Platform=$(Platform);StringSplitterNested=true">
+      <Output TaskParameter="TargetOutputs" ItemName="_SplitterEditor" />
+    </MSBuild>
+    <Exec Condition="'$(Configuration)'=='Run_Only Unicode'"
+          Command="python -B &quot;$(ProjectDir)..\_Script\StringSplitter.py&quot; --editor &quot;@(_SplitterEditor)&quot; --runtime &quot;$(TargetPath)&quot; --fusion &quot;$(FusionRoot)&quot;" />
+  </Target>
 </Project>
