@@ -1,0 +1,109 @@
+name: NeoPic mobile
+on:
+  workflow_dispatch:
+  push:
+    branches: ["codex/neopic-*"]
+    paths:
+      - "Extensions/iOS/NeoPic/**"
+      - "Extensions/iOS/Tools/**"
+      - "Extensions/iOS/Helpers/StringListRef.h"
+      - "Extensions/Android_Gradle/app/src/main/java/_DeLib/StringListRef.java"
+      - "Extensions/Android_Gradle/cmake/Encryption/**"
+      - "Extensions/iOS/Encryption/**"
+      - "Extensions/_DeLib/NeoPic*"
+      - "Extensions/_DeLib/NeoPic/**"
+      - "Extensions/_Script/NeoPic.py"
+      - "Extensions/_Script/Encryption/**"
+      - "Extensions/_Script/NativeArtifacts.json"
+      - ".github/workflows/neopic-mobile.yml"
+  pull_request:
+    paths:
+      - "Extensions/Android_Gradle/**/NeoPic/**"
+      - "Extensions/Android_Gradle/**/neopic/**"
+      - "Extensions/Android_Gradle/**/**NeoPic*.java"
+      - "Extensions/_DeLib/NeoPic*"
+      - "Extensions/_DeLib/NeoPic/**"
+      - "Extensions/_Script/NeoPic.py"
+      - "Extensions/iOS/NeoPic/**"
+      - "Extensions/iOS/Tools/**"
+      - "Extensions/iOS/Helpers/StringListRef.h"
+      - "Extensions/Android_Gradle/app/src/main/java/_DeLib/StringListRef.java"
+      - "Extensions/Android_Gradle/cmake/Encryption/**"
+      - ".github/workflows/neopic-mobile.yml"
+permissions:
+  contents: read
+jobs:
+  apple:
+    # Cross-compile all three iOS targets independently of runner architecture.
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the Apple SDK and exporter interface
+        run: |
+          xcodebuild -version
+          python3 -B Extensions/iOS/NeoPic/tests/check_adapter.py
+          python3 -B Extensions/iOS/NeoPic/tests/test_publisher.py
+      - name: Prepare the NeoPic archive
+        id: core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B Extensions/iOS/NeoPic/tests/native_ci.py neopic-ios
+      - uses: actions/upload-artifact@v4
+        if: steps.core.outputs.built == 'true' && github.event_name != 'pull_request'
+        with:
+          name: ${{ steps.core.outputs.name }}
+          path: ${{ runner.temp }}/neopic-ios
+          if-no-files-found: error
+          retention-days: 30
+      - name: Prepare the shared encryption framework
+        id: common
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B Extensions/iOS/NeoPic/tests/native_ci.py encryption-ios
+      - uses: actions/upload-artifact@v4
+        if: steps.common.outputs.built == 'true' && github.event_name != 'pull_request'
+        with:
+          name: ${{ steps.common.outputs.name }}
+          path: ${{ runner.temp }}/encryption-ios
+          if-no-files-found: error
+          retention-days: 30
+      - name: Link the packaged extension for device and simulators
+        run: python3 -B Extensions/iOS/NeoPic/tests/check_adapter.py --native "$RUNNER_TEMP"
+  android:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "ndk;28.2.13676358 platforms;android-36"
+      - name: Host JNI, shared encryption, renderer and Fusion fixtures
+        run: |
+          git submodule update --init -- Extensions/_3rdLib/nlohmann
+          src=Extensions/Android_Gradle
+          cmake -S "$src/app/src/main/cpp/Encryption" -B work/crypto -G Ninja
+          cmake --build work/crypto
+          cmake -S "$src/cmake/NeoPic" -B work/host -G Ninja -DOFE_ENCRYPTION_LIBRARY="$PWD/work/crypto/libofe_encryption.so"
+          cmake --build work/host
+          ctest --test-dir work/host --output-on-failure
+          python3 -B "$src/tests/neopic/run.py" --library work/host --encryption work/crypto/libofe_encryption.so --android-jar "$ANDROID_HOME/platforms/android-36/android.jar"
+      - name: Build the four-ABI Fusion package
+        run: python3 -B Extensions/_Script/NeoPic.py --ndk "$ANDROID_HOME/ndk/28.2.13676358"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neopic-android
+          path: Extensions/NeoPic/ToInstall/Files/Data/Runtime/Android/*.zip
+          if-no-files-found: error
