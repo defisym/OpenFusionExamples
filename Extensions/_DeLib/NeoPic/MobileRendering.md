@@ -25,6 +25,24 @@ automatically. Operations cover ARGB to RGBA conversion, optional premultiplicat
 alpha replacement, transparency scanning, horizontal mirroring and the four
 StackBlur channel sums. Vertical mirrors copy rows. CTest builds both modes.
 
+Raster accepts a PixelView over straight ARGB with a signed byte pitch.
+Keep the backing memory alive and point to the first logical row. A surface
+with separate alpha or premultiplied color needs conversion first. StackBlur
+can reuse caller-provided scratch storage. Its vertical pass works on 64
+adjacent columns per block. The upload kernel uses eight 16-bit products.
+
+To compare optimized and reference kernels from Extensions, build twice
+with the same compiler and flags. Run both binaries and compare the dumps.
+
+```sh
+src="Android_Gradle/tests/neopic/RasterBench.cpp _DeLib/Graphics/Raster.cpp"
+c++ -std=c++20 -O2 -pthread -I_DeLib $src -o raster
+c++ -std=c++20 -O2 -pthread -I_DeLib -DOFE_RASTER_FORCE_SCALAR=1 $src -o scalar
+./raster raster.bin
+./scalar scalar.bin
+cmp raster.bin scalar.bin
+```
+
 For hardware acceptance, draw two displays of the same library image with
 different signs, a custom hotspot, rotation, scroll and an effect sampler.
 Check non-square, non-power-of-two images and both alpha modes. Flip a captured

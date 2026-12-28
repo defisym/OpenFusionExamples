@@ -53,7 +53,45 @@ static void CheckKernels() {
     }
 }
 
+static void CheckRaster() {
+    using namespace ofe::graphics;
+    Image ramp({256,256});
+    for (unsigned i = 0; i < 65536; ++i)
+        ramp.Data()[i] = ((i >> 8) << 24) | (i & 255)*0x010101u;
+    std::vector<std::uint8_t> rgba(65536*4);
+    ramp.Upload(rgba.data(),rgba.size(),true);
+    for (unsigned i = 0; i < 65536; ++i) {
+        unsigned expected = ((i & 255)*(i >> 8)+127)/255;
+        for (int c = 0; c < 3; ++c) CHECK(rgba[i*4+c]==expected);
+        CHECK(rgba[i*4+3]==(i >> 8));
+    }
+
+    // Independent triangular convolution across block edges, with a padded
+    // bottom-up source and reusable workspace. Radius 3 has exact divisor 16.
+    constexpr int w = 131, h = 13, pitch = w+2;
+    std::vector<unsigned> storage(pitch*h), scratch(w*h), tmp(w*h);
+    for (unsigned i = 0; i < storage.size(); ++i) storage[i] = 2654435761u*i;
+    PixelView src(storage.data()+(h-1)*pitch,{w,h},-pitch*4);
+    auto sample = [](auto at) {
+        unsigned p = 0;
+        for (int shift = 0; shift < 32; shift += 8) {
+            unsigned sum = 0;
+            for (int j = -3; j <= 3; ++j)
+                sum += ((at(j) >> shift) & 255)*(4-std::abs(j));
+            p |= (sum/16) << shift;
+        }
+        return p;
+    };
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+        tmp[y*w+x] = sample([&](int j){ return src.Row(y)[std::clamp(x+j,0,w-1)]; });
+    auto result = Raster::StackBlur(src,3,1,3,scratch);
+    CHECK(scratch==tmp);
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+        CHECK(result->Data()[y*w+x]==sample([&](int j){ return tmp[std::clamp(y+j,0,h-1)*w+x]; }));
+}
+
 int main() {
+    CheckRaster();
     CheckKernels();
     NeoPicRaster renderer;
     Image input({2,1});

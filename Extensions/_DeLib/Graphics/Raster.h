@@ -3,6 +3,7 @@
 #include "PixelBuffer.h"
 #include <algorithm>
 #include <string>
+#include <span>
 
 namespace ofe::graphics {
 struct Raster {
@@ -58,7 +59,10 @@ struct Raster {
     static std::shared_ptr<Image> Mirror(const PixelView& src, bool horizontal);
     static std::shared_ptr<Image> Resize(const PixelView& image, Size size);
     static std::shared_ptr<Image> ChangeAlpha(const PixelView& image, int color, int alpha);
-    static std::shared_ptr<Image> StackBlur(const PixelView& image, int radius, float scale, int divide);
+    // Optional scratch space is disjoint from the source. Size is in pixels.
+    // Repeated calls can reuse one buffer without keeping it in the renderer.
+    static std::shared_ptr<Image> StackBlur(const PixelView& image, int radius, float scale, int divide,
+                                            std::span<std::uint32_t> scratch = {});
     static std::shared_ptr<Image> Perspective(const PixelView& image, const std::wstring& matrix, int& hx, int& hy);
 };
 } // namespace ofe::graphics
