@@ -7,6 +7,71 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 
+class SecondaryProbe : public SecondaryFrameCapture {
+public:
+    using SecondaryFrameCapture::SecondaryFrameCapture;
+    using SecondaryFrameCapture::ReadSource;
+};
+
+static void CheckSecondary(LPRDATA rd) {
+    using Microsoft::WRL::ComPtr;
+    SecondaryProbe probe(rd);
+    ComPtr<ID3D11Texture2D> texture;
+    D3D11_BOX region{};
+    auto read = [&] { return probe.ReadSource(rd, texture, region); };
+    auto rh = rd->rHo.hoAdRunHeader;
+    assert(read() == E_PENDING);
+    rd->surfaceReady = false;
+    assert(probe.CaptureAndLoad(rd) == E_PENDING && mockHandoffs == 0);
+    rd->surfaceReady = true;
+    MockFrame frame;
+    rh->rhFrame = &frame;
+    assert(read() == E_PENDING);
+    assert(probe.CaptureAndLoad(rd) == E_PENDING && mockHandoffs == 0);
+    cSurface invalid(0, 0);
+    frame.m_pSecondarySurface = &invalid;
+    assert(read() == E_PENDING);
+    cSurface source(16, 9);
+    frame.m_pSecondarySurface = &source;
+    source.driver = SD_D3D9;
+    assert(read() == E_NOTIMPL);
+    source.driver = SD_D3D11;
+    source.type = 0;
+    assert(read() == E_NOTIMPL);
+    source.type = ST_HWA_RTTEXTURE;
+
+    // The texture remains readable even without a window or final composition.
+    MockEffect effect{1};
+    frame.m_pEffect = &effect;
+    frame.m_pEffectEx = &effect;
+    frame.m_angle = 45;
+    frame.m_xScale = 0.5f;
+    frame.m_yScale = 2;
+    frame.m_destPoint = {8, 16};
+    frame.m_hotSpot = {4, 3};
+    source.origin = {7, -2};
+    assert(read() == E_POINTER);
+    ComPtr<ID3D11Device> device;
+    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
+        nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr);
+    assert(SUCCEEDED(hr));
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = 32;
+    desc.Height = 16;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> target;
+    hr = device->CreateTexture2D(&desc, nullptr, &target);
+    assert(SUCCEEDED(hr));
+    mockSecondaryTexture = target.Get();
+    assert(read() == S_OK && texture.Get() == target.Get());
+    assert(region.left == 0 && region.top == 0 && region.right == 16 && region.bottom == 9);
+    mockSecondaryTexture = nullptr;
+    rh->rhFrame = nullptr;
+    std::cout << "PASS: secondary source validity and transformed frame with padded WARP texture\n";
+}
+
 inline int scriptedDestructions = 0;
 class ScriptedCapture : public FrameCapture {
 protected:
@@ -34,6 +99,7 @@ int main() {
     rh.rhApp = &app;
     MockRunData rd;
     rd.rHo.hoAdRunHeader = &rh;
+    CheckSecondary(&rd);
     for (const auto backend : {CaptureBackend::Dc, CaptureBackend::Secondary}) {
         auto capture = CreateFrameCapture(&rd, backend);
         assert(capture->Backend() == backend);

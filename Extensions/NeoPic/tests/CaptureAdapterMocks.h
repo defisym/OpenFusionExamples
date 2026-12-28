@@ -15,6 +15,8 @@ class cSurface {
 public:
     int driver = SD_D3D11;
     int generation = 0;
+    int type = ST_HWA_RTTEXTURE;
+    POINT origin{};
     cSurface(int w = 1, int h = 1) : width(w), height(h) { ++mockSurfaceCount; }
     ~cSurface() { --mockSurfaceCount; }
     bool IsValid() const { return width > 0 && height > 0; }
@@ -22,8 +24,8 @@ public:
     int GetHeight() const { return height; }
     int GetDepth() const { return 32; }
     int GetDriver() const { return driver; }
-    int GetType() const { return ST_HWA_RTTEXTURE; }
-    void GetOrigin(POINT& p) const { p = {}; }
+    int GetType() const { return type; }
+    void GetOrigin(POINT& p) const { p = origin; }
     void CreateAlpha() {}
     HDC GetDC() { return nullptr; }
     void ReleaseDC(HDC) {}
@@ -72,9 +74,13 @@ struct MockSurfaceInfo {
 };
 inline auto WinGetSurface(LPRDATA rdPtr) { return rdPtr->surfaceReady ? &rdPtr->display : nullptr; }
 inline bool D3D11(LPRDATA rdPtr) { return rdPtr->display.driver == SD_D3D11; }
-inline void* GetD3D11Device(LPRDATA) { return nullptr; }
+inline ID3D11Texture2D* mockSecondaryTexture = nullptr;
 inline MockSurfaceInfo GetD3D11Info(LPRDATA) { return {}; }
-inline MockSurfaceInfo GetD3D11SurfaceInfo(cSurface*) { return {}; }
+inline MockSurfaceInfo GetD3D11SurfaceInfo(cSurface*) {
+    MockSurfaceInfo info;
+    info.m_ppD3D11RenderTargetTexture = &mockSecondaryTexture;
+    return info;
+}
 inline cSurface* CreateSurface(int, int w, int h) { return new cSurface(w, h); }
 inline cSurface* CreateHWASurface(LPRDATA, int, int w, int h, int) { return new cSurface(w, h); }
 inline cSurface* CreateCloneSurface(LPRDATA, cSurface* p) { return new cSurface(p->GetWidth(), p->GetHeight()); }

@@ -24,20 +24,20 @@ copied from the current layer canvas to decide compatibility.
 
 ## Structure and ownership
 
-`FrameCapture` owns the common capture-and-publish transaction. `DcFrameCapture`,
-`SecondaryFrameCapture` supply their respective images;
+`FrameCapture` owns the common capture-and-publish transaction. `DcFrameCapture` and
+`SecondaryFrameCapture` supply their respective images.
 `Dx11FrameCapture` shares native normalization and GPU completion handling.
-The action calls `CaptureAndLoad` once. The action uses the available source immediately and never waits for another Display.
+The action calls `CaptureAndLoad` once using the available source. It never
+waits for another Display.
 
-The DC backend reuses its internal bitmap and clones it before publication. GPU
-backends transfer an owned RTT directly. Both reach
+The DC backend reuses its internal bitmap and clones it before publication. The GPU
+backend transfers an owned RTT directly. Both reach
 `LoadFromPointer(..., L"_TempCapture", ..., TakeOwnership)` without an additional
 clone. Save or Show may follow in the same event. On a capture failure the old
 image remains unchanged. Native queries submit with one Flush and wait for GPU
-completion before releasing borrowed frames; this is not a latency deadline.
+completion before releasing the source texture. Completion has no time limit.
 
-The production source/header dependency
-graph does not include the optional benchmark subclass or statistics runner.
+Production builds exclude the optional benchmark subclass or statistics runner.
 
 ## Output sizing and source limits
 
@@ -55,15 +55,15 @@ GPU pass uses point/linear sampling according to the resize-filter option, write
 opaque alpha, supports the listed 8-bit RGBA/BGRA layouts and rejects unsupported
 YUV/HDR formats. DX11.1 context-state swapping preserves Fusion's pipeline.
 
-Secondary is a conditional runtime render target, not a documented final-window
-buffer. Missing/non-RTT sources, nonzero origins, unsupported Frame effects and
-nonidentity Frame transforms remain explicit failures. An accepted Surface and a
-completed GPU operation do not prove that its pixels contain every final effect
-or border. Diagnostic output includes app/frame always-secondary flags, source
-and old-transition Surface identities, layer-effect-data presence, dimensions
-and the failure stage. These flags are never changed to force a capture. The old
-secondary belongs to frame transitions and is not substituted as a previous
-Display buffer. A black image is not automatically classified as failure.
+Secondary reads the full valid image of the current frame's DX11 render target
+from texture coordinate (0, 0). It requires a valid DX11 display Surface but does not use client dimensions.
+Frame effects, transforms, hotspot offsets and Surface drawing origins do not
+block capture. Later composition can change what appears in the window.
+
+The runtime may omit this target. Missing or invalid input returns immediately
+and leaves the previous image unchanged. Unsupported resources, invalid sizes
+and failed GPU copies also leave the previous image unchanged. The capture
+never forces secondary rendering or substitutes the old transition surface.
 
 ## Edit-data compatibility
 
@@ -152,6 +152,9 @@ Public Windows CI uses `-NativeOnly -RunGpuSmokeTest`, with explicit scope:
 - Production capture classes and optional subclass compile/run against small
   SDK test doubles: factory selection, virtual dispatch, owned publication,
   old-image preservation, failed warmup and exception/session cleanup.
+- The secondary-source test supplies a real WARP texture through an SDK double.
+  It covers absent and invalid surfaces, frame effects, rotation, scaling,
+  offset hotspots, nonzero drawing origins and texture padding.
 
 Test doubles never enter the plugin include path. They do not reproduce Fusion
 layout/rendering, prove a real SDK build, or establish actual Fusion image

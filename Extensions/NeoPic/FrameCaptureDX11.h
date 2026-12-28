@@ -27,7 +27,9 @@ protected:
 
     HRESULT CaptureSurface(LPRDATA rdPtr, std::unique_ptr<cSurface>& output) override {
         HRESULT hr = E_NOTIMPL;
-        if (D3D11(rdPtr)) {
+        const auto display = WinGetSurface(rdPtr);
+        if (!display) return E_PENDING;
+        if (display->GetDriver() == SD_D3D11) {
             Texture texture;
             D3D11_BOX region{};
             hr = ReadSource(rdPtr, texture, region);
@@ -116,8 +118,6 @@ protected:
                 frame->m_pLayerEffects != nullptr, app && app->m_Frame == frame);
             OutputDebugStringA(state);
         }
-        // Existence/type checks do not establish that this conditional runtime
-        // render target contains the last fully composed child-client image.
         if (!source || !source->IsValid()) {
             Report(E_PENDING, "secondary source unavailable");
             return E_PENDING;
@@ -126,42 +126,10 @@ protected:
             Report(E_NOTIMPL, "secondary source is not a DX11 RTT");
             return E_NOTIMPL;
         }
-        RECT client{};
-        if (!GetClientRect(rh->rhHEditWin, &client)) return E_FAIL;
-        const int width = client.right - client.left, height = client.bottom - client.top;
+        // Capture the stored image in texture coordinates, independently of
+        // the window, drawing origin and any subsequent frame composition.
         const int sourceWidth = source->GetWidth(), sourceHeight = source->GetHeight();
-        POINT origin{};
-        source->GetOrigin(origin);
-        if (DiagnosticsEnabled())
-        {
-            char details[384];
-            sprintf_s(details, "NeoPic secondary logical=%dx%d depth=%d type=%d origin=%ld,%ld viewport=%dx%d rhHEditWin-client=%dx%d\n",
-                sourceWidth, sourceHeight, source->GetDepth(), source->GetType(), origin.x, origin.y,
-                rh->rh3.rh3WindowSx, rh->rh3.rh3WindowSy, width, height);
-            OutputDebugStringA(details);
-        }
-        if (width <= 0 || height <= 0 || sourceWidth <= 0 || sourceHeight <= 0) return E_INVALIDARG;
-        // Match the DC path's size contract: consume the full valid source
-        // rectangle and stretch it to the output Surface. Client, source and
-        // output dimensions/aspect ratios are independent, including drag resize.
-        // A pre-effect/offscreen scene is not necessarily what rhHEditWin shows.
-        // Refuse cases whose final composition cannot be reconstructed here.
-        if (frame->m_pEffectEx || (frame->m_pEffect && frame->m_pEffect->ffxInkEffect != 0)
-            || frame->m_angle != 0 || frame->m_xScale != 1.0f || frame->m_yScale != 1.0f
-            || frame->m_destPoint.x != frame->m_hotSpot.x || frame->m_destPoint.y != frame->m_hotSpot.y
-            || origin.x != 0 || origin.y != 0) {
-            if (DiagnosticsEnabled())
-            {
-                char composition[320];
-                sprintf_s(composition, "NeoPic secondary rejected frameEffect=%u effectEx=%d scale=%.4f,%.4f angle=%.4f hotspot=%ld,%ld dest=%ld,%ld\n",
-                    frame->m_pEffect ? unsigned(frame->m_pEffect->ffxInkEffect) : 0u, frame->m_pEffectEx != nullptr,
-                    double(frame->m_xScale), double(frame->m_yScale), double(frame->m_angle),
-                    frame->m_hotSpot.x, frame->m_hotSpot.y, frame->m_destPoint.x, frame->m_destPoint.y);
-                OutputDebugStringA(composition);
-            }
-            Report(E_NOTIMPL, "secondary cannot establish final child-client composition");
-            return E_NOTIMPL;
-        }
+        if (sourceWidth <= 0 || sourceHeight <= 0) return E_INVALIDARG;
         // Capture the resource while this source RTT is active, then keep its
         // native identity before activating the destination. Do not sample a
         // Surface through mutable/current-target bookkeeping during the draw.
