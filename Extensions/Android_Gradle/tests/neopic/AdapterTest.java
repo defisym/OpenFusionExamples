@@ -64,10 +64,17 @@ public final class AdapterTest extends GLRenderer {
         o.ho.ros.rsEffectShader = 42;
         o.ho.ros.rsEffect = GLRenderer.BOP_RGBAFILTER;
         o.ho.ros.rsEffectParam = 0xff112233;
-        byte[] data = new byte[28];
+        // V2 appends a Windows capture enum and 64 reserved bytes after V1.
+        // Each Fusion extension gets its own buffer. Only the prefix is portable.
+        int version = library ? 2 : 1;
+        byte[] data = new byte[version == 2 ? 96 : 28];
+        if (version == 2) {
+            data[28] = 2;
+            java.util.Arrays.fill(data, 32, 96, (byte)0xa5);
+        }
         data[4] = (byte)(library ? 1 : 0); data[8] = 1; data[13] = 12; data[24] = 4;
         CBinaryFile file = new CBinaryFile(data);
-        check(o.createRunObject(file,null,1) && file.position()==28);
+        check(o.createRunObject(file,null,version) && file.position()==28);
         return o;
     }
     private static void completion(CRunNeoPic lib, int count) throws Exception {
