@@ -1,5 +1,15 @@
 # Fini
 
+## Mobile export
+
+Android requires API 26 or later. Fusion extracts the Java adapter, native
+libraries and notices from `Fini.zip`. Build the exported Gradle project
+directly. No separate encryption package or installer is needed.
+
+For iOS 17 or later, close Xcode and run `python3 configure_fini_export.py .`
+from the exported project folder before building. Select the app signing team.
+Use relative names for writable files in the app sandbox. Bundled assets are read-only.
+
 ## Description
 
 Fini, based on brofield's brilliant work simpleini, is a faster ini ext for fusion.

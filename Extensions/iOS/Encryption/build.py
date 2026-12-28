@@ -31,7 +31,12 @@ def main():
     export_list=out/'exports.txt';export_list.write_text(''.join('_'+name+'\n' for name in sorted(set(symbols))))
     with (out/'publisher.log').open('w') as log:
         def run(cmd):
-            print('+',' '.join(map(str,cmd)),flush=True);subprocess.run(list(map(str,cmd)),stdout=log,stderr=subprocess.STDOUT,check=True)
+            print('+',' '.join(map(str,cmd)),flush=True)
+            try:
+                subprocess.run(list(map(str,cmd)),stdout=log,stderr=subprocess.STDOUT,check=True)
+            except subprocess.CalledProcessError:
+                print((out/'publisher.log').read_text(errors='replace')[-8000:],flush=True)
+                raise
         frameworks={}
         for sdk,arch in prefixes:
             prefix=a.openssl.resolve()/f'{sdk}-{arch}';framework=out/f'{sdk}-{arch}/OFEEncryption.framework'

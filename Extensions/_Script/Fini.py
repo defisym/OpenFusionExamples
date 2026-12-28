@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Single-entry Fini Android publisher. Fusion exports use default Gradle templates."""
-import argparse,hashlib,io,json,os,shutil,subprocess,tempfile,zipfile,sys,traceback
+"""Windows RunOnly and standalone development builds for Fini."""
+import argparse,hashlib,io,json,os,tempfile,zipfile,sys
 from pathlib import Path
 REPO=Path(__file__).resolve().parents[2]
 EXT=REPO/'Extensions';JAVA=EXT/'Android_Gradle/app/src/main/java'
@@ -14,7 +14,7 @@ import apple_artifacts
 import FiniIOS
 ABIS=encryption_runtime.ABIS
 validate_elf=encryption_runtime.validate_elf
-OWNED_JAVA=['_DeLib/FileAccess.java','_DeLib/AndroidFiles.java','_DeLib/FusionInput.java','Extensions/CRunFini.java','_DeLib/FiniNative.java']
+OWNED_JAVA=['_DeLib/FusionStorage.java','_DeLib/FileAccess.java','_DeLib/AndroidFiles.java','_DeLib/FusionInput.java','Extensions/CRunFini.java','_DeLib/FiniNative.java']
 RULES='-keep class Extensions.CRunFini { *; }\n-keep class _DeLib.FiniNative { *; }\n'
 
 
@@ -23,31 +23,46 @@ def source_files():
         '_3rdLib/Base64.h','_3rdLib/simpleini/SimpleIni.h','_3rdLib/nlohmann/single_include/nlohmann/json.hpp',
         '_DeLib/PathUtilities.h','_DeLib/GeneralMacros.h','_DeLib/StringTraits.h','_DeLib/StrNum.h','_DeLib/StringUtilities.h','_DeLib/ArithmeticTraits.h','_DeLib/UnicodeConversion.h','_DeLib/Encryption/Core.h','_DeLib/Encryption/KeyGen.h','_DeLib/Encryption/CAPI.h','_DeLib/Encryption/CAPI.cpp',
         'Android_Gradle/cmake/Fini/CMakeLists.txt','Android_Gradle/app/src/main/cpp/Fini/FiniJNI.cpp',
-        'iOS/Fini/Runtime/CRunFini.h','iOS/Fini/Runtime/CRunFini.mm','_Script/Fini.py','_Script/Fini.bat','_Script/FiniNativeTools.py','_Script/FiniIOS.py','iOS/Tools/make_ext.py','iOS/Tools/xcode_project.py']
-    return [EXT/p for p in changed]+[JAVA/p for p in OWNED_JAVA]+[p for p in (EXT/'Android_Gradle/tests/fini').glob('*') if p.is_file() and p.suffix in ('.py','.cpp','.java')]+[p for p in (EXT/'iOS/Fini').rglob('*') if p.is_file() and 'xcuserdata' not in p.parts and '__pycache__' not in p.parts and p.name not in ('Local.xcconfig','.gitignore') and not any(name in p.parts for name in ('Prebuilt','Runtime','Dependencies','SDK')) and p.suffix in ('.py','.md','.xcconfig','.pbxproj','.xcscheme','.xcworkspacedata')]
+        'iOS/Fini/Runtime/CRunFini.h','iOS/Fini/Runtime/CRunFini.mm','_Script/Fini.py','_Script/FiniRelease.py','_Script/AndroidNative.py','_Script/PackageExtension.py','_Script/NativeArtifacts.py','_Script/NativeArtifacts.json','_Script/Fini.bat','_Script/FiniNativeTools.py','_Script/FiniIOS.py','iOS/Tools/make_ext.py','iOS/Tools/xcode_project.py']
+    tests = [p for p in (EXT/"Fini/tests").glob("*") if p.suffix in (".cpp", ".h", ".py")]
+    return tests+[EXT/p for p in changed]+[JAVA/p for p in OWNED_JAVA]+[p for p in (EXT/'Android_Gradle/tests/fini').glob('*') if p.is_file() and p.suffix in ('.py','.cpp','.java')]+[p for p in (EXT/'iOS/Fini').rglob('*') if p.is_file() and 'xcuserdata' not in p.parts and '__pycache__' not in p.parts and p.name not in ('Local.xcconfig','.gitignore') and not any(name in p.parts for name in ('Prebuilt','Runtime','Dependencies','SDK')) and p.suffix in ('.py','.md','.xcconfig','.pbxproj','.xcscheme','.xcworkspacedata')]
 
-def package(destination,abi_dirs,include_sources=True,licenses=None):
-    payload={f'app/src/main/java/{p}':(JAVA/p).read_bytes() for p in OWNED_JAVA}
-    for abi,directory in abi_dirs.items():
-        for name in ('libfini.so',):
-            path=directory/name;validate_elf(path,abi);payload[f'app/src/main/jniLibs/{abi}/{name}']=path.read_bytes()
+def header_licenses():
+    header = (EXT/'_3rdLib/simpleini/SimpleIni.h').read_bytes()
+    start = header.index(b'Copyright (c)', header.index(b'@section licence'))
+    return {
+        'licenses/SimpleIni.txt': header[start:header.index(b'*/', start)],
+        'licenses/nlohmann-json.txt': (EXT/'_3rdLib/nlohmann/LICENSE.MIT').read_bytes(),
+    }
+
+
+def package(destination, abi_dirs, include_sources=True, *, runtime=None):
+    payload = {f'app/src/main/java/{p}': (JAVA/p).read_bytes() for p in OWNED_JAVA}
+    for abi, directory in abi_dirs.items():
+        path = directory/'libfini.so'
+        validate_elf(path, abi)
+        payload[f'app/src/main/jniLibs/{abi}/libfini.so'] = path.read_bytes()
+    if abi_dirs:
+        if runtime is None:
+            raise ValueError('Fini.zip requires a matching encryption runtime')
+        payload.update(encryption_runtime.runtime_files(runtime, abi_dirs))
+        payload.update(header_licenses())
     rules=io.BytesIO()
     with zipfile.ZipFile(rules,'w',zipfile.ZIP_DEFLATED) as z:z.writestr('META-INF/proguard/Fini.pro',RULES)
     payload['app/libs/Fini-JNI-rules.jar']=rules.getvalue()
     if include_sources:
         for path in source_files():
-            # Runtime packages carry only the shared encryption API, not its implementation.
+            # Keep only the C API in the optional client sources.
             if abi_dirs and (EXT/'_DeLib/Encryption') in path.parents and path.name!='CAPI.h':continue
-            payload['source/'+str(path.relative_to(REPO))]=path.read_bytes()
+            payload['source/'+path.relative_to(REPO).as_posix()]=path.read_bytes()
         # Owned code and third-party license material only, never the exporter SDK.
         for relative in ('LICENSE','LICENSE.md','LICENSE.txt'):
             if (REPO/relative).is_file():payload['source/'+relative]=(REPO/relative).read_bytes()
         for folder in ('_3rdLib/simpleini','_3rdLib/nlohmann'):
             for path in (EXT/folder).glob('*'):
                 if path.is_file() and ('license' in path.name.lower() or path.name=='README'):
-                    payload['source/Extensions/'+str(path.relative_to(EXT))]=path.read_bytes()
-    payload.update(licenses or {})
-    payload['Fini-manifest.json']=json.dumps({'extension':'Fini','requires':['OFEEncryption/1'],'artifactKind':'runtime' if abi_dirs else 'source-review','abis':list(abi_dirs),'nativeAPI':26,'format':'Win32 assets; UTF-8 INI; AES-128-CBC legacy KeyGen',
+                    payload['source/Extensions/'+path.relative_to(EXT).as_posix()]=path.read_bytes()
+    payload['Fini-manifest.json']=json.dumps({'extension':'Fini','bundled':['OFEEncryption/1'] if abi_dirs else [],'artifactKind':'runtime' if abi_dirs else 'source-review','abis':list(abi_dirs),'nativeAPI':26,'format':'Win32 assets; UTF-8 INI; AES-128-CBC legacy KeyGen',
         'sha256':{name:hashlib.sha256(data).hexdigest() for name,data in payload.items()}},indent=2).encode()
     destination.parent.mkdir(parents=True,exist_ok=True)
     fd,temporary=tempfile.mkstemp(prefix='Fini-',suffix='.zip',dir=destination.parent);os.close(fd)
@@ -89,55 +104,33 @@ def prepare_apple(fusion=None):
     return outputs
 
 
-def publish_release(outputs):
-    # Build the archive from this run's validated packages, before replacing installed files.
-    files = EXT / 'Fini/ToInstall/Files'
-    archive = EXT / 'Fini_Release.zip'
-    entries = {path for path in files.rglob('*') if path.is_file()}
-    entries.update(path for path in outputs if files in path.parents)
-    apple = files / 'Data/Runtime/iPhone'
-    pending = io.BytesIO()
-    with zipfile.ZipFile(pending, 'w', zipfile.ZIP_DEFLATED) as zipped:
-        for path in sorted(entries):
-            if path in (apple / 'Fini.ext', apple / 'Fini-iOS.zip') and path not in outputs:
-                continue
-
-            name = path.relative_to(files).as_posix()
-            if path in outputs:
-                zipped.writestr(name, outputs[path])
-            else:
-                zipped.write(path, name)
-
+def stage_development(outputs):
+    # Subset and manual handoff builds must never replace the RunOnly archive.
     for path, data in outputs.items():
         apple_artifacts.atomic_write(path, data)
-    apple_artifacts.atomic_write(archive, pending.getvalue())
-    print('Release archive:', archive)
 
 
 def sync_apple(fusion=None):
     outputs = prepare_apple(fusion)
     if outputs:
-        publish_release(outputs)
+        stage_development(outputs)
 
 
 def publish_android(abi_dirs, common_stages, licenses, fusion, project):
     destination = EXT / 'Fini/ToInstall/Files/Data/Runtime/Android/Fini.zip'
-    common = EXT / 'Android_Gradle/cmake/Encryption/ToInstall/OFEEncryption.zip'
     with tempfile.TemporaryDirectory(prefix='fini-packages-') as temp:
         plugin = Path(temp) / destination.name
-        package(plugin, abi_dirs)
-        runtime = encryption_runtime.publish(common_stages, licenses, Path(temp) / common.name)
-
-        outputs = prepare_apple(fusion)
-        outputs[destination] = plugin.read_bytes()
-        outputs[common] = runtime.read_bytes()
+        runtime = encryption_runtime.publish(common_stages, licenses, Path(temp)/'OFEEncryption.zip',
+                                             include_sources=False)
+        package(plugin, abi_dirs, include_sources=False, runtime=runtime)
+        outputs = {destination: plugin.read_bytes()}
         if fusion:
             outputs[fusion / 'Data/Runtime/Android/Fini.zip'] = outputs[destination]
         if project:
             encryption_runtime.install_once(runtime, project)
 
-        publish_release(outputs)
-    print('Published:', destination, common)
+        stage_development(outputs)
+    print('Published:', destination)
 
 
 def main():
@@ -147,7 +140,10 @@ def main():
     p.add_argument('--openssl-license',type=Path,help='OpenSSL distribution license if not stored under its prefix')
     p.add_argument('--cmake');p.add_argument('--ninja');p.add_argument('--abis',nargs='+',choices=ABIS,default=list(ABIS));p.add_argument('--fusion',type=Path)
     p.add_argument('--source-bundle',type=Path,help='Write a review source bundle; not an installable runtime')
-    p.add_argument('--ios-only',action='store_true',help='Package pulled Mac artifacts and archive/install without Android tools or Xcode')
+    p.add_argument('--editor', type=Path)
+    p.add_argument('--runtime', type=Path)
+    p.add_argument('--run-only',action='store_true',help='Resolve all hosted components and publish the full release')
+    p.add_argument('--ios-only',action='store_true',help='Stage a legacy precompiled adapter without modifying the release ZIP')
     p.add_argument('--prepare-only',action='store_true',help='Discover/prepare SDK, NDK, CMake and Ninja without compiling or packaging')
     p.add_argument('--no-install-tools',action='store_true',help='Only use installed Android tools')
     p.add_argument('--build',type=Path,default=REPO/'work/fini-android');a=p.parse_args()
@@ -156,53 +152,24 @@ def main():
     fusion=a.fusion or Path(os.environ.get('FusionRoot',r'C:\Steam\steamapps\common\Clickteam Fusion 2.5'))
     if a.fusion and not fusion.is_dir() and not a.prepare_only:
         raise ValueError('Missing Fusion installation: ' + str(fusion))
+    if a.run_only:
+        if list(a.abis) != list(ABIS) or a.ios_only or a.prepare_only:
+            raise ValueError('RunOnly requires both platforms and all release ABIs')
+        from FiniRelease import release
+        if not a.editor or not a.runtime:
+            raise ValueError('Use the Run_Only Unicode project target to build both MFX inputs')
+        release(fusion, a.editor, a.runtime)
+        return
     if not fusion.is_dir():fusion=None
     if a.ios_only:
         sync_apple(fusion)
         return
-    a.build=a.build.resolve();a.build.mkdir(parents=True,exist_ok=True)
-    log_path=a.build/'publisher.log'
-    def run(cmd):
-        command=list(map(str,cmd));print('+',' '.join(command),flush=True)
-        with log_path.open('a',encoding='utf-8') as log:
-            log.write('+ '+' '.join(command)+'\n');log.flush()
-            environment=os.environ.copy()
-            environment.setdefault('ANDROID_USER_HOME',str(a.build/'android-user'))
-            Path(environment['ANDROID_USER_HOME']).mkdir(parents=True,exist_ok=True)
-            result=subprocess.run(command,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,env=environment)
-        if result.returncode:raise RuntimeError(f'Native tool/build command failed ({result.returncode}); see {log_path}')
-    log_path.write_text('Fini publisher: native tool preparation\n',encoding='utf-8')
-    try:
-        tools=FiniNativeTools.prepare(REPO,TOOLCHAIN,run,sdk=a.sdk,ndk=a.ndk,cmake=a.cmake,ninja=a.ninja,install=not a.no_install_tools)
-    except Exception:
-        with log_path.open('a',encoding='utf-8') as log:traceback.print_exc(file=log)
-        raise
-    sdk,ndk,cmake,ninja=(tools[k] for k in ('sdk','ndk','cmake','ninja'))
-    (a.build/'toolchain.json').write_text(json.dumps({k:str(v) for k,v in tools.items()},indent=2))
-    if a.prepare_only:
-        print('Native tools ready:',a.build/'toolchain.json');return
-    openssl=a.openssl or (Path(os.environ['FINI_OPENSSL_ROOT']) if os.environ.get('FINI_OPENSSL_ROOT') else None)
-    if openssl is None:
-        openssl=REPO/'work/mobile-encryption/openssl/android'
-        run([sys.executable,EXT/'_Script/Encryption/prepare_openssl.py','--platform','android','--ndk',ndk,'--abis',*a.abis,'--api',str(TOOLCHAIN['native_api']),'--output',openssl,'--work',REPO/'work/mobile-encryption/openssl-build'])
-    license_path=a.openssl_license or next((candidate for candidate in [openssl/'LICENSE.txt',openssl/'LICENSE',openssl/'LICENSE.md'] if candidate.is_file()),None)
-    if license_path is None:raise RuntimeError('OpenSSL license missing; pass --openssl-license for redistribution')
-    licenses={'licenses/OpenSSL.txt':license_path.read_bytes()}
-    ndk_notice=ndk/'NOTICE'
-    if not ndk_notice.is_file():raise RuntimeError(f'Missing NDK redistribution notice: {ndk_notice}')
-    licenses['licenses/NDK-NOTICE.txt']=ndk_notice.read_bytes()
-    if (ndk/'NOTICE.toolchain').is_file():licenses['licenses/NDK-TOOLCHAIN-NOTICE.txt']=(ndk/'NOTICE.toolchain').read_bytes()
-    common_stages=encryption_runtime.build(a.abis,REPO/'work/mobile-encryption/android',openssl,ndk,cmake,ninja,TOOLCHAIN['native_api'],run)
-    abi_dirs={}
-    for abi in a.abis:
-        prefix=openssl/abi
-        if not (prefix/'include/openssl/evp.h').is_file() or not (prefix/'lib/libcrypto.a').is_file():raise RuntimeError(f'Missing target OpenSSL: {prefix}')
-        build=a.build/abi
-        run([cmake,'-S',EXT/'Android_Gradle/cmake/Fini','-B',build,'-G','Ninja',f'-DCMAKE_MAKE_PROGRAM={ninja}',f'-DCMAKE_TOOLCHAIN_FILE={ndk}/build/cmake/android.toolchain.cmake',f'-DANDROID_ABI={abi}',f'-DANDROID_PLATFORM=android-{TOOLCHAIN["native_api"]}','-DANDROID_STL=c++_shared','-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON','-DCMAKE_BUILD_TYPE=Release',f'-DOFE_ENCRYPTION_LIBRARY={(common_stages[abi]/"libofe_encryption.so").resolve()}'])
-        run([cmake,'--build',build,'--parallel'])
-        stage=a.build/'stage'/abi;stage.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(build/'libfini.so',stage/'libfini.so')
-        abi_dirs[abi]=stage
+    sys.path.insert(0, str(EXT/'Android_Gradle/cmake/Fini'))
+    from build import compile_native
+    result = compile_native(a)
+    if result is None:
+        return
+    abi_dirs, common_stages, licenses = result
     publish_android(abi_dirs, common_stages, licenses, fusion, a.android_project)
 
 

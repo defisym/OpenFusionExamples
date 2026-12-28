@@ -1,36 +1,41 @@
-"""Hosted producer for a clean Android build when OFEEncryption isn't installed."""
-import os
+"""Build the same four-ABI Android runtime used by Fini, independently of any client."""
 from pathlib import Path
-import shutil
+import os
 import subprocess
 import sys
 
 import android_runtime
-sys.path.insert(0, str(android_runtime.EXT/'_Script/Encryption'))
-from prepare_openssl import prepare
+
+EXT = android_runtime.EXT
+sys.path[:0] = [str(EXT/'_Script'), str(EXT/'_Script/Encryption')]
+import FiniNativeTools
+import prepare_openssl
 
 
-def main():
-    work, out = map(Path, sys.argv[1:3])
-    ndk = Path(os.environ['ANDROID_HOME'])/'ndk'/'28.2.13676358'
-    abis = list(android_runtime.ABIS)
-    crypto = work/'openssl'
-    prepare('android', crypto, work/'source', ndk, abis, 26)
-    def run(command):
-        subprocess.run(command, check=True)
-    libs = android_runtime.build(abis, work/'native', crypto, ndk, shutil.which('cmake'),
-                                 shutil.which('ninja'), 26, run)
-    # Match the stripped NDK runtime already shipped by other Fusion clients.
+def run(command):
+    print('+', *command, flush=True)
+    subprocess.run(command, stdin=subprocess.DEVNULL, check=True)
+
+
+def build(output, revision, api):
+    sdk = Path(os.environ['ANDROID_HOME'])
+    ndk = sdk/'ndk'/revision
+    cmake, ninja = FiniNativeTools.find_build_tools(sdk)
     strip = ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'
-    for directory in libs.values():
-        for name in ('libofe_encryption.so', 'libc++_shared.so'):
-            run([strip, '--strip-unneeded', directory/name])
-    licenses = {'licenses/OpenSSL.txt': (crypto/'LICENSE.txt').read_bytes()}
-    for notice in ('NOTICE', 'NOTICE.toolchain'):
-        if (ndk/notice).is_file():
-            licenses['licenses/NDK-'+notice+'.txt'] = (ndk/notice).read_bytes()
-    android_runtime.publish(libs, licenses, out/'OFEEncryption.zip')
+    work = EXT.parent/'work/mobile-encryption'
+    openssl = work/'openssl/android'
+    abis = list(android_runtime.ABIS)
+    prepare_openssl.prepare('android', openssl, work/'openssl-build', ndk, abis, api)
+    shared = android_runtime.build(abis, work/'android', openssl, ndk, cmake, ninja, api, run)
+    for folder in shared.values():
+        for library in android_runtime.LIBRARIES:
+            run([strip, '--strip-unneeded', folder/library])
+    notices = {'licenses/OpenSSL.txt': (openssl/'LICENSE.txt').read_bytes(),
+               'licenses/NDK-NOTICE.txt': (ndk/'NOTICE').read_bytes(),
+               'licenses/NDK-TOOLCHAIN-NOTICE.txt': (ndk/'NOTICE.toolchain').read_bytes()}
+    archive = android_runtime.publish(shared, notices, output/'OFEEncryption.zip', include_sources=False)
+    android_runtime.runtime_files(archive, abis)
 
 
 if __name__ == '__main__':
-    main()
+    build(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]))

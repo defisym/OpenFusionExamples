@@ -263,3 +263,5 @@ __pycache__/
 # Generated Apple delivery packages; native handoff inputs remain trackable
 ToInstall/Files/Data/Runtime/iPhone/Fini-iOS.zip
 ToInstall/Files/Data/Runtime/iPhone/Fini.ext
+
+ToInstall/Files/Data/Runtime/Android/*.zip

@@ -1,0 +1,57 @@
+name: Fini iOS
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/fini-ios.yml'
+      - 'Extensions/Fini/Ini*.h'
+      - 'Extensions/_DeLib/**'
+      - 'Extensions/_3rdLib/Base64.h'
+      - 'Extensions/_3rdLib/simpleini'
+      - 'Extensions/_Script/Fini.py'
+      - 'Extensions/_Script/FiniRelease.py'
+      - 'Extensions/_Script/PackageExtension.py'
+      - 'Extensions/_Script/NativeArtifacts.*'
+      - '.github/workflows/native-artifacts.yml'
+      - '.github/workflows/fini-package.yml'
+      - 'Extensions/_Script/Encryption/**'
+      - 'Extensions/iOS/Fini/**'
+      - 'Extensions/iOS/Encryption/**'
+      - 'Extensions/iOS/Files/**'
+      - 'Extensions/iOS/Tools/**'
+      - 'Extensions/_Script/FiniIOS.py'
+      - 'Extensions/iOS/tests/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publisher:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the Fusion extension codec
+        run: python3 -m unittest discover -s Extensions/iOS/tests -p test_ext_codec.py -v
+      - name: Test Xcode project generation and export configuration
+        run: python3 -m unittest discover -s Extensions/iOS/Fini/tests -v
+  ios:
+    uses: ./.github/workflows/fini-package.yml
+    with:
+      component: encryption-ios
+  ios-adapter:
+    needs: ios
+    if: ${{ !cancelled() && needs.ios.result == 'success' }}
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Fini-iOS
+          path: work/mobile
+      - name: Compile decoded Objective-C++ adapter and inspect encryption imports
+        run: python3 Extensions/iOS/Fini/tests/compile_export.py work/mobile/Data/Runtime/iPhone/Fini.ext

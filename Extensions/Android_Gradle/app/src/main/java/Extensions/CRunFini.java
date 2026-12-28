@@ -16,7 +16,8 @@ import java.util.*;
 import java.io.*;
 import android.util.Base64;
 import Runtime.MMFRuntime;
-import Application.CRunApp;
+import _DeLib.FusionStorage;
+import RunLoop.CRun;
 
 /** Fini's original ACE IDs. Runtime objects and events are accessed only in Java. */
 public class CRunFini extends CRunExtension {
@@ -46,43 +47,26 @@ public class CRunFini extends CRunExtension {
             FiniNative.destroy(handle);
             handle = 0;
         }
-
-        // A weak application key may disappear without a subsequent frame.
-        @Override
-        protected void finalize() throws Throwable {
-            try {
-                close();
-            } finally {
-                super.finalize();
-            }
-        }
     }
 
-    private static final class FrameData {
-        final String[] generation;
+    private static final class FrameData extends FusionStorage {
+        private static final int ID = 'F' | ('I' << 8) | ('N' << 16) | ('I' << 24);
         final Map<String, Saved> documents = new HashMap<>();
 
-        FrameData(CRunApp app) {
-            generation = app.playerNames;
-        }
-    }
-
-    private static final Map<CRunApp, FrameData> saved = new WeakHashMap<>();
-
-    private static FrameData frameData(CRunApp app) {
-        // initGlobal replaces this array on application restart, including in subapps.
-        FrameData data = saved.get(app);
-        if (data != null && data.generation == app.playerNames) return data;
-
-        if (data != null) {
-            for (Saved document : data.documents.values()) {
-                document.close();
-            }
+        private FrameData(CRun run) {
+            super(run.rhApp, MMFRuntime.inst, ID);
         }
 
-        data = new FrameData(app);
-        saved.put(app, data);
-        return data;
+        static FrameData get(CRun run) {
+            return acquire(run, MMFRuntime.inst, ID, FrameData.class, () -> new FrameData(run));
+        }
+
+        @Override protected void update() {}
+
+        @Override protected void release() {
+            for (Saved document : documents.values()) document.close();
+            documents.clear();
+        }
     }
 
     public String lastError="";
@@ -122,13 +106,17 @@ public class CRunFini extends CRunExtension {
     @Override public boolean createRunObject(CBinaryFile file,CCreateObjectInfo cob,int version) {
         cf25p=version>=2&&file.readByte()!=0; allowRVforCS=version>=2&&file.readByte()!=0; keep=version>=3&&file.readByte()!=0;
         state=FiniNative.create();
+        if (state == 0) return false;
         if (keep) {
-            try (Saved previous = frameData(rh.rhApp).documents.remove(objectName())) {
+            try (Saved previous = FrameData.get(rh).documents.remove(objectName())) {
                 if (previous != null) FiniNative.transfer(previous.handle, state);
+            } catch (RuntimeException | LinkageError error) {
+                FiniNative.destroy(state);
+                state = 0;
+                throw error;
             }
         }
-
-        return state != 0;
+        return true;
     }
 
     @Override
@@ -143,7 +131,7 @@ public class CRunFini extends CRunExtension {
 
         try {
             if (keep && (Boolean) call("initialized")) {
-                Map<String, Saved> documents = frameData(rh.rhApp).documents;
+                Map<String, Saved> documents = FrameData.get(rh).documents;
                 String name = objectName();
                 if (!documents.containsKey(name)) documents.put(name, new Saved(state));
             }

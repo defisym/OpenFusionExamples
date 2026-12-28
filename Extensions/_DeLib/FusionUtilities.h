@@ -490,51 +490,6 @@ inline bool D3D11(LPRDATA rdPtr) {
 	return D3D11(WinGetSurfaceDriver(rdPtr));
 }
 
-//X : L M R
-//Y : T M B
-inline HotSpotPos StrToHotSpotPos(const wchar_t* pStr) {
-	do {
-		if(StrIEqu(pStr,L"LT")) {
-			return  HotSpotPos::LT;
-		}
-
-		if (StrIEqu(pStr, L"LM")) {
-			return  HotSpotPos::LM;
-		}
-
-		if (StrIEqu(pStr, L"LB")) {
-			return  HotSpotPos::LB;
-		}
-
-		if (StrIEqu(pStr, L"MT")) {
-			return  HotSpotPos::MT;
-		}
-
-		if (StrIEqu(pStr, L"MM")) {
-			return  HotSpotPos::MM;
-		}
-
-		if (StrIEqu(pStr, L"MB")) {
-			return  HotSpotPos::MB;
-		}
-
-		if (StrIEqu(pStr, L"RT")) {
-			return  HotSpotPos::RT;
-		}
-
-		if (StrIEqu(pStr, L"RM")) {
-			return  HotSpotPos::RM;
-		}
-
-		if (StrIEqu(pStr, L"RB")) {
-			return  HotSpotPos::RB;
-		}		
-
-		return HotSpotPos::CUSTOM;
-	} while (false);
-}
-
-// Update X/Y according to width/height
 inline void UpdateRectByHotSpot(HotSpotPos Type, size_t width, size_t height, int X, int Y, LPRECT pRc) {
 	int hotSpotX = X;
 	int hotSpotY = Y;
@@ -552,37 +507,6 @@ inline void UpdateRectByHotSpot(HotSpotPos Type, size_t width, size_t height, in
 
 	pRc->right = pRc->left + width;
 	pRc->bottom = pRc->top + height;
-}
-
-namespace RotateFunction {
-	// angle -> rad, shouldn't be called directly
-	inline void RotatePoint(double angle, int* hotX, int* hotY, int sw, int sh) {
-		//Rotate hotspot
-		if (angle == 0) {
-			return;
-		}
-
-		float hx = (float)*hotX;
-		float hy = (float)*hotY;
-
-		float si = (float)sin(angle);
-		float co = (float)cos(angle);
-
-		int trX = (int)(sw * co);
-		int trY = (int)(-sw * si);
-		int blX = (int)(sh * si);
-		int blY = (int)(sh * co);
-		int brX = (int)(sw * co + sh * si);
-		int brY = (int)(sh * co - sw * si);
-
-		//Update topleft coordinate
-		int dx = (std::min)(0, (std::min)(trX, (std::min)(blX, brX)));
-		int dy = (std::min)(0, (std::min)(trY, (std::min)(blY, brY)));
-
-		//Update hotspot
-		*hotX = (int)(round(hx * co + hy * si) - dx);
-		*hotY = (int)(round(hy * co - hx * si) - dy);
-	}
 }
 
 // angle -> deg
