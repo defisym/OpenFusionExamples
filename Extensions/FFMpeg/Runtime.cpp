@@ -103,6 +103,8 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 	rdPtr->volume = 100;
 
 	rdPtr->playback = nullptr;
+    rdPtr->opening = new std::future<OpenedVideo>;
+    rdPtr->cancelOpen = new std::shared_ptr<std::atomic_bool>;
 	rdPtr->pFFMpeg = nullptr;
 	rdPtr->pPreviousTimer = new Timer;
 
@@ -194,6 +196,8 @@ short WINAPI DLLExport DestroyRunObject(LPRDATA rdPtr, long fast)
 
 	rdPtr->pData->Destroy(&rdPtr->pFFMpeg);
 	CloseGeneral(rdPtr);
+    delete rdPtr->opening;
+    delete rdPtr->cancelOpen;
 
 	delete rdPtr->pFilePath;
 
@@ -264,7 +268,13 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
 	OutputDebugString(L"\n");
 #endif
 
-	do {
+	rdPtr->pData->reap();
+    if (rdPtr->opening->valid()) {
+        FinishOpening(rdPtr, false);
+        // First-frame publication must precede advancing the playback clock.
+        return rdPtr->bOpen ? REFLAG_DISPLAY : 0;
+    }
+    do {
 		if (!rdPtr->bOpen) { break; }
 
 		// update audio pause
@@ -342,7 +352,7 @@ short WINAPI DLLExport DisplayRunObject(LPRDATA rdPtr)
    If you return REFLAG_DISPLAY in HandleRunObject this routine will run.
 */
 
-    const auto surface = CurrentVideoSurface(rdPtr);
+    const auto surface = rdPtr->bOpen ? rdPtr->pDisplaySf : nullptr;
     if (surface && surface->IsValid()) {
         // handle ResetDisplay
         if (!GetVideoPlayState(rdPtr) && rdPtr->bResetDisplay) { return 0; }

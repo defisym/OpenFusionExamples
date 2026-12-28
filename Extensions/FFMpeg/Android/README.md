@@ -66,8 +66,14 @@ the active decoding path. MediaCodec component selection depends on the device.
   the playback wrapper so that a stalled audio read cannot stall position polling.
 
 Android API 21+ and a current GLES 2+ Fusion renderer are required. Tempo works
-through the shared libavfilter chain on API 21+. Open/seek/video decode and input materialization remain
-synchronous on the Fusion run thread; slow network/probe work can block it.
+through the shared libavfilter chain on API 21+. Open and OpenTo capture the
+render surface on the Fusion thread and submit source resolution, decoder
+initialization and first-frame preparation to an executor. Regular updates poll
+without waiting. Seek and explicit queries for open/play/finish state, position,
+duration or actual hardware synchronize with the pending result. On slow networks
+an immediate dependent event can still block the Fusion thread. Play, pause,
+volume, loop and tempo changes are applied when publishing the result. Close
+and replacement invalidate the old result and signal FFmpeg to stop reading.
 
 ## Fusion compatibility
 
@@ -112,7 +118,7 @@ For URLs whose path ends in `.mp4` (case insensitive, ignoring query and
 fragment), the MOV demuxer reads in file order to limit Range requests between
 distant tracks. Local, cached and decrypted inputs keep the default policy.
 File order can increase startup buffering when one track precedes the other.
-Opening waits synchronously for the first decoded frame before autoplay.
+The worker waits for the first decoded frame before the Fusion thread starts autoplay.
 The current HTTP, explicit cache, and encrypted-resource paths still use the
 Android file provider.
 Finish/open-failure events execute on Fusion's calling thread, with state committed

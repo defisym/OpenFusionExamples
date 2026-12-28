@@ -59,7 +59,9 @@ public final class FFMpegTexture implements AutoCloseable {
         }, new Handler(callbacks.getLooper()));
         surface = new Surface(producer); return surface;
     }
-    public void awaitOpeningFrame() throws InterruptedException {
+    public CountDownLatch openingSignal() { return openingFrame; }
+    public void awaitOpeningFrame() throws InterruptedException { awaitOpeningFrame(openingFrame); }
+    public static void awaitOpeningFrame(CountDownLatch openingFrame) throws InterruptedException {
         if (openingFrame == null || !openingFrame.await(3, TimeUnit.SECONDS))
             throw new IllegalStateException("Timed out waiting for the opening MediaCodec frame");
     }

@@ -183,6 +183,9 @@ typedef struct tagRDATA
 
 	FFMpeg* pFFMpeg; // Borrowed from playback.
     FFMpegPlayback* playback;
+    bool borrowedOpen;
+    std::future<OpenedVideo>* opening;
+    std::shared_ptr<std::atomic_bool>* cancelOpen;
 	Timer* pPreviousTimer;
 
 	Encryption* pEncrypt;

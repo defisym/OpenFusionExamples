@@ -16,7 +16,13 @@ This object is based on cross platform lib, FFMpeg & SDL, in theory there is not
 
 **NOTE:** this object uses SDL_Mixer for multi-instance. Also because of the HWA issue mentioned above, too many objects will take a long time to blit.
 
-**NOTE:** this object runs synchronously, it will try decode video frame in `HandleRunObject` routine called once per frame. If your game is heavy then it will skip more frames. Audio decode is done in another thread.
+**Open and OpenTo** submit video preparation and return before the first frame is ready.
+Ordinary playback updates poll for completion. Reading the current or grabbed frame
+on Windows, seeking or querying the open result, timing or actual decoder waits
+for the new video. A slow URL can still block an event that immediately requests
+one of those results. Play and Pause set the desired state while opening.
+Close or another Open discards the pending result. A raw Windows memory source
+must remain valid until the video is closed or replaced.
 
 **NOTE:** you need to check `Run when minimized` & `Run while resizing`, or audio will be paused due to main thread is paused
 

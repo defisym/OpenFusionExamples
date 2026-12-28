@@ -190,6 +190,18 @@ inline Encryption* LoadMemVideo(LPRDATA rdPtr, const std::wstring& filePath, con
 #endif
 
 inline void CloseGeneral(LPRDATA rdPtr) {
+    if (rdPtr->opening->valid()) {
+        (*rdPtr->cancelOpen)->store(true);
+        if (rdPtr->borrowedOpen) {
+            // The caller may free a raw memory source immediately after Close.
+            rdPtr->opening->wait();
+            *rdPtr->opening = {};
+        } else {
+            rdPtr->pData->retired.emplace_back(std::move(*rdPtr->opening));
+        }
+    }
+    rdPtr->borrowedOpen = false;
+    rdPtr->cancelOpen->reset();
 	delete rdPtr->playback;
 	rdPtr->playback = nullptr;
 	rdPtr->pFFMpeg = nullptr;
@@ -235,9 +247,6 @@ inline FFMpegOptions GetOptions(LPRDATA rdPtr) {
 	return opt;
 }
 
-inline void HandleOpenFailure(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key,
-    const FFMpegOptions& opt, size_t ms);
-
 // Fusion can pass a pointer as a signed decimal integer. Only complete
 // decimal arguments designate memory, never a numeric prefix of a path/key.
 inline size_t ParseVideoMemoryValue(std::wstring_view text, bool address) {
@@ -268,134 +277,104 @@ inline void ReportOpenFailure(LPRDATA rdPtr, const std::wstring& filePath) {
     CallEvent(ON_OPENFAILED);
 
     // The event may have synchronously opened a replacement video.
-    if (!rdPtr->bOpen) rdPtr->pFilePath->clear();
+    if (!rdPtr->bOpen && !rdPtr->opening->valid()) rdPtr->pFilePath->clear();
 }
 
-inline void OpenGeneral(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key,
-	const FFMpegOptions& opt = FFMpegOptions(), const size_t ms = 0) {
-	CloseGeneral(rdPtr);
-
-	try {
-		do {
-			// URL:
-			//	http://...	https://...
-			//	ftp://...	file://...
-			const auto bUrl = [&] {
-				const auto idx = filePath.find_first_of(L':');
-				if (idx == std::wstring::npos) { return false; }
-				if (filePath[idx + 1] != L'/' || filePath[idx + 2] != L'/') { return false; }
-
-				const auto prefix = filePath.substr(0, idx);
-				return StrIEqu(prefix.c_str(), L"http")
-					|| StrIEqu(prefix.c_str(), L"https")
-					|| StrIEqu(prefix.c_str(), L"ftp")
-					|| StrIEqu(prefix.c_str(), L"file");
-				}();
-
-			if (bUrl) {
-				rdPtr->playback = new FFMpegPlayback(ofe::files::localPath(filePath), opt);
-				break;
-			}
-
-			const auto address = ParseVideoMemoryValue(filePath, true);
-			const auto sz = ParseVideoMemoryValue(key, false);
-
-			if (address && sz) {
-				auto pData = reinterpret_cast<uint8_t*>(address);
-				rdPtr->playback = new FFMpegPlayback(pData, sz, opt);
-				break;
-			}
-
-			// Unencrypted file
-			if (StrEmpty(key.c_str())) {
-				rdPtr->playback = new FFMpegPlayback(ofe::files::localPath(filePath), opt);
-				break;
-			}
-
-#if OFE_FFMPEG_LEGACY_CACHE
-			if (rdPtr->bCache) {
-				rdPtr->pEncrypt = LoadMemVideo(rdPtr, filePath, key);
-				if (!rdPtr->pEncrypt) throw FFMpegException::InputFailure();
-
-				rdPtr->playback = new FFMpegPlayback(rdPtr->pEncrypt->GetOutputData(), rdPtr->pEncrypt->GetOutputDataLength(), opt);
-				break;
-			}
-#endif
-
-			// Stream encrypted files unless the legacy cache handled this open.
-			auto inputOptions = opt;
-
-			try {
-				auto source = ofe::files::openRead(std::filesystem::path(filePath));
-				const auto material = encryption::keygen::from_wide(key,
-					encryption::keygen::native_seed_width);
-
-				inputOptions.createInput = ofe::avio::makeInput<encryption::DecryptReader>(source, material);
-			} catch (...) {
-				throw FFMpegException::InputFailure();
-			}
-
-			rdPtr->playback = new FFMpegPlayback(filePath, inputOptions);
-		} while (false);
-        rdPtr->pFFMpeg = &rdPtr->playback->decoder();
-
-		// update state
-		rdPtr->bOpen = true;
-		*rdPtr->pFilePath = filePath;
-		rdPtr->bPlay = rdPtr->bPlayAfterLoad;
-		rdPtr->bPlayStateUpdated = true;
-
-        // update copy adapter
-        UpdateCopyAdapter(rdPtr->pCopyAdapter, rdPtr, rdPtr->pFFMpeg->get_copyToTextureState()
-            ? rdPtr->pFFMpeg->get_hwDeviceType() : AV_HWDEVICE_TYPE_NONE);
-
-		// update display
-        UpdateScale(rdPtr, rdPtr->pFFMpeg->get_width(), rdPtr->pFFMpeg->get_height());
-        rdPtr->pCopyAdapter->InitTexture(rdPtr->pDisplaySf,
-            rdPtr->pFFMpeg->get_width(), rdPtr->pFFMpeg->get_height());
-		
-        if (rdPtr->playback->open(static_cast<int>(ms), rdPtr->bAccurateSeek,
-            OpeningFrameCallback(rdPtr)) < 0)
-            throw FFMpegException(FFMpegException_DecodeFailed);
-
-		// update FFMpeg
-		// audio pause is updated in handle routine, in case event cost a long time
-		// rdPtr->pFFMpeg->set_pause(!rdPtr->bPlay, false);
-
-		rdPtr->pFFMpeg->set_loop(rdPtr->bLoop);
-		rdPtr->pFFMpeg->set_volume(rdPtr->volume);
-
-		rdPtr->pFFMpeg->set_audioTempo(rdPtr->atempo);
-		rdPtr->atempo = rdPtr->pFFMpeg->get_audioTempo();
-
-		ReDisplay(rdPtr);
-	}
-    catch (const FFMpegException& error) {
-        if (error.inputFailed) {
-            CloseGeneral(rdPtr);
-            ReportOpenFailure(rdPtr, filePath);
-            return;
-        }
-
-        HandleOpenFailure(rdPtr, filePath, key, opt, ms);
-    }
-}
-
-inline void HandleOpenFailure(LPRDATA rdPtr, std::wstring& filePath, std::wstring& key,
-    const FFMpegOptions& opt, size_t ms) {
+inline void OpenGeneral(LPRDATA rdPtr, const std::wstring& filePath, const std::wstring& key,
+    FFMpegOptions opt = {}, const size_t ms = 0) {
     CloseGeneral(rdPtr);
-
-    auto retry = opt;
-    if (retry.TryNextDecoder()) {
-        OpenGeneral(rdPtr, filePath, key, retry, ms);
-        return;
+    *rdPtr->pFilePath = filePath;
+    rdPtr->bPlay = rdPtr->bPlayAfterLoad;
+    rdPtr->bResetDisplay = false;
+    try {
+        const auto address = ParseVideoMemoryValue(filePath, true);
+        size_t length = ParseVideoMemoryValue(key, false);
+        auto* data = reinterpret_cast<uint8_t*>(address);
+        rdPtr->borrowedOpen = data && length;
+        const bool url = filePath.find(L"://") != std::wstring::npos;
+#if OFE_FFMPEG_LEGACY_CACHE
+        if (!url && !(data && length) && rdPtr->bCache && !key.empty()) {
+            auto* cached = LoadMemVideo(rdPtr, filePath, key);
+            if (!cached) throw FFMpegException::InputFailure();
+            data = cached->GetOutputData();
+            length = cached->GetOutputDataLength();
+        }
+#endif
+        // Keep the existing zero-copy contract for caller-owned memory.
+        // Legacy cache entries can be erased independently, so pin a snapshot.
+#if OFE_FFMPEG_LEGACY_CACHE
+        if (data && length && !rdPtr->borrowedOpen) {
+            auto bytes = std::make_shared<std::vector<uint8_t>>(data, data + length);
+            auto source = std::make_shared<ofe::files::MemorySource>(bytes->data(), length, bytes);
+            opt.createInput = ofe::avio::makeInput<ofe::files::Reader>(source);
+            data = nullptr;
+        }
+#endif
+        opt.cancelOpen = *rdPtr->cancelOpen = std::make_shared<std::atomic_bool>(false);
+        const bool accurate = rdPtr->bAccurateSeek;
+        *rdPtr->opening = std::async(std::launch::async, [filePath, key, opt, ms, accurate, url, data, length]() mutable {
+            if (!(data && length) && !opt.createInput && !url && !key.empty()) {
+                auto source = ofe::files::openRead(std::filesystem::path(filePath));
+                const auto material = encryption::keygen::from_wide(key, encryption::keygen::native_seed_width);
+                opt.createInput = ofe::avio::makeInput<encryption::DecryptReader>(source, material);
+            }
+            for (;;) {
+                if (opt.cancelOpen->load()) throw FFMpegException::InputFailure(AVERROR_EXIT);
+                try {
+                    OpenedVideo video;
+                    video.playback = data && length
+                        ? std::make_unique<FFMpegPlayback>(data, length, opt)
+                        : std::make_unique<FFMpegPlayback>(filePath, opt);
+                    const int status = video.playback->open(static_cast<int>(ms), accurate,
+                        [&](const unsigned char* pixels, int pitch, int rows) {
+                            video.frame = pixels;
+                            video.stride = pitch;
+                            video.height = rows;
+                        });
+                    if (status < 0 || !video.frame) throw FFMpegException(FFMpegException_DecodeFailed, status);
+                    return video;
+                } catch (const FFMpegException& ex) {
+                    if (ex.inputFailed || !opt.TryNextDecoder()) throw;
+                }
+            }
+        });
+    } catch (...) {
+        CloseGeneral(rdPtr);
+        ReportOpenFailure(rdPtr, filePath);
     }
-
-    ReportOpenFailure(rdPtr, filePath);
 }
 
-// A successful open has already delivered the first picture.
+// Poll from the regular frame loop. Explicit consumers synchronize once,
+// then all subsequent queries use the same published surface.
+inline void FinishOpening(LPRDATA rdPtr, bool wait = true) {
+    auto& future = *rdPtr->opening;
+    if (!future.valid() || (!wait && future.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) return;
+    try {
+        auto video = future.get();
+        rdPtr->playback = video.playback.release();
+        auto& decoder = rdPtr->playback->decoder();
+        UpdateCopyAdapter(rdPtr->pCopyAdapter, rdPtr, decoder.get_copyToTextureState()
+            ? decoder.get_hwDeviceType() : AV_HWDEVICE_TYPE_NONE);
+        UpdateScale(rdPtr, decoder.get_width(), decoder.get_height());
+        rdPtr->pCopyAdapter->InitTexture(rdPtr->pDisplaySf, decoder.get_width(), decoder.get_height());
+        decoder.set_loop(rdPtr->bLoop);
+        decoder.set_volume(rdPtr->volume);
+        decoder.set_audioTempo(rdPtr->atempo);
+        rdPtr->atempo = decoder.get_audioTempo();
+        rdPtr->pFFMpeg = &decoder;
+        OpeningFrameCallback(rdPtr)(video.frame, video.stride, video.height);
+        rdPtr->bOpen = true;
+        rdPtr->bPlayStateUpdated = true;
+        ReDisplay(rdPtr);
+    } catch (...) {
+        const auto path = *rdPtr->pFilePath;
+        CloseGeneral(rdPtr);
+        ReportOpenFailure(rdPtr, path);
+    }
+}
+
 inline LPSURFACE CurrentVideoSurface(LPRDATA rdPtr) {
+    FinishOpening(rdPtr);
     return rdPtr->bOpen ? rdPtr->pDisplaySf : nullptr;
 }
 

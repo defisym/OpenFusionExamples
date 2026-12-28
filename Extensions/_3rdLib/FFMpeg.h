@@ -250,6 +250,8 @@ public:
     int threadCount = 0;
     AVPixelFormat outputFormat = PIXEL_FORMAT;
     std::shared_ptr<const FFMpegDevice> device;
+    // Separate from seek interrupts. A superseded open stays cancelled across retries.
+    std::shared_ptr<std::atomic_bool> cancelOpen;
 
 	ofe::avio::Factory createInput;
     // Copied with decoder retries. Each playback or preview open consumes its own dictionary.
@@ -375,6 +377,7 @@ class FFMpeg {
 	AVPixelFormat hw_pix_fmt= AV_PIX_FMT_NONE;
 
     bool bSharedHardWareDevice = false;
+    inline static std::mutex sharedDeviceMutex;
     inline static std::map<AVHWDeviceType, AVBufferRef*> sharedHardwareDevice;
 
 private:
@@ -623,11 +626,13 @@ private:
 
 public:
     inline static void hw_initSharedHardwareDevice() {
+        std::lock_guard guard(sharedDeviceMutex);
         // do nothing: it's better to get paired
         sharedHardwareDevice = {};
     }
 
     inline static void hw_releaseSharedHardwareDevice() {
+        std::lock_guard guard(sharedDeviceMutex);
         // release all context
         for (auto& [deviceType, pDeviceContext] : sharedHardwareDevice) {
             av_buffer_unref(&pDeviceContext);
@@ -650,7 +655,9 @@ private:
 
         const auto& device = decoderDevice();
         const bool share = bSharedHardWareDevice && device.Shareable();
+        std::unique_lock guard(sharedDeviceMutex, std::defer_lock);
         if (share) {
+            guard.lock();
             const auto it = sharedHardwareDevice.find(type);
             if (it != sharedHardwareDevice.end()) {
                 hw_device_ctx = av_buffer_ref(it->second);
@@ -806,7 +813,9 @@ private:
         if (!*ppFormatContext) return AVERROR(ENOMEM);
 
         (*ppFormatContext)->interrupt_callback = { [](void* opaque) -> int {
-            return static_cast<FFMpeg*>(opaque)->interruptVideo.load();
+            const auto& player = *static_cast<FFMpeg*>(opaque);
+            return player.interruptVideo.load() ||
+                   (player.options.cancelOpen && player.options.cancelOpen->load());
         }, this };
 
         return openFormatInput(ppFormatContext, pFilePath, fmt);
@@ -1736,7 +1745,7 @@ public:
     int readVideoSlot(AVFrame* frame, VideoTiming& timing, bool& decoderFailed) {
         int decoded = 0;
         const int result = fill_decode([&] {
-            if (interruptVideo.load()) return AVERROR_EXIT;
+            if (interruptVideo.load() || (options.cancelOpen && options.cancelOpen->load())) return AVERROR_EXIT;
             decoded = decode_frameCore(videoInput, videoQueue,
                 pVCodecContext, pVPacket, pVFrame, frame, &FFMpeg::receiveVideoFrame);
             return decoded;

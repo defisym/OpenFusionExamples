@@ -165,6 +165,10 @@ struct Session {
 };
 std::unordered_map<jlong, std::shared_ptr<Session>> players;
 jlong nextId = 1;
+// Java scopes each background open to its executor thread. No JNI references
+// or session handles escape before construction succeeds.
+thread_local std::shared_ptr<std::atomic_bool> openingFlag;
+std::unordered_map<jlong, std::shared_ptr<std::atomic_bool>> openings;
 std::shared_ptr<Session> get(jlong id) {
     std::lock_guard lock(registryMutex);
     auto it = players.find(id);
@@ -211,12 +215,31 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     return JNI_VERSION_1_6;
 }
 #define JNI_NAME(name) Java__1DeLib_FFMpegPlayer_##name
+extern "C" JNIEXPORT void JNICALL JNI_NAME(beginOpening)(JNIEnv* env, jclass, jlong id) {
+    try {
+        auto flag = std::make_shared<std::atomic_bool>(false);
+        std::lock_guard lock(registryMutex);
+        openings.emplace(id, flag);
+        openingFlag = std::move(flag);
+    } catch (const std::exception& e) { fail(env, e.what()); }
+}
+extern "C" JNIEXPORT void JNICALL JNI_NAME(cancelOpening)(JNIEnv*, jclass, jlong id) {
+    std::lock_guard lock(registryMutex);
+    const auto it = openings.find(id);
+    if (it != openings.end()) it->second->store(true);
+}
+extern "C" JNIEXPORT void JNICALL JNI_NAME(endOpening)(JNIEnv*, jclass, jlong id) {
+    std::lock_guard lock(registryMutex);
+    openings.erase(id);
+    openingFlag.reset();
+}
 static jlong openPlayer(JNIEnv* env, jstring path, jobject surface, jint threads,
     jstring video, jstring audio, jboolean mute, jbyteArray material, jstring caFile,
     jint fd = -1, jlong offset = 0, jlong length = -1) {
     try {
         auto session = std::make_shared<Session>();
         auto& options = session->options;
+        options.cancelOpen = openingFlag;
         if (surface) {
             if (env->GetJavaVM(&session->vm) != JNI_OK) throw std::runtime_error("Cannot retain Java VM");
             session->surface = env->NewGlobalRef(surface);
@@ -236,7 +259,7 @@ static jlong openPlayer(JNIEnv* env, jstring path, jobject surface, jint threads
         if (caFile) {
             ofe::mobile::configureNetworkInput(options, file);
             auto ca = utf8(env, caFile);
-            options.createInput = [file, ca, cancel = &session->interruptIO] {
+            options.createInput = [file, ca, owner = session.get()] {
                 AVDictionary* settings = nullptr;
                 av_dict_set(&settings, "ca_file", ca.c_str(), 0);
                 av_dict_set(&settings, "tls_verify", "1", 0);
@@ -244,8 +267,9 @@ static jlong openPlayer(JNIEnv* env, jstring path, jobject surface, jint threads
                 av_dict_set(&settings, "rw_timeout", "15000000", 0);
                 AVIOContext* io = nullptr;
                 const AVIOInterruptCB interrupt{[](void* value) -> int {
-                    return static_cast<std::atomic_bool*>(value)->load();
-                }, cancel};
+                    auto& s = *static_cast<Session*>(value);
+                    return s.interruptIO.load() || (s.options.cancelOpen && s.options.cancelOpen->load());
+                }, owner};
                 // FFmpeg's async protocol latches cancellation for the lifetime
                 // of the input. Direct HTTPS can resume after a seek interruption.
                 const int result = avio_open2(&io, file.c_str(), AVIO_FLAG_READ, &interrupt, &settings);

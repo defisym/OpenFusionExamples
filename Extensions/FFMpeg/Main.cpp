@@ -113,10 +113,12 @@ short expressionsInfos[]=
 // ============================================================================
 
 long WINAPI DLLExport Condition_VideoOpen(LPRDATA rdPtr, long param1, long param2) {
+    FinishOpening(rdPtr);
 	return rdPtr->bOpen;
 }
 
 long WINAPI DLLExport Condition_VideoPlay(LPRDATA rdPtr, long param1, long param2) {
+    FinishOpening(rdPtr);
 	return GetVideoPlayState(rdPtr);
 }
 
@@ -125,6 +127,7 @@ long WINAPI DLLExport Condition_VideoLoop(LPRDATA rdPtr, long param1, long param
 }
 
 long WINAPI DLLExport Condition_VideoFinish(LPRDATA rdPtr, long param1, long param2) {
+    FinishOpening(rdPtr);
 	return GetVideoFinishState(rdPtr);
 }
 
@@ -141,6 +144,7 @@ long WINAPI DLLExport Condition_OnVideoOpenFailed(LPRDATA rdPtr, long param1, lo
 }
 
 long WINAPI DLLExport Condition_VideoHardwareDecode(LPRDATA rdPtr, long param1, long param2) {
+    FinishOpening(rdPtr);
 	return rdPtr->pFFMpeg != nullptr && rdPtr->pFFMpeg->get_hwDecodeState();
 }
 
@@ -221,7 +225,8 @@ short WINAPI DLLExport Action_SetLoop(LPRDATA rdPtr, long param1, long param2) {
 short WINAPI DLLExport Action_SetPosition(LPRDATA rdPtr, long param1, long param2) {
 	int msRaw = (int)CNC_GetIntParameter(rdPtr);
 
-	SetPositionGeneral(rdPtr, msRaw);
+	FinishOpening(rdPtr);
+    SetPositionGeneral(rdPtr, msRaw);
     // true if goto target position
     rdPtr->bPositionSet = true;
 
@@ -232,7 +237,8 @@ short WINAPI DLLExport Action_SetPositionWithFlag(LPRDATA rdPtr, long param1, lo
 	int msRaw = (int)CNC_GetIntParameter(rdPtr);
 	int flag = (int)CNC_GetIntParameter(rdPtr);
 
-	SetPositionGeneral(rdPtr, msRaw, flag);
+	FinishOpening(rdPtr);
+    SetPositionGeneral(rdPtr, msRaw, flag);
     // true if goto target position
     rdPtr->bPositionSet = !(SeekFlagBits(flag) & SeekFlag_NoGoto);
 
@@ -375,8 +381,8 @@ short WINAPI DLLExport Action_SetOverrideCodec(LPRDATA rdPtr, long param1, long 
 }
 
 short WINAPI DLLExport Action_ResetDisplay(LPRDATA rdPtr, long param1, long param2) {
-    if (!GetVideoPlayState(rdPtr)
-        && rdPtr->pDisplaySf != nullptr && rdPtr->pDisplaySf->IsValid()) {
+    if ((rdPtr->opening->valid() && !rdPtr->bPlay) || (!GetVideoPlayState(rdPtr)
+        && rdPtr->pDisplaySf != nullptr && rdPtr->pDisplaySf->IsValid())) {
         rdPtr->bResetDisplay = true;
     }
 
@@ -398,12 +404,14 @@ long WINAPI DLLExport Expression_GetVideoName(LPRDATA rdPtr, long param1) {
 }
 
 long WINAPI DLLExport Expression_GetVideoPosition(LPRDATA rdPtr, long param1) {
+    FinishOpening(rdPtr);
 	return rdPtr->pFFMpeg == nullptr
 		? -1
 		: long(rdPtr->pFFMpeg->get_videoPosition());
 }
 
 long WINAPI DLLExport Expression_GetVideoDuration(LPRDATA rdPtr, long param1) {
+    FinishOpening(rdPtr);
 	return rdPtr->pFFMpeg != nullptr ? (long)rdPtr->pFFMpeg->get_videoDuration() : -1;
 }
 
@@ -423,6 +431,7 @@ long WINAPI DLLExport Expression_GetGrabbedVideoFramePointer(LPRDATA rdPtr,long 
 	size_t ms = (size_t)CNC_GetFirstExpressionParameter(rdPtr, param1, TYPE_INT);
 	bool bWantHWA = (bool)CNC_GetNextExpressionParameter(rdPtr, param1, TYPE_INT);
 
+    FinishOpening(rdPtr);
 	if (!rdPtr->bOpen) {
 		return 0;
 	}
@@ -436,10 +445,12 @@ long WINAPI DLLExport Expression_GetGrabbedVideoFramePointer(LPRDATA rdPtr,long 
 }
 
 long WINAPI DLLExport Expression_GetVideoOpen(LPRDATA rdPtr, long param1) {
+    FinishOpening(rdPtr);
 	return rdPtr->bOpen;
 }
 
 long WINAPI DLLExport Expression_GetVideoPlay(LPRDATA rdPtr, long param1) {
+    FinishOpening(rdPtr);
 	return GetVideoPlayState(rdPtr);
 }
 
@@ -448,14 +459,17 @@ long WINAPI DLLExport Expression_GetVideoLoop(LPRDATA rdPtr, long param1) {
 }
 
 long WINAPI DLLExport Expression_GetVideoFinish(LPRDATA rdPtr, long param1) {
+    FinishOpening(rdPtr);
 	return GetVideoFinishState(rdPtr);
 }
 
 long WINAPI DLLExport Expression_GetHardwareDecodeState(LPRDATA rdPtr, long param1) {
+    FinishOpening(rdPtr);
 	return rdPtr->pFFMpeg != nullptr && rdPtr->pFFMpeg->get_hwDecodeState();
 }
 
 long WINAPI DLLExport Expression_GetActualHardwareDevice(LPRDATA rdPtr, long param1) {
+    FinishOpening(rdPtr);
 	rdPtr->rHo.hoFlags |= HOF_STRING;
 
 	return (long)(rdPtr->pFFMpeg == nullptr
@@ -470,6 +484,7 @@ long WINAPI DLLExport Expression_GetWantedHardwareDevice(LPRDATA rdPtr, long par
 }
 
 long WINAPI DLLExport Expression_GetAudioTempo(LPRDATA rdPtr, long param1) {
+    FinishOpening(rdPtr);
 	return ReturnFloat(rdPtr->pFFMpeg == nullptr
 		? 0
 		: rdPtr->pFFMpeg->get_audioTempo());

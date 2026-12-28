@@ -65,7 +65,23 @@ struct MemVideoLib {
 struct D3DSharedHandler;
 struct D3DLocalHandler;
 
+// The decoder owns both its converted pixel buffer and its D3D shared texture
+// descriptor. Neither changes until the owner asks for another frame.
+struct OpenedVideo {
+    std::unique_ptr<FFMpegPlayback> playback;
+    const unsigned char* frame = nullptr;
+    int stride = 0, height = 0;
+};
+
 struct GlobalData {
+    // Do not destroy the last async future on Close or replacement (it joins).
+    // Drain before the extension is unloaded.
+    std::vector<std::future<OpenedVideo>> retired;
+    void reap() {
+        std::erase_if(retired, [](const auto& f) {
+            return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        });
+    }
 #if OFE_FFMPEG_LEGACY_CACHE
 	std::vector<FFMpeg**> ppFFMpegs_record;
 	MemVideoLib* pMemVideoLib = nullptr;
