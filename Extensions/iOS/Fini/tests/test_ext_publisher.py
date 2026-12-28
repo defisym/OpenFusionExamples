@@ -137,6 +137,22 @@ class ExportConfigurationTest(unittest.TestCase):
                              ['@loader_path/Custom', '$(inherited)', '@executable_path/Frameworks'])
         self.assertEqual(sum(parsed.plain(key).get('isa')=='PBXCopyFilesBuildPhase' for key in parsed.objects),1)
 
+    def test_mixed_source_and_prebuilt_clients(self):
+        self.configure_source()
+        for plugin in ('NeoStr', 'NeoPic'):
+            for sdk in ('iphoneos', 'iphonesimulator'):
+                (self.root/f'lib{plugin}_{sdk}.a').write_bytes(b'!<arch>\n')
+            configure.configure_runtime.configure(self.bundle, self.common, plugin=plugin,
+                                                   arm64_only=plugin == 'NeoStr')
+        self.assertEqual(configure.configure(self.bundle, self.common), 0)
+        project = self.project.read_text()
+        for plugin in ('NeoStr', 'NeoPic'):
+            self.assertIn(f'-l{plugin}_iphonesimulator', project)
+        self.assertIn('ARCHS[sdk=iphonesimulator*]', project)
+        self.assertNotIn('-lFini_', project)
+        parsed = Project(project)
+        self.assertEqual(sum(parsed.plain(k).get('isa') == 'PBXCopyFilesBuildPhase' for k in parsed.objects), 1)
+
     def test_migration_to_source_adapter(self):
         self.add_legacy_archives()
         configure.configure(self.bundle, self.common)

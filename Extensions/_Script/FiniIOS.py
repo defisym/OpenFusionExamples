@@ -31,6 +31,7 @@ __asm__(".linker_option \\\"-lc++\\\"");
 __asm__(".linker_option \\\"-lz\\\"");
 ''',
         'configure_fini_export.py':(ROOT/'iOS/Fini/configure_export.py').read_bytes(),
+        'configure_runtime.py':(ROOT/'iOS/Tools/configure_runtime.py').read_bytes(),
         'xcode_project.py':(ROOT/'iOS/Tools/xcode_project.py').read_bytes(),
     }
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -86,6 +87,7 @@ def export_payload(common):
         'Classes/Extensions/CRunFini.m': b'#import "CRunFini.h"\n',
         'Classes/Extensions/CRunFini.mm': b'#include "../../OFEFini/iOS/Fini/Runtime/CRunFini.mm"\n',
         'configure_fini_export.py': (ROOT/'iOS/Fini/configure_export.py').read_bytes(),
+        'configure_runtime.py': (ROOT/'iOS/Tools/configure_runtime.py').read_bytes(),
         'xcode_project.py': (ROOT/'iOS/Tools/xcode_project.py').read_bytes(),
     }
     headers = [
