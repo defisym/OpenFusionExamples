@@ -4,6 +4,7 @@ on:
   push:
     branches: ["codex/neopic-*"]
     paths:
+      - "Extensions/Android_Gradle/app/src/main/java/_DeLib/FusionFrameCapture.java"
       - "Extensions/iOS/NeoPic/**"
       - "Extensions/iOS/Tools/**"
       - "Extensions/iOS/Helpers/StringListRef.h"
@@ -18,6 +19,7 @@ on:
       - ".github/workflows/neopic-mobile.yml"
   pull_request:
     paths:
+      - "Extensions/Android_Gradle/app/src/main/java/_DeLib/FusionFrameCapture.java"
       - "Extensions/Android_Gradle/**/NeoPic/**"
       - "Extensions/Android_Gradle/**/neopic/**"
       - "Extensions/Android_Gradle/**/**NeoPic*.java"

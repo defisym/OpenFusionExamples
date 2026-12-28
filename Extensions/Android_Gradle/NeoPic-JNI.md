@@ -29,8 +29,8 @@ The Windows surface callback and the unused size threshold are reserved.
 * NeoPicImage uses the Runtime CImage allocator, createTexture and destroy.
   Upload is deferred to displayRunObject. Native pixels become RGBA in a
   direct buffer using the Runtime premultiplication flag. Displays share a
-  GPU lease while showing the same variant. The last detach releases the
-  CImage. Context changes retire old leases before a new upload. GLRenderer
+  GPU lease while showing the same variant. The last detach releases an
+  uploaded CImage. A borrowed snapshot stays with the native image ID. Context changes retire old leases before a new upload. GLRenderer
   receives the original shader and ink settings. A custom shader owns its
   own RGBA state.
 
@@ -59,9 +59,8 @@ or device parity.
   The Android adapter uses [Bitmap compression](https://developer.android.com/reference/android/graphics/Bitmap.CompressFormat)
   and replaces a local file only after successful encoding. Input-only
   assets, content URIs and network URLs are not output destinations.
-* A30 flushes the Fusion renderer and calls readFramePixels with the logical
-  frame size. It captures the available frame, not an OS screenshot. A11
-  uses the transformed C++ bitmap, Fusion image bank and CBkd2/addBackdrop2
+* A30 captures the available logical frame synchronously. See the snapshot
+  contract below. A11 uses the transformed C++ bitmap, Fusion image bank and CBkd2/addBackdrop2
   with frame coordinates, layer, obstacle and ink settings. The convenience
   addBackdrop is commented out in the tested exporter. The Runtime recreates
   the backdrop effect from the OI. Display-specific sampler overrides remain
@@ -72,6 +71,36 @@ or device parity.
   once per shared lease. The exporter exposes no DXGI budget or reservation
   query. E24/E25 return the Windows no-DXGI sentinel -1. Neither the estimate
   nor the process footprint measures global VRAM.
+
+## Synchronous frame snapshots
+
+Across exporters, Capture Frame Area publishes `_TempCapture` for the next
+action in the same Fusion event. No action waits for a future display. The
+Windows secondary surface, Android renderer and iOS frame RTT are different
+sources. Their composition stages and pixel orientation require device tests.
+
+On Android, `_DeLib.FusionFrameCapture` owns a Fusion CImage and has no NeoPic
+dependency. Call `capture(width, height, filter)` on the Fusion GL thread. A null
+result requests the caller's bitmap fallback. Otherwise borrow `texture()` for
+drawing and call `close()` when done. The helper resolves the seven-argument
+and older five-argument readFrameToTexture signatures once. ES1, legacy
+exporters with a scaled copy rectangle and failed copies use readFramePixels.
+
+NeoPic retains the snapshot while the native image is referenced, including
+through a library. Straight display skips CPU transfer and texture upload.
+The existing C++ ABI still reserves an ARGB buffer. JNI populates it on demand
+for CPU operations such as export, mirror, pixel effects and backdrop creation.
+The first such read uses the saved texture, even if the scene has since changed.
+Sampler variants have separate addressing state. Pause attempts to preserve
+pending pixels before EGL teardown. Unexpected context loss without a CPU
+copy can invalidate a snapshot. A new CPU pixel consumer must request the
+captured pixels before accessing the raster buffer.
+
+For device acceptance, capture asymmetric colored corners during a transition,
+display the image immediately, then save it after the next scene change.
+Compare corners, alpha, logical size, scrolling and filtering. Repeat with
+non-unit viewport scale, library aliases, a replaced capture and pause/resume.
+Use GPU tracing to verify the exporter's native copy path on the target device.
 
 ## Image and list exchange
 

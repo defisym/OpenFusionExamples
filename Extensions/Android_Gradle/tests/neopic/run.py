@@ -30,6 +30,9 @@ def test(folder, sources, name, *arguments):
 
 
 fixtures = dict(FIXTURES)
+fixtures["Runtime/MMFRuntime"] = fixtures["Runtime/MMFRuntime"].replace("public boolean texPremultiply;",
+    "public boolean texPremultiply; public float scaleX=1,scaleY=1;")
+fixtures["OpenGL/ES1Renderer"] = "public abstract class ES1Renderer extends GLRenderer {}"
 fixtures["Objects/CObject"] = "public class CObject { public static final int HOF_DESTROYED=1; public int hoFlags,ref; public int fixedValue(){return ref;} public Application.CEffectEx hoEffect; public int hoLayer; public short hoOi; }"
 fixtures["Application/CRunApp"] = fixtures["Application/CRunApp"].replace("public class CRunApp {",
     """public class CRunApp { public Banks.CImageBank imageBank = new Banks.CImageBank();
@@ -84,7 +87,15 @@ fixtures["Actions/CActExtension"] = fixtures["Actions/CActExtension"].replace("p
 fixtures["Services/CServices"] = "public class CServices {public static int SemiTranspToAlpha(int n){return 255-2*n;}}"
 fixtures["OpenGL/GLRenderer"] = fixtures["OpenGL/GLRenderer"].replace("public static GLRenderer", """
  public static final int BOP_COPY=0,BOP_BLEND=1,BOP_RGBAFILTER=4096,BOP_MASK=4095,BOP_EFFECTEX=13;
+ public static int copies, reads;
+ public static boolean failCopy, legacy=false;
+ public void readFrameToTexture(ITexture t,int x,int y,int w,int h,int color,boolean intexture){
+     if (color!=-1 || intexture || x!=0 || y!=0 || t.getWidth()!=w || t.getHeight()!=h) throw new AssertionError();
+     if (failCopy) throw new IllegalStateException("unavailable");
+     copies++;
+ }
  public boolean readFramePixels(int[] a,int x,int y,int w,int h,android.graphics.Bitmap.Config config){
+     reads++;
      if(a.length!=w*h)return false; a[0]=0xff123456;return true;
  }
  public abstract void setEffectShader(int shader);
@@ -92,11 +103,11 @@ fixtures["OpenGL/GLRenderer"] = fixtures["OpenGL/GLRenderer"].replace("public st
  public abstract void setSurfaceTextureRepeatAtIndex(ITexture image,String name,int unit,boolean repeat,boolean mode);
  public static GLRenderer""")
 fixtures["Banks/CImage"] = """public abstract class CImage extends OpenGL.ITexture {
- public static int live; private int texture;
+ public static int live; private int texture,width,height;
  public CImage(boolean aa){live++;}
  public abstract void onDestroy();
- public void createTexture(int w,int h,boolean filter){texture=41;}
- public int getWidth(){return 0;} public int getHeight(){return 0;}
+ public void createTexture(int w,int h,boolean filter){texture=41;width=w;height=h;}
+ public int getWidth(){return width;} public int getHeight(){return height;}
  public int texture(){return texture;} public boolean isEmpty(){return texture==0;}
  public void destroy(){if(texture==0)throw new AssertionError();texture=0;live--;onDestroy();}
 }"""
@@ -152,13 +163,39 @@ fixtures.update({
     "android/opengl/EGL14": """public class EGL14 {
         public static EGLContext current=new EGLContext(), EGL_NO_CONTEXT=new EGLContext();
         public static EGLContext eglGetCurrentContext(){return current;} }""",
+    "android/opengl/GLES30": """public class GLES30 extends GLES20 {
+        public static final int GL_READ_FRAMEBUFFER=14,GL_READ_FRAMEBUFFER_BINDING=15,GL_PIXEL_PACK_BUFFER=16,
+            GL_PIXEL_PACK_BUFFER_BINDING=17,GL_PACK_ROW_LENGTH=18,GL_PACK_SKIP_ROWS=19,GL_PACK_SKIP_PIXELS=20;
+        public static int[] state={3,4,5,6};
+        public static void glGetIntegerv(int k,int[] p,int i){p[i]=state[k-17];}
+        public static void glBindBuffer(int k,int b){state[0]=b;}
+        public static void glPixelStorei(int k,int n){state[k-17]=n;}
+    }""",
     "android/opengl/GLES20": """public class GLES20 {
         public static final int GL_TEXTURE_BINDING_2D=1,GL_UNPACK_ALIGNMENT=2,GL_TEXTURE_2D=3,GL_RGBA=4,GL_UNSIGNED_BYTE=5;
-        public static int binding=23,alignment=8,uploads,GL_RENDERER=7937;
-        public static String glGetString(int what){return "test renderer";}
-        public static void glGetIntegerv(int k,int[] p,int i){p[i]=k==1?binding:alignment;}
+        public static int binding=23,alignment=8,uploads,GL_RENDERER=7937,framebuffer=7,pack=8,readbacks,deleted;
+        public static final int GL_VERSION=21, GL_NO_ERROR=0,GL_ACTIVE_TEXTURE=6,GL_FRAMEBUFFER_BINDING=7,GL_PACK_ALIGNMENT=8,
+            GL_FRAMEBUFFER=9,GL_COLOR_ATTACHMENT0=10,GL_FRAMEBUFFER_COMPLETE=11;
+        public static int glGetError(){return 0;}
+        public static void glActiveTexture(int t){}
+        public static void glGenFramebuffers(int n,int[] ids,int i){ids[i]=13;}
+        public static void glBindFramebuffer(int target,int fbo){framebuffer=fbo;}
+        public static void glFramebufferTexture2D(int t,int a,int tex,int name,int level){
+            if(framebuffer!=13 || name!=41)throw new AssertionError();}
+        public static int glCheckFramebufferStatus(int t){return GL_FRAMEBUFFER_COMPLETE;}
+        public static void glDeleteFramebuffers(int n,int[] ids,int i){deleted++;}
+        public static void glReadPixels(int x,int y,int w,int h,int f,int type,java.nio.Buffer data){
+            if(framebuffer!=13 || pack!=1)throw new AssertionError();
+            for(int v:GLES30.state)if(v!=0)throw new AssertionError();
+            readbacks++;
+            java.nio.ByteBuffer rgba=(java.nio.ByteBuffer)data;
+            rgba.putInt(0,0x123456ff);
+            rgba.putInt((w*h-1)*4,0xabcdefFF);
+        }
+        public static String glGetString(int what){return what==GL_VERSION?"OpenGL ES 3.0":"test renderer";}
+        public static void glGetIntegerv(int k,int[] p,int i){p[i]=k==1?binding:(k==7||k==15)?framebuffer:k==8?pack:alignment;}
         public static void glBindTexture(int t,int n){binding=n;}
-        public static void glPixelStorei(int k,int n){alignment=n;}
+        public static void glPixelStorei(int k,int n){if(k==8)pack=n;else alignment=n;}
         public static void glTexSubImage2D(int t,int l,int x,int y,int w,int h,int f,int type,java.nio.Buffer data){
             if(binding!=41 || alignment!=1 || data.remaining()<4*w*h)throw new AssertionError();
             uploads++;
@@ -202,3 +239,9 @@ with tempfile.TemporaryDirectory() as tmp:
     if opt.encryption:
         encrypted_examples(examples, root / "encrypted")
         test(root / "encrypted-adapter", sources, "AdapterTest", root / "encrypted", "encrypted")
+    # Older exporters expose a five-argument method and scale their own copy rectangle.
+    renderer = root / "OpenGL/GLRenderer.java"
+    legacy = renderer.read_text(encoding="utf-8").replace(
+        "int h,int color,boolean intexture){", "int h){ int color=-1; boolean intexture=false;")
+    renderer.write_text(legacy.replace("legacy=false", "legacy=true"), encoding="utf-8")
+    test(root / "legacy-adapter", sources, "AdapterTest", examples)
