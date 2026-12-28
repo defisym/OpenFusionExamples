@@ -265,8 +265,6 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
    At the end of the loop this code will run
 */
 
-    rdPtr->pFrameCapture->Update(rdPtr); // Source preparation only; capture stays synchronous.
-
 	rdPtr->pAI->UpdateAnimation();
 	rdPtr->pNS->Render();
 

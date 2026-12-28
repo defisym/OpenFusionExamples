@@ -44,7 +44,7 @@ public:
         return E_UNEXPECTED;
     }
 
-    // Synchronous capture and teardown must not release a borrowed WGC frame
+    // Synchronous capture and teardown must not release the source texture
     // until the submitted work finishes. Flush submits; this actually waits.
     HRESULT Wait() const {
         HRESULT hr;

@@ -32,7 +32,7 @@ int main() {
     old.memoryLimit = 1024; old.sizeLimit = 321; old.autoClean = true;
     old.hotSpotComboID = 8;
     EDITDATA current{};
-    current.captureBackend = CaptureBackend::WindowsGraphicsCapture;
+    current.captureBackend = CaptureBackend::Secondary;
     std::fill_n(current.reserved, sizeof(current.reserved), std::uint8_t{0xA5});
     UpgradeNeoPicEditData(&old, &current);
     assert(current.swidth == 123 && current.sheight == 456 && current.isLib);
@@ -40,8 +40,9 @@ int main() {
     assert(current.memoryLimit == 1024 && current.sizeLimit == 321 && current.autoClean && current.hotSpotComboID == 8);
     assert(current.captureBackend == CaptureBackend::Dc && current.eHeader.extMaxSize == sizeof(EDITDATA));
     for (auto byte : current.reserved) assert(byte == 0);
-    for (std::uint32_t value = 0; value < 3; ++value)
+    for (std::uint32_t value = 0; value < 2; ++value)
         assert(static_cast<std::uint32_t>(NormalizeCaptureBackend(value)) == value);
+    assert(NormalizeCaptureBackend(2) == CaptureBackend::Dc);
     assert(NormalizeCaptureBackend(3) == CaptureBackend::Dc);
     assert(NormalizeCaptureBackend((std::numeric_limits<std::uint32_t>::max)()) == CaptureBackend::Dc);
     std::cout << "PASS: V1 payload preservation, DC upgrade default, 64-byte reserve and backend validation\n";

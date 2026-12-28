@@ -62,7 +62,6 @@
 #define IDS_PROP_CAPTURE_BACKEND_INFO      235
 #define IDS_PROP_CAPTURE_DC                236
 #define IDS_PROP_CAPTURE_SECONDARY         237
-#define IDS_PROP_CAPTURE_WGC               238
 
 // Dialog Box ID
 #define DB_SETUP                20003

@@ -13,11 +13,6 @@ $common = @('/nologo', '/std:c++20', '/EHsc', '/Zs', '/DWIN32', '/D_WINDOWS',
 if (-not $NativeOnly -and -not (Test-Path "$repo/Inc/ccxhdr.h")) {
     throw 'Fusion SDK headers are required in Inc/ for real SDK syntax checks. -NativeOnly explicitly selects independent native components and test-double coverage.'
 }
-# All backends coexist now. This is always the real WGC implementation, not an
-# empty translation unit selected by a disabled backend macro.
-Write-Host 'Checking independent WGC implementation (native wchar_t)'
-& cl.exe @common '/Zc:wchar_t' "$neo/WgcCapture.cpp"
-if ($LASTEXITCODE -ne 0) { throw 'WGC translation unit failed' }
 if ($NativeOnly) {
     Write-Host 'Native-only scope: real Fusion SDK Main/Runtime/Edittime/General/header checks are NOT selected.'
 } else {

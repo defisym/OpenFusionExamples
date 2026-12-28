@@ -16,11 +16,6 @@ class FrameCaptureBenchmark : public Base {
     CaptureBenchmarkOptions options;
     bool running = false;
 
-    void Stop() {
-        running = false;
-        Base::ReleaseInput();
-    }
-
     HRESULT WaitForUpload(LPRDATA rdPtr) {
         if constexpr (std::is_base_of_v<DcFrameCapture, Base>) {
             if (rdPtr->HWA && D3D11(rdPtr)) {
@@ -73,10 +68,6 @@ protected:
         const auto rh = rdPtr->rHo.hoAdRunHeader;
         return {rh->rh3.rh3WindowSx, rh->rh3.rh3WindowSy};
     }
-    void ReleaseInput() override {
-        // During a batch, WGC may reuse its already-ready frame between copies.
-        if (!running) Base::ReleaseInput();
-    }
     HRESULT CaptureSurface(LPRDATA rdPtr, std::unique_ptr<cSurface>& output) override {
         if constexpr (std::is_base_of_v<DcFrameCapture, Base>) {
             const HRESULT hr = this->CopyBitmap(rdPtr);
@@ -113,7 +104,7 @@ public:
             struct Session {
                 FrameCaptureBenchmark& owner;
                 explicit Session(FrameCaptureBenchmark& value) : owner(value) { owner.running = true; }
-                ~Session() { owner.Stop(); }
+                ~Session() { owner.running = false; }
             } session(*this);
             result = neopic_capture::RunBenchmark(options.iterations, options.warmup, capture, now, frequency.QuadPart);
         }
@@ -127,7 +118,6 @@ inline std::unique_ptr<FrameCapture> CreateFrameCaptureBenchmark(LPRDATA rdPtr, 
     CaptureBenchmarkOptions options = {}) {
     switch (ResolveFrameCaptureBackend(rdPtr, backend)) {
     case CaptureBackend::Secondary: return std::make_unique<FrameCaptureBenchmark<SecondaryFrameCapture>>(rdPtr, options);
-    case CaptureBackend::WindowsGraphicsCapture: return std::make_unique<FrameCaptureBenchmark<WgcFrameCapture>>(rdPtr, options);
     default: return std::make_unique<FrameCaptureBenchmark<DcFrameCapture>>(rdPtr, options);
     }
 }

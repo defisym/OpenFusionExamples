@@ -52,7 +52,6 @@ CaptureBackend ResolveFrameCaptureBackend(LPRDATA rdPtr, CaptureBackend requeste
 std::unique_ptr<FrameCapture> CreateFrameCapture(LPRDATA rdPtr, CaptureBackend backend) {
     switch (ResolveFrameCaptureBackend(rdPtr, backend)) {
     case CaptureBackend::Secondary: return std::make_unique<SecondaryFrameCapture>(rdPtr);
-    case CaptureBackend::WindowsGraphicsCapture: return std::make_unique<WgcFrameCapture>(rdPtr);
     default: return std::make_unique<DcFrameCapture>(rdPtr);
     }
 }

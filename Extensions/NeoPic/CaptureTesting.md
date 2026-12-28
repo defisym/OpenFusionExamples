@@ -1,7 +1,7 @@
 # NeoPic frame capture
 
 Select **Display Settings → Frame Capture → Capture Backend** in the object's
-properties. One MFX contains all three backends; there are no backend-selection
+properties. One MFX contains both backends; there are no backend-selection
 or benchmark macros. A normal Capture Frame Area action performs one capture and
 publishes `_TempCapture` synchronously.
 
@@ -9,29 +9,25 @@ publishes `_TempCapture` synchronously.
 | --- | --- | --- |
 | 0 (default) | Window DC | Existing `rhHEditWin` DC |
 | 1 | Secondary Surface (DX11) | The Frame's valid secondary Surface region |
-| 2 | Windows Graphics Capture | Root window cropped to the same child client area |
 
 The selection belongs to each object, including library objects, and is saved in
-the MFA/exported runtime data. Unknown stored values use DC. In a Fusion DX9
-runtime, selecting either GPU backend resolves to DC at object creation. The
+the MFA/exported runtime data. Retired value 2 and other unknown values use DC. In a Fusion DX9
+runtime, selecting Secondary Surface resolves to DC at object creation. The
 ordinary and optional benchmark factories share this rule and log the fallback;
 the saved property is retained so switching the project back to DX11 restores the
 requested backend. DX11 captures still report their own failures rather than
 falling back on an unavailable frame or failed copy.
 
-WGC itself can capture DX9 windows. This particular backend reuses Fusion's DX11
-device and publishes a DX11 RTT; DX9 interop is not implemented, hence its current
-DX9 fallback to DC. The renderer is read from the window Surface metadata, or its
+The renderer is read from the window Surface metadata, or its
 app Surface prototype if the window Surface is not created yet. No pixels are
 copied from the current layer canvas to decide compatibility.
 
 ## Structure and ownership
 
 `FrameCapture` owns the common capture-and-publish transaction. `DcFrameCapture`,
-`SecondaryFrameCapture` and `WgcFrameCapture` supply their respective images;
+`SecondaryFrameCapture` supply their respective images;
 `Dx11FrameCapture` shares native normalization and GPU completion handling.
-The action calls `CaptureAndLoad` once. `Update` only prepares an asynchronous
-source when needed; it never defers an action's capture request.
+The action calls `CaptureAndLoad` once. The action uses the available source immediately and never waits for another Display.
 
 The DC backend reuses its internal bitmap and clones it before publication. GPU
 backends transfer an owned RTT directly. Both reach
@@ -40,8 +36,7 @@ clone. Save or Show may follow in the same event. On a capture failure the old
 image remains unchanged. Native queries submit with one Flush and wait for GPU
 completion before releasing borrowed frames; this is not a latency deadline.
 
-Native WGC code remains in its own `/Zc:wchar_t` translation unit. Fusion sources
-keep their existing `/Zc:wchar_t-` ABI. The production source/header dependency
+The production source/header dependency
 graph does not include the optional benchmark subclass or statistics runner.
 
 ## Output sizing and source limits
@@ -69,17 +64,6 @@ and old-transition Surface identities, layer-effect-data presence, dimensions
 and the failure stage. These flags are never changed to force a capture. The old
 secondary belongs to frame transitions and is not substituted as a previous
 Display buffer. A black image is not automatically classified as failure.
-
-WGC's producer is asynchronous: a GPU-complete snapshot can still be older than
-the current compositor frame. With no ready image, capture returns `E_PENDING`
-instead of waiting for a future Display. A warm WGC session shows Windows' yellow
-capture indicator; this prototype requests no borderless permission. Startup
-waits until the child/root are visible and reports the initialization stage and
-HRESULT on failure. Handled first-chance WinRT exceptions can still interrupt a
-VS debugger before its catch runs.
-
-The author confirmed the rendering and resize changes in their application.
-This does not establish final-composition equivalence for every Fusion project.
 
 ## Edit-data compatibility
 
@@ -116,7 +100,7 @@ are constructor arguments, not macros. Restore `CreateFrameCapture` and remove
 the optional include to return to the production implementation. No action,
 property, serialized benchmark flag or saved event changes are required.
 
-Let the scene render first (allow roughly a second for WGC), then call Capture
+Let the scene render first, then call Capture
 Frame Area once. The subclass performs warmup and measurement inside that action,
 suppresses per-capture diagnostics and prints QPC wall-time statistics to VS debug
 output/DebugView. Keep the same Release build, viewport, client size/DPI, filter,
@@ -131,17 +115,15 @@ failure timings are separate; all-failed warmup skips measurement. P95 is neares
 rank. The first-call time is the first call of the batch, not necessarily a cold
 process start. The last successful snapshot remains available after the loop.
 
-There is no new Fusion Display between iterations. The subclass retains a ready
-WGC input until the batch finishes, refreshing queued frames when available.
+There is no new Fusion Display between iterations.
 Results measure snapshot processing throughput, not unique-frame capture FPS.
 CPU work and the completion helper's 1 ms polling wait are part of wall time.
-Exception-safe session cleanup restores ordinary input release behavior.
+Exception-safe session cleanup restores ordinary diagnostic behavior.
 
 ## Build and verification
 
 Use VS2022, Win32, the existing private Fusion SDK/dependencies and Fusion 296 /
-DX11. WGC requires Windows 10 1903+ and current C++/WinRT headers (Windows SDK
-10.0.19041+ is suitable). From an x86 VS Developer PowerShell:
+DX11. From an x86 VS Developer PowerShell:
 
 ```powershell
 ./Extensions/NeoPic/tests/CompileCapture.ps1 -RunGpuSmokeTest
@@ -156,7 +138,6 @@ rebuild/install Run_Only Unicode too when testing exported EXEs.
 
 Public Windows CI uses `-NativeOnly -RunGpuSmokeTest`, with explicit scope:
 
-- The actual independent WGC implementation compiles with native wchar_t.
 - Production normalization runs with WARP: padded source cropping, logical
   resizing, RGBA/BGRA order, opaque alpha, completion and state restoration.
   Repeated 6x3, 2x6 and 2x2 outputs exercise independent aspect ratios and resizing.
@@ -173,14 +154,14 @@ Public Windows CI uses `-NativeOnly -RunGpuSmokeTest`, with explicit scope:
   old-image preservation, failed warmup and exception/session cleanup.
 
 Test doubles never enter the plugin include path. They do not reproduce Fusion
-layout/rendering, prove a real SDK build, or establish actual WGC/Fusion image
-correctness. The Linux environment runs the portable crop, completion, statistics
+layout/rendering, prove a real SDK build, or establish actual Fusion image
+correctness. The Linux environment runs the portable completion, statistics
 and edit-data tests; native/compiler/GPU evidence comes from the Windows workflow.
 
 After installation, verify an old V1 MFA retains its settings and selects DC.
 Select each new backend, save/reopen, and export to check persistence. On one
 keypress, Capture then Save `_TempCapture` in the same event. Compare edge markers,
-layers and image size against the intended child area. Test DX9 with each GPU property choice (the log must show DC fallback), then
+layers and image size against the intended child area. Test DX9 with Secondary selected (the log must show DC fallback), then
 switch back to DX11 without changing the saved choice. Test fixed resolution
 presets, drag smaller/larger, then return to a preset. Capture failures must
 preserve the old snapshot. Runtime resizing and the optional benchmark subclass
@@ -213,7 +194,7 @@ until the library releases it.
 
 The standalone lifetime test isolates the native pass and its COM ownership.
 It cannot prove that Fusion calls every extension destructor or releases its
-image cache/WGC session in the same order. A passing test therefore does not by
+image cache in the same order. A passing test therefore does not by
 itself resolve the application's original exit warnings.
 
 DX11 source destruction now explicitly drains work and resets its owned native

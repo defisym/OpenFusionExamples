@@ -11,14 +11,12 @@ protected:
     virtual HRESULT CaptureSurface(LPRDATA rdPtr, std::unique_ptr<cSurface>& surface) = 0;
     virtual SIZE OutputSize(LPRDATA rdPtr, SIZE sourceSize) const;
     virtual bool DiagnosticsEnabled() const { return true; }
-    virtual void ReleaseInput() {}
     void Report(HRESULT hr, const char* stage) const;
 public:
     virtual ~FrameCapture() = default;
     FrameCapture(const FrameCapture&) = delete;
     FrameCapture& operator=(const FrameCapture&) = delete;
     CaptureBackend Backend() const { return backend; }
-    virtual void Update(LPRDATA rdPtr) { (void)rdPtr; }
     virtual HRESULT CaptureAndLoad(LPRDATA rdPtr, SIZE* outputSize = nullptr);
 };
 

@@ -78,7 +78,6 @@ LPCWSTR CaptureBackendComboList[] = {
     0, // reserved by the property manager
     MAKEINTRESOURCE(IDS_PROP_CAPTURE_DC),
     MAKEINTRESOURCE(IDS_PROP_CAPTURE_SECONDARY),
-    MAKEINTRESOURCE(IDS_PROP_CAPTURE_WGC),
     NULL
 };
 

@@ -1,12 +1,10 @@
 #pragma once
 
-// Native WGC implementation remains isolated in its native-wchar_t .cpp.
 #include "Common.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 #include "CaptureCompletion.h"
 #include "CaptureBlit.h"
-#include "WgcCapture.h"
 
 class Dx11FrameCapture : public FrameCapture {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> sourceTexture;
@@ -25,7 +23,6 @@ protected:
         }
         sourceTexture.Reset();
         completion.Reset();
-        ReleaseInput();
     }
 
     HRESULT CaptureSurface(LPRDATA rdPtr, std::unique_ptr<cSurface>& output) override {
@@ -42,7 +39,6 @@ protected:
         }
         sourceTexture.Reset();
         completion.Reset();
-        ReleaseInput();
         if (FAILED(hr)) output.reset();
         return hr;
     }
@@ -181,39 +177,4 @@ protected:
     }
 public:
     explicit SecondaryFrameCapture(LPRDATA rdPtr) : Dx11FrameCapture(CaptureBackend::Secondary) { (void)rdPtr; }
-};
-
-class WgcFrameCapture : public Dx11FrameCapture {
-    bool started = false;
-    bool startAttempted = false;
-    WgcCapture wgc;
-
-    HRESULT Start(LPRDATA rdPtr, bool retry) {
-        if (started) return S_OK;
-        if (!D3D11(rdPtr)) return E_NOTIMPL;
-        const HWND frame = rdPtr->rHo.hoAdRunHeader->rhHEditWin;
-        const HWND root = GetAncestor(frame, GA_ROOT);
-        if (!IsWindow(frame) || !IsWindowVisible(frame) || !IsWindowVisible(root)) return E_PENDING;
-        if (startAttempted && !retry) return E_PENDING;
-        startAttempted = true;
-        const HRESULT hr = wgc.Start(frame, static_cast<ID3D11Device*>(GetD3D11Device(rdPtr)), DiagnosticsEnabled());
-        started = SUCCEEDED(hr);
-        Report(hr, "start");
-        return hr;
-    }
-protected:
-    HRESULT ReadSource(LPRDATA rdPtr, Texture& texture, D3D11_BOX& region) override {
-        const HRESULT hr = Start(rdPtr, true);
-        return FAILED(hr) ? hr : wgc.LatestTexture(texture.GetAddressOf(), &region);
-    }
-    void ReleaseInput() override { wgc.ReleaseCurrent(); }
-public:
-    explicit WgcFrameCapture(LPRDATA rdPtr) : Dx11FrameCapture(CaptureBackend::WindowsGraphicsCapture) { (void)rdPtr; }
-    ~WgcFrameCapture() override { Drain(); } // Drain before the WGC member is destroyed.
-    void Update(LPRDATA rdPtr) override {
-        if (FAILED(Start(rdPtr, false))) return;
-        Texture ignored;
-        D3D11_BOX region{};
-        wgc.LatestTexture(ignored.GetAddressOf(), &region);
-    }
 };
