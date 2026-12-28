@@ -38,11 +38,14 @@ jobs:
           java-version: '21'
       - name: Test package resolution and plugin adapters
         run: python Extensions/Android_Gradle/tests/files/run.py --build work/files
+      - uses: android-actions/setup-android@v3
+        if: runner.os == 'Linux'
+        with:
+          packages: 'ndk;28.2.13676358 cmake;3.22.1 platforms;android-36'
       - name: Compile and inspect all Android ABIs
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          sdkmanager 'ndk;28.2.13676358' 'platforms;android-36'
           python Extensions/Android_Gradle/tests/files/run.py --build work/files --android-jar "$ANDROID_HOME/platforms/android-36/android.jar"
           mkdir -p work/source
           echo sample > work/source/test.ini
