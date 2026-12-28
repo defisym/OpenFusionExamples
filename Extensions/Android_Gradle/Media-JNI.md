@@ -141,7 +141,7 @@ See each extension's `Android/README.md` for dependency/build recipes and valida
 Full licensed Fusion exports and physical-device/route behavior still need user
 validation; independent APK/fixture checks are not a full Fusion export test.
 
-## Shared encryption and deferred Encrypter runtime
+## Shared encryption and Encrypter
 
 The media ports now use master's shared C++ encryption core through
 `MediaCrypto` / `libofe_crypto.so`. Password expansion and AES-128-CBC/PKCS#7
@@ -180,5 +180,5 @@ python3 Extensions/Android_Gradle/tests/sdl_mixer/compile_android.py \
   --android-jar /path/to/android.jar --crypto-library-dir /path/to/crypto-build/lib
 ```
 
-The standalone Encrypter extension's Android ACE/runtime/export work remains
-separate and deferred. See [its status](../Encrypter/ReadMe.md#android-status--shared-core-reviewed-extension-runtime-deferred).
+The standalone [Encrypter extension](../Encrypter/ReadMe.md) uses the same
+C++ core through the shared OFEEncryption C API.
