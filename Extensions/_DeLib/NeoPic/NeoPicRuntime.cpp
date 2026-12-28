@@ -24,6 +24,10 @@ const NeoPicPixels* Object::SetEffectImage(Assets& assets, Object* other, int pa
 const NeoPicPixels* Object::Pixels(std::uint64_t token) const {
     auto* source = dynamic_cast<const NeoPicPixels*>(picture.Source().get());
     if (source && source->id == token) return source;
+    if (renderer.frame.id == token) {
+        auto* base = dynamic_cast<const NeoPicPixels*>(picture.Original().get());
+        if (base && base->id == token) return base;
+    }
     for (const auto& pair : effectImages)
         if (pair.second->pixels->id == token) return pair.second->pixels.get();
     return nullptr;
@@ -218,12 +222,22 @@ void Object::Change(Assets& assets, int action, Object* other, const std::wstrin
     }
 }
 
-std::uint64_t Object::Frame(int x, int y, int wx, int wy, int rgba, int* info, float* scales) {
+std::uint64_t Object::Frame(int x, int y, int wx, int wy, int rgba, int* info, float* scales, int* nativeFlip) {
+    if (nativeFlip) *nativeFlip = 0;
     auto& f = renderer.frame;
     f = {};
     if (!Visible() || !transform.scaleX || !transform.scaleY) return 0;
     if (picture.Changed()) Hotspot();
-    renderer.Display(picture,x,y,wx,wy,transform);
+    if (nativeFlip && (transform.scaleX < 0 || transform.scaleY < 0)) {
+        // A draw-only flip keeps the original token, including GPU snapshots.
+        picture.Refresh();
+        auto image = dynamic_cast<const NeoPicPixels*>(picture.Original().get());
+        if (!image) return 0;
+        *nativeFlip = (transform.scaleX < 0 ? 1 : 0) | (transform.scaleY < 0 ? 2 : 0);
+        f = {image->id, x-wx, y-wy, image->GetSize(), transform};
+    } else {
+        renderer.Display(picture,x,y,wx,wy,transform);
+    }
     if (!f.id) return 0;
     auto& t = f.transform;
     auto scaled = t.Scaled(f.size);
@@ -240,6 +254,14 @@ std::uint64_t Object::Frame(int x, int y, int wx, int wy, int rgba, int* info, f
     std::copy_n(geometry,std::size(geometry),info);
     std::copy_n(values,std::size(values),scales);
     return f.id;
+}
+
+// Raw exports and E11 require actual pixels in the last displayed orientation.
+bool Object::NeedsMirror() const {
+    const auto& f = renderer.frame;
+    if (!f.id || (f.transform.scaleX >= 0 && f.transform.scaleY >= 0)) return false;
+    auto* base = dynamic_cast<const NeoPicPixels*>(picture.Original().get());
+    return base && base->id == f.id;
 }
 
 bool Object::Condition(int op, const std::wstring& name) {
@@ -355,7 +377,10 @@ int NextHandle() {
 
 NeoPicTextureHandle SourceImage(Object& o, Assets& assets, const std::wstring& path,
                                const std::wstring& key) {
-    if (!o.library) return o.picture.Source();
+    if (!o.library) {
+        if (o.NeedsMirror() && !o.renderer.Select(o.picture,o.renderer.frame.transform)) return {};
+        return o.picture.Source();
+    }
     auto* entry = Source{o.library,{},key}.Find(assets,path);
     return entry ? entry->Base() : nullptr;
 }

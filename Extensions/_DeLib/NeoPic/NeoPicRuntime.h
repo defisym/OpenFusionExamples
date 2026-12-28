@@ -77,6 +77,7 @@ struct Object {
         UpdateHotSpot(anchor,w,h,transform.hotX,transform.hotY);
     }
     void Loaded(std::wstring name) {
+        renderer.frame = {};
         path = std::move(name);
         transform.scaleX = transform.scaleY = 1;
         if (!keepAngle) transform.angle = 0;
@@ -139,7 +140,9 @@ struct Object {
     }
     // Shared frame layout for the platform bridges. Geometry includes the
     // unscaled image, transformed bounds, filtering and composed color.
-    std::uint64_t Frame(int x, int y, int wx, int wy, int rgba, int* info, float* scales);
+    std::uint64_t Frame(int x, int y, int wx, int wy, int rgba, int* info, float* scales,
+                        int* nativeFlip = nullptr);
+    bool NeedsMirror() const;
     bool Condition(int op, const std::wstring& name);
     double Number(int op);
     std::wstring Text(int op) const;
