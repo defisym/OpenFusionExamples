@@ -93,7 +93,9 @@ enum { EFFECTPARAM_SURFACE = 3, GL_REPEAT = 0x2901 };
 @interface CTexture : NSObject { @public unsigned textureId; int textureWidth,textureHeight; }
 - (void)updateTextureMode:(int)mode;
 @end
-@interface CImage : CTexture
+@interface CImage : CTexture { @public unsigned int* data; NSUInteger dataLength; }
+- (id)initWithWidth:(int)width andHeight:(int)height;
+- (void)updateTextureMatrix;
 + (CImage*)loadBitmap:(CBitmap*)bitmap;
 - (void)setResampling:(BOOL)enabled;
 @end
@@ -104,5 +106,6 @@ public:
     void setEffectShader(int);
     void setSurfaceTextureAtIndex(CTexture*, NSString*, int);
     void removeEffectShader();
+    void renderScaledRotatedImageWrapAndFlip(CImage*,float,float,float,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int);
     void renderScaledRotatedImage(CImage*,float,float,float,int,int,int,int,int,int,int,int,int);
 };

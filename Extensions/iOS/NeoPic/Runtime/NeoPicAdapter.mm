@@ -12,7 +12,6 @@
 #import "CValue.h"
 #import "CRCom.h"
 #import "CRSpr.h"
-#import "CBitmap.h"
 #import "CImage.h"
 #import "CImageBank.h"
 #import "CBkd2.h"
@@ -24,6 +23,47 @@
 #import "CRenderer.h"
 #import "CServices.h"
 #import <objc/runtime.h>
+
+// Fusion's loadBitmap makes another full RGBA copy. Allocate the final CImage
+// directly and complete the metadata normally initialized by loadBitmap.
+static CImage* NewRGBAImage(int width, int height) {
+    if (width <= 0 || height <= 0 || width > 32768 || height > 32768 ||
+        int64_t(width)*height > 67108864) return nil;
+    CImage* image = [[CImage alloc] initWithWidth:width andHeight:height];
+    if (!image || !image->data) { [image release]; return nil; }
+    image->dataLength = size_t(width)*height*4;
+    [image updateTextureMatrix];
+    return image;
+}
+
+// Detect the actual exporter declaration. A missing overload keeps C++ mirroring.
+template<class R>
+static auto SupportsFlip(int) -> decltype(&R::renderScaledRotatedImageWrapAndFlip, bool()) {
+#if __has_include("CoreMath.h")
+    // Some SDK call sites use the returned matrix, but WrapAndFlip ignores it.
+    // Only opt in if flipping changes the matrix in place.
+    static const bool supported = [] {
+        auto m = Mat3f::textureMatrix(0, 0, 8, 8, 8, 8);
+        unsigned char original[sizeof(m)];
+        std::memcpy(original, &m, sizeof(m));
+        m.flippedTexCoord(true, false);
+        return std::memcmp(original, &m, sizeof(m)) != 0;
+    }();
+    return supported;
+#else
+    return true;
+#endif
+}
+template<class R> static bool SupportsFlip(...) { return false; }
+
+template<class R>
+static auto DrawFlip(R* r, CImage* image, const OFENeoPicFrame& f, int flip,
+                     int shader, int effect, int param) -> decltype(&R::renderScaledRotatedImageWrapAndFlip, void()) {
+    const int* g = f.info;
+    r->renderScaledRotatedImageWrapAndFlip(image,f.transform[2],f.transform[0],f.transform[1],
+        g[4],g[5],g[0],g[1],g[2],g[3],0,0,0,flip & 1,flip >> 1,g[10],1,shader,effect,param);
+}
+static void DrawFlip(...) {}
 
 // The exporter builds extension sources with manual reference counting.
 static char applicationKey, texturesKey, samplersKey;
@@ -164,14 +204,17 @@ static NSString* Relative(NSString* path,NSString* base,BOOL current) {
     if (object && !library) [self getZoneInfos];
     return library ? 0 : REFLAG_DISPLAY;
 }
-- (OFENeoPicFrame)prepare {
+- (OFENeoPicFrame)prepareWithFlip:(int*)flip {
     if (!object || library) return OFENeoPicFrame{};
     const int effect = ho->ros->rsEffect, param = ho->ros->rsEffectParam;
     int rgba = -1;
     if (effect & BOP_RGBAFILTER) rgba = param;
     else if ((effect & BOP_MASK) == BOP_BLEND)
         rgba = (unsigned(SemiTranspToAlpha(param)) << 24) | 0xffffff;
-    auto f = [engine frame:object x:ho->hoX y:ho->hoY windowX:rh->rhWindowX windowY:rh->rhWindowY rgba:rgba];
+    // The Fusion WrapAndFlip implementation explicitly disables premultiplication.
+    if ((rh->rhApp->hdr2Options2 & AH2OPT2_PREMULTIPLIEDIMAGES) || !SupportsFlip<CRenderer>(0))
+        flip = nullptr;
+    auto f = [engine frame:object x:ho->hoX y:ho->hoY windowX:rh->rhWindowX windowY:rh->rhWindowY rgba:rgba flip:flip];
     if (f.token) {
         displayed = YES;
         ho->hoImgWidth = f.info[6]; ho->hoImgHeight = f.info[7];
@@ -185,20 +228,22 @@ static NSString* Relative(NSString* path,NSString* base,BOOL current) {
     }
     return f;
 }
-- (void)getZoneInfos { [self prepare]; }
+- (void)getZoneInfos { int flip = 0; [self prepareWithFlip:&flip]; }
 - (CImage*)newImage:(OFENeoPicTexture)texture sampler:(BOOL)sampler {
     NSMapTable* cache = objc_getAssociatedObject(engine,&texturesKey);
     // Repeat sampling must not change the sprite's clamp or filtering state.
     NSNumber* token = sampler ? @(-int64_t(texture.token)) : @(texture.token);
     CImage* result = [[cache objectForKey:token] retain];
     if (result) return result;
-    CBitmap* bitmap = [[CBitmap alloc] initWithoutContext:texture.width withHeight:texture.height];
+    result = NewRGBAImage(texture.width,texture.height);
+    if (!result) return nil;
     BOOL premul = (rh->rhApp->hdr2Options2 & AH2OPT2_PREMULTIPLIEDIMAGES) != 0;
-    if (bitmap && bitmap->data && [engine upload:object token:texture.token rgba:bitmap->data
-         capacity:size_t(texture.width)*texture.height*4 premultiply:premul])
-        result = [CImage loadBitmap:bitmap]; // Exporter returns an owned CImage.
-    [bitmap release];
-    if (result) [cache setObject:result forKey:token];
+    if (![engine upload:object token:texture.token rgba:result->data
+         capacity:result->dataLength premultiply:premul]) {
+        [result release];
+        return nil;
+    }
+    [cache setObject:result forKey:token];
     return result;
 }
 - (BOOL)applyEffectImages:(CRenderer*)renderer {
@@ -239,7 +284,8 @@ static NSString* Relative(NSString* path,NSString* base,BOOL current) {
 }
 - (void)displayRunObject:(CRenderer*)renderer {
     [self syncEffect];
-    auto f = [self prepare];
+    int flip = 0;
+    auto f = [self prepareWithFlip:&flip];
     if (!renderer || !f.token) return;
     auto* g = f.info;
     if (imageToken != f.token) {
@@ -257,6 +303,10 @@ static NSString* Relative(NSString* path,NSString* base,BOOL current) {
         param = g[12];
     }
     if (![self applyEffectImages:renderer]) return;
+    if (flip) {
+        DrawFlip(renderer,image,f,flip,ho->ros->rsEffectShader,effect,param);
+        return;
+    }
     renderer->renderScaledRotatedImage(image,f.transform[2],f.transform[0],f.transform[1],
         g[4],g[5],g[0],g[1],g[2],g[3],ho->ros->rsEffectShader,effect,param);
 }
@@ -286,12 +336,9 @@ static NSString* Relative(NSString* path,NSString* base,BOOL current) {
     BOOL premul = (rh->rhApp->hdr2Options2 & AH2OPT2_PREMULTIPLIEDIMAGES) != 0;
     NSData* data = [engine backdrop:object geometry:g premultiply:premul];
     if (!data || data.length != size_t(g[0])*g[1]*4) return;
-    CBitmap* bitmap = [[CBitmap alloc] initWithoutContext:g[0] withHeight:g[1]];
-    if (!bitmap || !bitmap->data) { [bitmap release]; return; }
-    std::memcpy(bitmap->data,data.bytes,data.length);
-    CImage* source = [CImage loadBitmap:bitmap];
-    [bitmap release];
+    CImage* source = NewRGBAImage(g[0],g[1]);
     if (!source) return;
+    std::memcpy(source->data,data.bytes,data.length);
     unsigned short handle = [rh->rhApp->imageBank addImage:source withXSpot:0 andYSpot:0
                                                    andXAP:0 andYAP:0 andCount:1];
     [source release];

@@ -90,8 +90,10 @@ static CTexture* bound[3];
     assert(object == 2 && index == (cleared == 0 ? 3 : -1));
     ++cleared;
 }
-- (OFENeoPicFrame)frame:(int64_t)object x:(int)x y:(int)y windowX:(int)wx windowY:(int)wy rgba:(int)rgba {
+- (OFENeoPicFrame)frame:(int64_t)object x:(int)x y:(int)y windowX:(int)wx windowY:(int)wy rgba:(int)rgba flip:(int*)flip {
     OFENeoPicFrame f{};
+    if (flip && draws == 1) *flip = 3;
+    f.transform[0] = f.transform[1] = 1;
     f.token = 8; // The same pixels have separate sprite and repeat textures.
     f.info[2] = f.info[3] = 1;
     return f;
@@ -119,10 +121,15 @@ static CTexture* bound[3];
 - (void)updateTextureMode:(int)mode { assert(mode == GL_REPEAT); }
 @end
 @implementation CImage
+- (id)initWithWidth:(int)width andHeight:(int)height {
+    if ((self = [self init])) data = (unsigned int*)calloc(size_t(width)*height,4);
+    return self;
+}
+- (void)updateTextureMatrix { assert(data && dataLength > 0); }
 + (CImage*)loadBitmap:(CBitmap*)bitmap { return [[CImage alloc] init]; }
 - (id)init { if ((self = [super init])) ++live; return self; }
 - (void)setResampling:(BOOL)enabled {}
-- (void)dealloc { --live; [super dealloc]; }
+- (void)dealloc { free(data); --live; [super dealloc]; }
 @end
 void CRenderer::setEffectShader(int s) { assert(!active && s == 42); active = true; unit = 0; }
 void CRenderer::setSurfaceTextureAtIndex(CTexture* image,NSString* param,int i) {
@@ -134,6 +141,13 @@ void CRenderer::removeEffectShader() { assert(active && unit == 3); active = fal
 void CRenderer::renderScaledRotatedImage(CImage* image,float,float,float,int,int,int,int,int,int,int shader,int op,int) {
     assert(!active && image != bound[1] && shader == 42 && op == BOP_EFFECTEX);
     ++draws;
+}
+
+void CRenderer::renderScaledRotatedImageWrapAndFlip(CImage* image,float angle,float sx,float sy,
+        int hx,int hy,int x,int y,int w,int h,int ox,int oy,int wrap,int fx,int fy,int filter,
+        int transp,int shader,int op,int param) {
+    assert(draws == 1 && fx && fy && !wrap && !ox && !oy && sx == 1 && sy == 1);
+    renderScaledRotatedImage(image,angle,sx,sy,hx,hy,x,y,w,h,shader,op,param);
 }
 
 static CRunNeoPic* make(CRun* run,NSString* key) {

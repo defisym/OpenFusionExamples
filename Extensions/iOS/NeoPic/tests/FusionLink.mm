@@ -53,6 +53,8 @@ int SemiTranspToAlpha(int value) { return 255 - 2 * value; }
 - (void)updateTextureMode:(int)mode {}
 @end
 @implementation CImage
+- (id)initWithWidth:(int)width andHeight:(int)height { return [super init]; }
+- (void)updateTextureMatrix {}
 + (CImage*)loadBitmap:(CBitmap*)bitmap { return nil; }
 - (void)setResampling:(BOOL)enabled {}
 @end
@@ -60,6 +62,7 @@ int SemiTranspToAlpha(int value) { return 255 - 2 * value; }
 void CRenderer::setEffectShader(int) {}
 void CRenderer::setSurfaceTextureAtIndex(CTexture*,NSString*,int) {}
 void CRenderer::removeEffectShader() {}
+void CRenderer::renderScaledRotatedImageWrapAndFlip(CImage*,float,float,float,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int) {}
 void CRenderer::renderScaledRotatedImage(CImage*,float,float,float,int,int,int,int,int,int,int,int,int) {}
 int main() { return 0; }
 #endif

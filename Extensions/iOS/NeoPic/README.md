@@ -81,3 +81,12 @@ capture, blur and export dispatch with a recording renderer and ABI stub on macO
 component folders to package NeoPic.ext and link its contents against the real
 OFEEncryption framework for all three targets. Only the Fusion symbols are
 substituted. Run an actual Fusion export to verify SDK integration and rendering. See ../../Android_Gradle/NeoPic-JNI.md for mobile ACE coverage.
+
+## Display and image storage
+
+Sprite and effect uploads write RGBA directly into an owned CImage created
+with initWithWidth:andHeight:. Backdrops copy their transformed output into
+the same native allocation. No temporary CBitmap or loadBitmap copy is needed.
+The renderer can use renderScaledRotatedImageWrapAndFlip when its texture
+matrix supports in-place flips and premultiplication is disabled. Otherwise
+the C++ renderer supplies a mirrored image. See the [mobile SDK comparison](../../_DeLib/NeoPic/MobileRendering.md).

@@ -257,10 +257,10 @@ template<class T, class F> T Guard(T fallback,F fn) noexcept {
     auto it = state.objects.find(object);
     if (it != state.objects.end()) it->second.ClearEffectImage(index);
 }
-- (OFENeoPicFrame)frame:(int64_t)object x:(int)x y:(int)y windowX:(int)wx windowY:(int)wy rgba:(int)rgba {
+- (OFENeoPicFrame)frame:(int64_t)object x:(int)x y:(int)y windowX:(int)wx windowY:(int)wy rgba:(int)rgba flip:(int*)flip {
     return Guard(OFENeoPicFrame{},[&] {
         OFENeoPicFrame result{};
-        result.token = state.objects.at(object).Frame(x,y,wx,wy,rgba,result.info,result.transform);
+        result.token = state.objects.at(object).Frame(x,y,wx,wy,rgba,result.info,result.transform,flip);
         return result;
     });
 }

@@ -40,7 +40,7 @@ typedef struct {
 - (OFENeoPicTexture)effectImage:(int64_t)object peer:(int64_t)peer parameter:(int)index
                            path:(NSString*)path key:(NSString*)key resources:(id<OFENeoPicResources>)resources;
 - (void)clearEffectImage:(int64_t)object parameter:(int)index;
-- (OFENeoPicFrame)frame:(int64_t)object x:(int)x y:(int)y windowX:(int)wx windowY:(int)wy rgba:(int)rgba;
+- (OFENeoPicFrame)frame:(int64_t)object x:(int)x y:(int)y windowX:(int)wx windowY:(int)wy rgba:(int)rgba flip:(int*)flip;
 - (BOOL)upload:(int64_t)object token:(uint64_t)token rgba:(void*)buffer capacity:(size_t)capacity
    premultiply:(BOOL)premultiply;
 - (BOOL)condition:(int64_t)object op:(int)op name:(NSString*)name;

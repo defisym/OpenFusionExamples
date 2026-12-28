@@ -1,0 +1,33 @@
+# NeoPic mobile SDK comparison
+
+The display token identifies the source image. A horizontal or vertical mirror
+belongs to a draw until a consumer requests actual pixels. Never flip a shared
+CImage in place. Preserve the positive scale, source hotspot, scroll, tint,
+filter, shader index and independent secondary sampler leases.
+
+| Operation | Android Fusion SDK | iOS Fusion SDK | NeoPic decision |
+| --- | --- | --- | --- |
+| Scale, rotate, tint and effects | GLRenderer.renderScaledRotatedImage | CRenderer::renderScaledRotatedImage | Continue native rendering for unflipped images. |
+| Mirror for display | GLRenderer.renderScaledRotatedImageWrapAndFlip | CRenderer::renderScaledRotatedImageWrapAndFlip | Reuse the source token and pass flip flags. Android probes the signature and retries software on failure. iOS checks matrix mutation and falls back for premultiplied images because this SDK method disables premultiplication. |
+| Mirror stored pixels | CImage.flipHorizontally / flipVertically | CBitmap.reverseX / reverseY | Avoid mutating aliases. Materialize the C++ variant for a borrowed display handle or raw bitmap export. |
+| Snapshot | readFrameToTexture, readFramePixels | frameRtt, readFBO | Borrow the Android snapshot until CPU data is needed. iOS retains its supported UIImage capture path. |
+| Image upload | CImage.createTexture and GL upload | CImage.initWithWidth:andHeight: | Populate the final native resource. Sprite and repeating sampler state stay separate. |
+| Offset, wrap and mosaic | WrapAndFlip and renderPattern | WrapAndFlip and renderPattern | A16 and A28 replace image contents. A draw-only offset or repeat would lose the edit on the next operation or export. |
+| Nine-slice and backdrop | GLRenderer.renderBlit, renderPattern, image bank | CBitmap stretch/rotate, renderPattern, image bank | Keep the composed output and transformed hotspot in the common raster path. Use the native image bank for the final backdrop. |
+| Perspective, blur and alpha | No verified equivalent with matching pixels | renderPerspective takes a directional effect, not the A15 matrix | Keep C++ sampling, edge handling, alpha and rounding. |
+
+## Software fallback
+
+NeoPicRaster.cpp uses 128-bit compiler vectors for NEON and SSE2 targets with
+Clang or GCC 12+. Define NEOPIC_FORCE_SCALAR=1 when compiling the translation
+unit to select the original scalar kernels. Unsupported targets use those kernels
+automatically. Operations cover ARGB to RGBA conversion, optional premultiplication,
+alpha replacement, transparency scanning, horizontal mirroring and the four
+StackBlur channel sums. Vertical mirrors copy rows. CTest builds both modes.
+
+For hardware acceptance, draw two displays of the same library image with
+different signs, a custom hotspot, rotation, scroll and an effect sampler.
+Check non-square, non-power-of-two images and both alpha modes. Flip a captured
+frame before the scene changes, then export it and compare all four corners.
+Check fallback on exporters without the flip method. The host fixtures verify
+calls and pixel results but do not exercise the mobile drivers.
