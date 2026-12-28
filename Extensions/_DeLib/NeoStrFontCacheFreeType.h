@@ -28,7 +28,7 @@ struct NeoStrFontCacheFreeType :public NeoStrFontCache {
 
     bool HasFont(const NeoStrFontInfo& fontInfo) const override;
     NeoStrFont GetFont(const NeoStrFontInfo& fontInfo) const override;
-    CharSize GetCharSize(const wchar_t wChar, const NeoStrFontInfo& fontInfo) override;
+    CharSize GetCharSize(const char32_t wChar, const NeoStrFontInfo& fontInfo) override;
 };
 
 #endif // ENABLE_FREETYPE

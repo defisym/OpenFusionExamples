@@ -15,28 +15,46 @@
 
 #pragma warning(disable : 4819)
 
+#include <algorithm>
+#include <utility>
+#include <cmath>
+#include <limits>
 #include <map>
 #include <string>
+#include <string_view>
 #include <format>
 #include <thread>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <mutex>
 #include <functional>
 #include <inttypes.h>
 
-#include "MemBuf.h"
-#include "LockHelper.h"
+#include "FFMpegAVIO.h"
 #include "PacketQueue.h"
 
 #include "HoldHelper.h"
-#include "GeneralDefinition.h"
+#include "ArithmeticUtilities.h"
+#include "StringUtilities.h"
+#include "StringConversion.h"
+#include <climits>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <stdexcept>
+#include <vector>
 
 // FFMpeg
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 
+#include <libavutil/dict.h>
 #include <libavutil/opt.h>
 #include <libavutil/time.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/mem.h>
 
 #include <libswscale/swscale.h>
 #include <libswresample/swresample.h>
@@ -61,14 +79,7 @@ extern "C" {
 // Constants
 // ------------------------------------
 
-// SDL
-#include <SDL.h>
-#include <SDL_thread.h>
-#include <SDLUtilities.h>
-
-// SDL audio
-constexpr auto SDL_AUDIO_BUFFER_SIZE = SDLGeneral_BufferSize;
-
+// Audio
 constexpr auto MAX_AUDIO_FRAME_SIZE = 192000;
 constexpr auto AUDIO_BUFFER_SIZE = (MAX_AUDIO_FRAME_SIZE * 3) / 2;
 
@@ -85,6 +96,8 @@ constexpr auto ATEMPO_DEFAULT = 1.0f;
 constexpr auto ATEMPO_MAX = 32.0f;
 #endif
 
+// Custom IO working buffer
+
 // Probe
 constexpr auto PROBE_SIZE = 32 * 4096;
 
@@ -95,9 +108,6 @@ constexpr auto AV_NOSYNC_THRESHOLD = 10.0;
 // Queue size
 constexpr auto MAX_AUDIOQ_SIZE = 5 * 16 * 1024;
 constexpr auto MAX_VIDEOQ_SIZE = 5 * 256 * 1024;
-
-// Queue state
-constexpr auto END_OF_QUEUE = -5;
 
 // time base
 constexpr AVRational time_base_q = { 1, AV_TIME_BASE };
@@ -111,8 +121,17 @@ constexpr auto FFMpegException_DecodeFailed = -3;
 constexpr auto FFMpegException_HWDecodeFailed = -4;
 constexpr auto FFMpegException_FilterInitFailed = -5;
 
-struct FFMpegException final :std::exception {
+struct FFMpegException final :std::runtime_error {
 	int _flag = 0;
+    int avError = 0; // Native cause, independent of the player error category in _flag.
+    bool inputFailed = false;
+
+    static FFMpegException InputFailure(int cause = 0) {
+        auto error = FFMpegException(FFMpegException_InitFailed, cause);
+        error.inputFailed = true;
+        return error;
+    }
+
 	static const char* GetInfo(int errorCode) {
         switch (errorCode) {
         case FFMpegException_InitFailed:
@@ -130,7 +149,8 @@ struct FFMpegException final :std::exception {
         }
 	}
 
-	explicit FFMpegException(const int flag) :std::exception(GetInfo(flag)), _flag(flag) {}
+    explicit FFMpegException(int flag, int cause = 0)
+        : std::runtime_error(GetInfo(flag)), _flag(flag), avError(cause) {}
 };
 
 #ifdef _DEBUG
@@ -141,6 +161,15 @@ constexpr auto FFMpegError_ENOMEM = AVERROR(ENOMEM);
 #endif
 
 // Defines				   
+constexpr auto SeekFlag_NoGoto = 0x0001 << 16;   // Do not decode the target frame.
+constexpr auto SeekFlag_NoRevert = 0x0002 << 16; // Keep the decoder after the opening frame.
+constexpr auto SeekFlag_CustomMask = SeekFlag_NoGoto | SeekFlag_NoRevert;
+
+// The sign selects the seek API. Only the magnitude contains flag bits.
+constexpr bool ValidSeekFlags(int flags) { return flags != INT_MIN; }
+constexpr unsigned SeekFlagBits(int flags) {
+    return flags < 0 ? 0u - static_cast<unsigned>(flags) : static_cast<unsigned>(flags);
+}
 constexpr auto SeekFlags = AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_FRAME;
 //constexpr auto SeekFlags = AVSEEK_FLAG_BYTE | AVSEEK_FLAG_FRAME;
 //constexpr auto SeekFlags = AVSEEK_FLAG_ANY | AVSEEK_FLAG_FRAME;
@@ -215,12 +244,34 @@ class FFMpegOptions {
 	}
 
 public:
-	DWORD flag = FFMpegFlag_Default;
+	uint32_t flag = FFMpegFlag_Default;
 	std::string videoCodecName;
 	std::string audioCodecName;
     int threadCount = 0;
+    AVPixelFormat outputFormat = PIXEL_FORMAT;
+    std::shared_ptr<const FFMpegDevice> device;
 
+	ofe::avio::Factory createInput;
+    // Copied with decoder retries. Each playback or preview open consumes its own dictionary.
+    std::map<std::string, std::string> demuxerOptions;
 	FFMpegOptions() = default;
+
+    bool UsesHardware() const {
+        return (flag & (FFMpegFlag_HWDeviceMask | FFMpegFlag_CopyToTexture)) != 0;
+    }
+
+    // Advance only this open attempt, leaving the object's preferences intact.
+    bool TryNextDecoder() {
+        if (UsesHardware()) {
+            flag &= ~(FFMpegFlag_HWDeviceMask | FFMpegFlag_CopyToTexture | FFMpegFlag_SharedHardWareDevice);
+            return true;
+        }
+
+        if (NoOverride()) return false;
+
+        ResetOverride();
+        return true;
+    }
 
 	inline void ResetOverride() {
 		videoCodecName.clear();
@@ -253,20 +304,18 @@ class FFMpeg {
 
 #pragma region value
 #pragma region control
-	bool bExit = false;
+	std::atomic_bool bExit{false};
 
 	bool bLoop = false;
 	bool bPause = true;	// used in audio
 
-	double pausePts = 0;
-	double unPausePts = 0;
-
-	bool bReadFinish = false;
+	std::atomic_bool bReadFinish{false};
 	bool bVideoFinish = false;
 	bool bAudioFinish = false;
 
-	bool bVideoSendEAgain = false;
-	bool bAudioSendEAgain = false;
+    enum class Input : uint8_t { read, retry, flush, drain };
+    Input videoInput = Input::read;
+    Input audioInput = Input::read;
 
 	bool bFinish = false;
 
@@ -274,7 +323,8 @@ class FFMpeg {
 	bool bJumped = false;
 #endif
 
-	int volume = SDL_MIX_MAXVOLUME;
+	static constexpr int maxVolume = 128;
+	int volume = maxVolume;
 
 	double videoPts = 0;
 	double audioPts = 0;
@@ -282,7 +332,6 @@ class FFMpeg {
 	double audioClock = 0;
 	double videoClock = 0;
 
-	double frameTimer = -1;
 	double frameLastPts = 0;
 	double frameLastDelay = 40e-3;
 
@@ -292,35 +341,25 @@ class FFMpeg {
 		SYNC_SYNC,
 	};
 
-	bool bSeeking = false;
-	double seekingTargetPts = 0.0;
-
-    // update audio clock when seeking, or the video clock is used
-//#define UPDATE_AUDIOCLOCK_WHEN_SEEKING
-#ifdef UPDATE_AUDIOCLOCK_WHEN_SEEKING
-    // actually decode audio and update clock, or estimate by packet pts
-#define DECODE_AUDIO_WHEN_SEEKING
-#endif
-
-#ifdef UPDATE_AUDIOCLOCK_WHEN_SEEKING
-    double seekingAudioClock = 0.0;
-    double prevAudioClockOffset = 0.0;
-#endif
+    struct FrameSeek {
+        bool preview;
+        double pts = 0;
+        double clock = 0;
+    };
+    FrameSeek* frameSeek = nullptr;
+    uint64_t seekGeneration = 0;
 
 #pragma endregion
 
 #pragma region FFMpeg
 	FFMpegOptions options;
 
-	bool bFromMem = false;
 	bool bNoAudio = false;
 	bool bForceNoAudio = false;
 
-	AVIOContext* pAvioContext = nullptr;
-	AVIOContext* pSeekAvioContext = nullptr;
-
-	MemBuf* pMemBuf = nullptr;
-	MemBuf* pSeekMemBuf = nullptr;
+    ofe::avio::Context playbackIO{nullptr, nullptr};
+    ofe::avio::Context previewIO{nullptr, nullptr};
+    const uint8_t* borrowedMemory = nullptr;
 
 	AVFormatContext* pFormatContext = nullptr;
 	AVFormatContext* pSeekFormatContext = nullptr;
@@ -357,8 +396,9 @@ private:
 	AVFrame* pAFilterFrame = nullptr;
 #endif //  AUDIO_TEMPO
 
-	float atempo = -1;
-	double tempoTimer = 0.0;
+	float atempo = ATEMPO_DEFAULT;
+    double externalPosition = 0.0;
+    double externalTimer = 0.0;
 
 	const AVCodec* pVCodec = nullptr;
 	AVCodecParameters* pVCodecParameters = nullptr;
@@ -384,7 +424,7 @@ private:
 
 	AVPacket* pPacket = nullptr;
 
-	SDL_SpinLock queueLock = 0;
+	std::mutex queueLock;
 
 	PacketQueue audioQueue;
 	PacketQueue videoQueue;
@@ -395,6 +435,79 @@ private:
 	SwsContext* swsContext = nullptr;
 
 	bool bUpdateSwr = true;
+    class AudioDecodeState {
+        enum class Clock { Initial, CountingSamples, Anchored, Ended };
+        enum class Seek { Time, AwaitingBytePts, ByteAnchored };
+
+        Clock clock = Clock::Initial;
+        Seek seek = Seek::Time;
+        double target = 0;
+        double bufferedSeconds = 0;
+        bool draining = false;
+
+        void resetClock() {
+            clock = Clock::Initial;
+            bufferedSeconds = 0;
+        }
+
+    public:
+        void resetForTimeSeek(double seconds) {
+            resetClock();
+            seek = Seek::Time;
+            target = seconds;
+        }
+
+        void resetForByteSeek() {
+            resetClock();
+            seek = Seek::AwaitingBytePts;
+            target = 0; // Provisional until the first main-stream PTS.
+        }
+
+        // Either main stream may establish the byte seek position first.
+        bool awaitingSeekPts() const { return seek == Seek::AwaitingBytePts; }
+        bool anchorByteSeek() {
+            if (!awaitingSeekPts()) return false;
+            seek = Seek::ByteAnchored;
+            return true;
+        }
+
+        // The external clock takes over only after the last submitted PCM has played.
+        bool clockEnded() const { return clock == Clock::Ended; }
+        void finishClock() { clock = Clock::Ended; }
+
+        // Return true only when the first timestamped audio frame arrives.
+        bool observeInput(const AVFrame& frame, AVRational timeBase, double origin, double& pts) {
+            if (clock == Clock::Anchored) return false;
+            if (clockEnded()) return false;
+            if (frame.best_effort_timestamp == AV_NOPTS_VALUE) {
+                if (clock == Clock::Initial) pts = target;
+                clock = Clock::CountingSamples;
+                bufferedSeconds += static_cast<double>(frame.nb_samples) / frame.sample_rate;
+                return false;
+            }
+
+            // Earlier untimestamped input may still be in the filter or resampler.
+            pts = frame.best_effort_timestamp * av_q2d(timeBase) - origin - bufferedSeconds;
+            clock = Clock::Anchored;
+            return true;
+        }
+
+        void accountOutput(double seconds) {
+            if (clock == Clock::CountingSamples) bufferedSeconds -= seconds;
+        }
+
+        int prerollSamples(double pts, double step, int samples) const {
+            if (seek != Seek::Time || pts >= target) return 0;
+            return static_cast<int>(Range(std::ceil((target - pts) / step),
+                0.0, static_cast<double>(samples)));
+        }
+
+        // A tempo change can rebuild the filter without seeking.
+        bool filterDraining() const { return draining; }
+        void beginFilterDrain() { draining = true; }
+        void filterRebuilt() { draining = false; }
+    };
+    AudioDecodeState audioState;
 	SwrContext* swrContext = nullptr;
 	AVChannelLayout targetChannelLayout = {};
 
@@ -410,33 +523,39 @@ private:
 	double totalTime = 0;
 	int64_t totalTimeInMs = 0;
 	int64_t totalDuration = 0;
+    double timelineOriginSeconds = 0.0;
+
+    std::atomic_bool interruptVideo{false};
+    std::atomic_bool audioPreroll{false};
+
 
     int64_t frameCount = 0;
+    int64_t frameNumAtSeek = 0;
+    bool previewFromStart = true;
+    bool heldPreviewImage = false;
 
 	// buffer for format conversion
-	uint8_t* p_global_bgr_buffer = nullptr;
-	// conversion buffer size
-	int num_bytes = 0;
+	std::vector<uint8_t> convertedFrameBuffer;
 
 #pragma endregion
 
 #pragma region Audio
+	const int pcmFrameBytes = TARGET_CHANNEL_NUMBER * av_get_bytes_per_sample(TARGET_SAMPLE_FORMAT);
+	double pcmFrameDuration() const { return static_cast<double>(atempo) / TARGET_SAMPLE_RATE; }
+
 	// buffer that holds PCM audio data
-	uint8_t* audio_buf = nullptr;
+	std::vector<uint8_t> audio_buf;
 	// decoded audio data length
 	unsigned int audio_buf_size = 0;
 	// total audio data write into stream
 	unsigned int audio_buf_index = 0;
 
 	double audioCallbackStartPts = 0;
+    double audioOutputClock = 0;
+    float audioCallbackTempo = ATEMPO_DEFAULT;
 	double audioCallbackStartTimer = 0;
 
-	// output
-	void* audio_stream = nullptr;
-	size_t audio_stream_len = 0;
-
-	SDL_SpinLock audioLock = 0;
-	bool bAudioCallbackPause = false;
+    mutable std::mutex audioLock;
 
 #pragma endregion
 
@@ -519,302 +638,219 @@ public:
     }
 
 private:
+    const FFMpegDevice& decoderDevice() const {
+        static const FFMpegDevice standard;
+        return options.device ? *options.device : standard;
+    }
+
     // update hardware device context to hw_device_ctx
     inline int hw_updateDeviceContext(const AVHWDeviceType type) {
-        if (!bSharedHardWareDevice) {
-            return av_hwdevice_ctx_create(&hw_device_ctx, type,
-                nullptr, nullptr, 0);
-        }
+        // The independent preview decoder shares this player's device.
+        if (hw_device_ctx) return 0;
 
-        if (sharedHardwareDevice.contains(type)) {
-            hw_device_ctx = av_buffer_ref(sharedHardwareDevice[type]);
-
-            return 0;
-        }
-        else {
-            int err = 0;
-            if ((err = av_hwdevice_ctx_create(&hw_device_ctx, type,
-                nullptr, nullptr, 0)) < 0) {
-                return err;
+        const auto& device = decoderDevice();
+        const bool share = bSharedHardWareDevice && device.Shareable();
+        if (share) {
+            const auto it = sharedHardwareDevice.find(type);
+            if (it != sharedHardwareDevice.end()) {
+                hw_device_ctx = av_buffer_ref(it->second);
+                return hw_device_ctx ? 0 : AVERROR(ENOMEM);
             }
-
-            sharedHardwareDevice[type] = av_buffer_ref(hw_device_ctx);
-
-            return 0;
         }
+
+        const int ret = device.Create(&hw_device_ctx, type);
+        if (ret < 0) return ret;
+        if (!hw_getDeviceContext()) return AVERROR(EINVAL);
+
+        if (share) {
+            auto* shared = av_buffer_ref(hw_device_ctx);
+            if (!shared) return AVERROR(ENOMEM);
+            sharedHardwareDevice[type] = shared;
+        }
+        return 0;
     }
-    
+
     inline int hw_initDecoderDeviceContext(AVCodecContext* pCodecContext, const AVHWDeviceType type) {
-        int err = 0;
-        if ((err = hw_updateDeviceContext(type)) < 0) {
-            return err;
-        }
+        const int ret = hw_updateDeviceContext(type);
+        if (ret < 0) return ret;
 
-		pCodecContext->hw_device_ctx = av_buffer_ref(hw_device_ctx);
-
-		return 0;
+        pCodecContext->hw_device_ctx = av_buffer_ref(hw_device_ctx);
+        if (!pCodecContext->hw_device_ctx) return AVERROR(ENOMEM);
+        return decoderDevice().ConfigureDecoder(pCodecContext);
 	}
 #endif
 
-	inline void init_swrContext(const AVChannelLayout* in_ch_layout, const AVSampleFormat in_sample_fmt, const int in_sample_rate) {
+    inline int init_swrContext(const AVChannelLayout* in_ch_layout, const AVSampleFormat in_sample_fmt, const int in_sample_rate) {
 		const auto ret = swr_alloc_set_opts2(&swrContext,
 			&targetChannelLayout, TARGET_SAMPLE_FORMAT, TARGET_SAMPLE_RATE,
 			in_ch_layout, in_sample_fmt, in_sample_rate,
 			0, nullptr);
 
-		if (ret != 0 || !swrContext || swr_init(swrContext) < 0) {
-			throw FFMpegException(FFMpegException_InitFailed);
-		}
-
-		bUpdateSwr = false;
+        if (ret < 0) return ret;
+        if (!swrContext) return AVERROR(ENOMEM);
+        if (const int result = swr_init(swrContext); result < 0) {
+            swr_free(&swrContext);
+            return result;
+        }
+        bUpdateSwr = false;
+        return 0;
 	}
 
 #ifdef AUDIO_TEMPO
-	// https://ffmpeg.org/doxygen/7.0/decode_filter_audio_8c-example.html
-	inline int init_audioFilters(const AVFormatContext* fmt_ctx, AVCodecContext* dec_ctx,
-		AVFilterGraph*& filter_graph, const char* filters_descr) {		
-		if (this->bNoAudio) {
-			return -1;
-		}
+    // Build under audioLock. Keep the live graph until configuration and seek succeed.
+    struct PendingAudioFilters {
+        AVFilterGraph* graph = nullptr;
+        AVFilterContext* source = nullptr;
+        AVFilterContext* sink = nullptr;
+        AVFilterInOut* inputs = nullptr;
+        AVFilterInOut* outputs = nullptr;
 
-		this->bAudioCallbackPause = true;
-		this->audioQueue.pause();
+        PendingAudioFilters() = default;
+        PendingAudioFilters(const PendingAudioFilters&) = delete;
+        PendingAudioFilters& operator=(const PendingAudioFilters&) = delete;
+        ~PendingAudioFilters() {
+            avfilter_inout_free(&inputs);
+            avfilter_inout_free(&outputs);
+            avfilter_graph_free(&graph);
+        }
+    };
 
-		SDL_AtomicLock(&audioLock);
-		
-		int ret;
-				
-		// release
-		avfilter_graph_free(&filter_graph);
+    int prepareAudioFilters(PendingAudioFilters& next, float tempo) try {
+        // Repair gaps before atempo builds a continuous sample timeline.
+        // Leave the initial offset to audio_fillData, including after a seek.
+        std::string filters = "aresample=async=1:min_hard_comp=0.001";
+        while (tempo > 2.0f) {
+            filters += ",atempo=2.0";
+            tempo /= 2;
+        }
+        while (tempo < 0.5f) {
+            filters += ",atempo=0.5";
+            tempo *= 2;
+        }
+        // Even at unity atempo can overlap the edges of a silent interval.
+        if (tempo != 1.0f) filters += std::format(",atempo={}", tempo);
+        if (strlen(filters_descr) != 0) filters += std::format(",{}", filters_descr);
 
-		// re-alloc
-		AVFilterInOut* inputs = avfilter_inout_alloc();
-		AVFilterInOut* outputs = avfilter_inout_alloc();
+        const auto* src = avfilter_get_by_name("abuffer");
+        const auto* sink = avfilter_get_by_name("abuffersink");
+        if (!src || !sink) return AVERROR_FILTER_NOT_FOUND;
 
-		try {
-			filter_graph = avfilter_graph_alloc();
-			if (!outputs || !inputs || !filter_graph) {
-				throw FFMpegException(FFMpegException_FilterInitFailed);
-			}
+        auto& layout = pACodecContext->ch_layout;
+        if (layout.order == AV_CHANNEL_ORDER_UNSPEC)
+            av_channel_layout_default(&layout, layout.nb_channels);
+        char description[128]{};
+        int ret = av_channel_layout_describe(&layout, description, sizeof(description));
+        if (ret < 0) return ret;
+        if (ret >= static_cast<int>(sizeof(description))) return AVERROR(ENOSPC);
+        const auto* format = av_get_sample_fmt_name(pACodecContext->sample_fmt);
+        if (!format) return AVERROR(EINVAL);
+        const auto base = pAudioStream->time_base;
+        const auto args = std::format("time_base={}/{}:sample_rate={}:sample_fmt={}:channel_layout={}",
+            base.num, base.den, pACodecContext->sample_rate, format, description);
 
-			/* buffer audio source: the decoded frames from the decoder will be inserted here. */
-			if(dec_ctx->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) {
-				av_channel_layout_default(&dec_ctx->ch_layout, dec_ctx->ch_layout.nb_channels);
-			}
+        next.graph = avfilter_graph_alloc();
+        next.inputs = avfilter_inout_alloc();
+        next.outputs = avfilter_inout_alloc();
+        if (!next.graph || !next.inputs || !next.outputs) return AVERROR(ENOMEM);
+        ret = avfilter_graph_create_filter(&next.source, src, "in", args.c_str(), nullptr, next.graph);
+        if (ret < 0) return ret;
+        ret = avfilter_graph_create_filter(&next.sink, sink, "out", nullptr, nullptr, next.graph);
+        if (ret < 0) return ret;
 
-			std::string chLayout;
-			chLayout.resize(128, '\0');
+        next.outputs->name = av_strdup("in");
+        next.outputs->filter_ctx = next.source;
+        next.inputs->name = av_strdup("out");
+        next.inputs->filter_ctx = next.sink;
+        if (!next.outputs->name || !next.inputs->name) return AVERROR(ENOMEM);
+        ret = avfilter_graph_parse_ptr(next.graph, filters.c_str(), &next.inputs, &next.outputs, nullptr);
+        if (ret < 0) return ret;
+        return avfilter_graph_config(next.graph, nullptr);
+    } catch (const std::bad_alloc&) {
+        return AVERROR(ENOMEM);
+    }
 
-			av_channel_layout_describe(&dec_ctx->ch_layout, chLayout.data(), chLayout.size());
-
-			// match source
-			AVRational time_base = fmt_ctx->streams[audio_stream_index]->time_base;
-
-			const auto filterArgs = std::format("time_base={}/{}:sample_rate={}:sample_fmt={}:channel_layout={}"
-				, time_base.num, time_base.den, dec_ctx->sample_rate,
-				av_get_sample_fmt_name(dec_ctx->sample_fmt), chLayout);
-
-			// create
-			const AVFilter* abuffersrc = avfilter_get_by_name("abuffer");
-
-			ret = avfilter_graph_create_filter(&buffersrc_ctx, abuffersrc, "in",
-				filterArgs.c_str(), nullptr, filter_graph);
-			if (ret < 0) {
-				//av_log(NULL, AV_LOG_ERROR, "Cannot create audio buffer source\n");
-				throw FFMpegException(FFMpegException_FilterInitFailed);
-			}
-
-			/* buffer audio sink: to terminate the filter chain. */
-			const AVFilter* abuffersink = avfilter_get_by_name("abuffersink");
-
-			ret = avfilter_graph_create_filter(&buffersink_ctx, abuffersink, "out",
-				nullptr, nullptr, filter_graph);
-			if (ret < 0) {
-				//av_log(NULL, AV_LOG_ERROR, "Cannot create audio buffer sink\n");
-				throw FFMpegException(FFMpegException_FilterInitFailed);
-			}
-
-			//ret = av_opt_set_int_list(buffersink_ctx, "sample_fmts", out_sample_fmts, -1,
-			//	AV_OPT_SEARCH_CHILDREN);
-			//if (ret < 0) {
-			//	//av_log(NULL, AV_LOG_ERROR, "Cannot set output sample format\n");
-			//	throw FFMpegException_FilterInitFailed;
-			//}
-
-			//ret = av_opt_set(buffersink_ctx, "ch_layouts", "mono",
-			//	AV_OPT_SEARCH_CHILDREN);
-			//if (ret < 0) {
-			//	//av_log(NULL, AV_LOG_ERROR, "Cannot set output channel layout\n");
-			//	throw FFMpegException_FilterInitFailed;
-			//}
-
-			//ret = av_opt_set_int_list(buffersink_ctx, "sample_rates", out_sample_rates, -1,
-			//	AV_OPT_SEARCH_CHILDREN);
-			//if (ret < 0) {
-			//	//av_log(NULL, AV_LOG_ERROR, "Cannot set output sample rate\n");
-			//	throw FFMpegException_FilterInitFailed;
-			//}
-
-			/*
-			 * Set the endpoints for the filter graph. The filter_graph will
-			 * be linked to the graph described by filters_descr.
-			 */
-
-			 /*
-			  * The buffer source output must be connected to the input pad of
-			  * the first filter described by filters_descr; since the first
-			  * filter input label is not specified, it is set to "in" by
-			  * default.
-			  */
-			outputs->name = av_strdup("in");
-			outputs->filter_ctx = buffersrc_ctx;
-			outputs->pad_idx = 0;
-			outputs->next = nullptr;
-
-			/*
-			 * The buffer sink input must be connected to the output pad of
-			 * the last filter described by filters_descr; since the last
-			 * filter output label is not specified, it is set to "out" by
-			 * default.
-			 */
-			inputs->name = av_strdup("out");
-			inputs->filter_ctx = buffersink_ctx;
-			inputs->pad_idx = 0;
-			inputs->next = nullptr;
-
-			if ((ret = avfilter_graph_parse_ptr(filter_graph, filters_descr,
-				&inputs, &outputs, nullptr)) < 0) {
-				throw FFMpegException(FFMpegException_FilterInitFailed);
-			}
-			
-			if ((ret = avfilter_graph_config(filter_graph, nullptr)) < 0) {
-				throw FFMpegException(FFMpegException_FilterInitFailed);
-			}
-
-			memset(audio_buf, 0, AUDIO_BUFFER_SIZE);
-			bUpdateSwr = true;
-
-			/* Print summary of the sink buffer
-			 * Note: args buffer is reused to store channel layout string */
-
-			//const AVFilterLink* outlink = buffersink_ctx->inputs[0];
-			//av_get_channel_layout_string(args, sizeof(args), -1, outlink->channel_layout);
-			//av_log(NULL, AV_LOG_INFO, "Output: srate:%dHz fmt:%s chlayout:%s\n",
-			//	(int)outlink->sample_rate,
-			//	(char*)av_x_if_null(av_get_sample_fmt_name((AVSampleFormat)outlink->format), "?"),
-			//	args);
-		}
-		// init failed
-		catch (FFMpegException& e) {
-			ret = e._flag;
-		}
-
-		avfilter_inout_free(&inputs);
-		avfilter_inout_free(&outputs);
-
-		SDL_AtomicUnlock(&audioLock);
-		
-		this->audioQueue.restore();
-		this->bAudioCallbackPause = false;
-
-		return ret;
-	}
+    void installAudioFilters(PendingAudioFilters& next) {
+        std::swap(filter_graph, next.graph);
+        buffersrc_ctx = next.source;
+        buffersink_ctx = next.sink;
+        bUpdateSwr = true;
+        audioState.filterRebuilt();
+        audio_buf_size = audio_buf_index = 0;
+        swr_free(&swrContext);
+    }
 #endif //  AUDIO_TEMPO
 
-	// probe video format
-	static inline const AVInputFormat* init_probe(BYTE* pBuffer, const size_t bfSz, const LPCSTR pFileName = "") {
-		AVProbeData probeData = { };
-		probeData.buf = pBuffer;
-		probeData.buf_size = static_cast<int>((std::min)(static_cast<size_t>(MEM_BUFFER_SIZE), bfSz));
-		probeData.filename = pFileName;
+    int openFormatInput(AVFormatContext** format, const char* url, const AVInputFormat* fmt) const {
+        if (options.demuxerOptions.empty()) return avformat_open_input(format, url, fmt, nullptr);
 
-		// Determine the input-format:
-		while (true) {
-			const auto iformat = av_probe_input_format(&probeData, 1);
+        AVDictionary* settings = nullptr;
+        for (const auto& [key, value] : options.demuxerOptions) {
+            const int result = av_dict_set(&settings, key.c_str(), value.c_str(), 0);
+            if (result < 0) {
+                av_dict_free(&settings);
+                // Match avformat_open_input's ownership contract on failure.
+                avformat_free_context(*format);
+                *format = nullptr;
+                return result;
+            }
+        }
+        const int result = avformat_open_input(format, url, fmt, &settings);
+        av_dict_free(&settings); // Unconsumed options belong to the caller.
+        return result;
+    }
 
-			if (iformat != nullptr) {
-				return iformat;
-			}
-
-			if (static_cast<size_t>(probeData.buf_size + 1) > bfSz) {
-				return nullptr;
-			}
-
-			probeData.buf_size = static_cast<int>((std::min)(static_cast<size_t>(2 * probeData.buf_size), bfSz));
-		}
-	}
-
-	// from file
-	static inline bool init_formatContext(AVFormatContext** ppFormatContext, const std::wstring& filePath,
-		const AVInputFormat* fmt = nullptr) {
-		return init_formatContext(ppFormatContext, to_byte_string(filePath, CP_UTF8).c_str(), fmt);
-	}
-	// from file
-	static inline bool init_formatContext(AVFormatContext** ppFormatContext, const char* pFilePath,
+    // from file
+    inline int init_formatContext(AVFormatContext** ppFormatContext, const char* pFilePath,
 		const AVInputFormat* fmt = nullptr) {
 		*ppFormatContext = avformat_alloc_context();
-		if (!*ppFormatContext) { return false; }
-		
-		//auto iformat = init_probe(nullptr, 0, pFilePath);
+        if (!*ppFormatContext) return AVERROR(ENOMEM);
 
-		// convert to UTF-8 to avoid crash in some versions
-		if (avformat_open_input(ppFormatContext, pFilePath, fmt, nullptr) != 0) {
-			return false;
-		}
+        (*ppFormatContext)->interrupt_callback = { [](void* opaque) -> int {
+            return static_cast<FFMpeg*>(opaque)->interruptVideo.load();
+        }, this };
 
-		return true;
+        return openFormatInput(ppFormatContext, pFilePath, fmt);
 	}
 
-	// from memory
-	static inline bool init_formatContext(AVFormatContext** ppFormatContext, AVIOContext** ppAvioContext,
-		MemBuf** ppBuf, unsigned char* pBuffer, const size_t bfSz,
-		const AVInputFormat* fmt = nullptr) {
-		if (pBuffer == nullptr) { return false; }
+    int init_formatContext(AVFormatContext** format, ofe::avio::Context& owner,
+        const AVInputFormat* fmt = nullptr) {
+        auto io = ofe::avio::Context{nullptr, nullptr};
+        const auto result = ofe::avio::open(options.createInput, io);
+        if (result < 0) return result;
 
-		(*ppBuf) = new MemBuf(pBuffer, static_cast<int>(bfSz));
+        *format = avformat_alloc_context();
+        if (!*format) return AVERROR(ENOMEM);
 
-		*ppAvioContext = avio_alloc_context((*ppBuf)->get(), (*ppBuf)->getSize(), 0, (*ppBuf),
-			[] (void* opaque, uint8_t* buf, const int buf_size) {
-				const auto pMemBuf = static_cast<MemBuf*>(opaque);
-				return pMemBuf->read(buf, buf_size);
-			},
-			nullptr,
-			[] (void* opaque, const int64_t offset, const int whence) {
-				const auto pMemBuf = static_cast<MemBuf*>(opaque);
-				return pMemBuf->seek(offset, whence);
-			});
+        (*format)->pb = io.get();
+        (*format)->flags |= AVFMT_FLAG_CUSTOM_IO;
 
-		if (!*ppAvioContext) { return false; }
+        // With no format hint avformat probes through the custom IO.
+        const auto status = openFormatInput(format, nullptr, fmt);
+        if (status >= 0) owner = std::move(io);
 
-		*ppFormatContext = avformat_alloc_context();
-		if (!*ppFormatContext) { return false; }
+        return status;
+    }
 
-		if (!fmt) { fmt = init_probe(pBuffer, bfSz); }
-		if (!fmt) { return false; }
+    // FFmpeg may register a hardware-only decoder before a software decoder.
+    static const AVCodec* findSoftwareDecoder(AVCodecID id) {
+        const auto* preferred = avcodec_find_decoder(id);
+        if (!preferred || !(preferred->capabilities & AV_CODEC_CAP_HARDWARE)) return preferred;
 
-		// might crash in avformat_open_input due to access violation if not set
-		// https://www.codeproject.com/Tips/489450/Creating-Custom-FFmpeg-IO-Context
-		(*ppFormatContext)->iformat = fmt;
-		(*ppFormatContext)->pb = *ppAvioContext;
-		(*ppFormatContext)->flags |= AVFMT_FLAG_CUSTOM_IO;
-
-		if (avformat_open_input(ppFormatContext, nullptr, nullptr, nullptr) < 0) {
-			return false;
-		}
-
-		return true;
-	}
+        void* it = nullptr;
+        while (const auto* codec = av_codec_iterate(&it)) {
+            if (codec->id != id || !av_codec_is_decoder(codec)) continue;
+            if (codec->capabilities & (AV_CODEC_CAP_HARDWARE | AV_CODEC_CAP_EXPERIMENTAL)) continue;
+            return codec;
+        }
+        return nullptr;
+    }
 
 	// init the given AVCodecContext by pVCodec, which must be valid before calling this
     inline int init_videoCodecContext(AVCodecContext** ppVCodecContext, AVCodecCtxOpaque* pOpaque = nullptr) {
 		*ppVCodecContext = avcodec_alloc_context3(pVCodec);
-		if (!*ppVCodecContext) {
-			return FFMpegException_InitFailed;
-		}
-
-		if (avcodec_parameters_to_context(*ppVCodecContext, pVCodecParameters) < 0) {
-			return FFMpegException_InitFailed;
-		}
+        if (!*ppVCodecContext) return AVERROR(ENOMEM);
+        if (const int ret = avcodec_parameters_to_context(*ppVCodecContext, pVCodecParameters); ret < 0)
+            return ret;
 
         (*ppVCodecContext)->opaque = pOpaque;
         (*ppVCodecContext)->thread_count = options.threadCount;
@@ -839,61 +875,54 @@ private:
 				return AV_PIX_FMT_NONE;
 				};
 
-			if (hw_initDecoderDeviceContext((*ppVCodecContext), hw_type) < 0) {
-				//throw FFMpegException_HWInitFailed;
-				bHWDecode = false;
-			}
+            if (const int ret = hw_initDecoderDeviceContext(*ppVCodecContext, hw_type); ret < 0)
+                return ret;
 		}
 #endif
 
-		if (avcodec_open2(*ppVCodecContext, pVCodec, nullptr) < 0) {
-			return FFMpegException_InitFailed;
-		}
-
-		if ((*ppVCodecContext)->pix_fmt == AV_PIX_FMT_NONE) {
-			return FFMpegException_InitFailed;
-		}
-
-		return 0;
+        return avcodec_open2(*ppVCodecContext, pVCodec, nullptr);
 	}
+
+    inline int init_streamInfo() {
+        pFormatContext->probesize = PROBE_SIZE;
+
+        const int ret = avformat_find_stream_info(pFormatContext, nullptr);
+        if (ret < 0) return ret;
+
+        timelineOriginSeconds = pFormatContext->start_time == AV_NOPTS_VALUE ? 0.0
+            : pFormatContext->start_time / static_cast<double>(AV_TIME_BASE);
+
+        video_stream_index = av_find_best_stream(pFormatContext, AVMEDIA_TYPE_VIDEO, -1, -1, &pVCodec, 0);
+        return video_stream_index < 0 ? video_stream_index : 0;
+    }
 
 	// init FFMpeg
 	inline int init_general() {
 #pragma region FFMpegInit
-		// find stream
-		pFormatContext->probesize = PROBE_SIZE;
-
-		if (avformat_find_stream_info(pFormatContext, nullptr) < 0) {
-			return FFMpegException_InitFailed;
-		}
-
 		//---------------------
 		// Video
 		//---------------------
 
 		// init video codec
-		video_stream_index = av_find_best_stream(pFormatContext, AVMEDIA_TYPE_VIDEO, -1, -1, &pVCodec, 0);
-		
-		if (video_stream_index < 0) {
-			return FFMpegException_InitFailed;
-		}
-
 		pVideoStream = pFormatContext->streams[video_stream_index];
 		pVCodecParameters = pVideoStream->codecpar;
 		
-		if(options.VideoCodecValid()) {
-			pVCodec = options.pVideoCodec;
-		}
+        const bool overrideCodec = options.VideoCodecValid();
+        if (overrideCodec) pVCodec = options.pVideoCodec;
+        const AVCodec* const originalCodec = pVCodec;
 
 #ifdef HW_DECODE
         hw_type = static_cast<AVHWDeviceType>(options.flag & FFMpegFlag_HWDeviceMask);
 		bHWDecode = hw_type != AV_HWDEVICE_TYPE_NONE;
 
         if (bHWDecode) {
-            // update pixel format
+            if (!overrideCodec) pVCodec = decoderDevice().SelectDecoder(pVCodec, hw_type);
+            if (!pVCodec) return AVERROR_DECODER_NOT_FOUND;
             hw_pix_fmt = hw_getPixelFormat(pVCodec, hw_type);
 
             if (hw_pix_fmt == AV_PIX_FMT_NONE) {
+                // A different device cannot reuse the previous platform's decoder.
+                pVCodec = originalCodec;
                 // enum types to get a valid device
                 const auto hw_types = hw_getDeviceType();
 
@@ -925,11 +954,29 @@ private:
         }
 #endif
 
-        if (init_videoCodecContext(&pVCodecContext, &VCodecCtxQpaque) != 0) {
-            return FFMpegException_InitFailed;
+        if (!bHWDecode && !overrideCodec && (pVCodec->capabilities & AV_CODEC_CAP_HARDWARE)) {
+            pVCodec = findSoftwareDecoder(pVCodecParameters->codec_id);
+            if (!pVCodec) return AVERROR_DECODER_NOT_FOUND;
         }
 
-        // will create default adapter if not support or in software mode
+        if (const int ret = init_videoCodecContext(&pVCodecContext, &VCodecCtxQpaque); ret < 0) {
+            if (!bHWDecode) return ret;
+            avcodec_free_context(&pVCodecContext);
+            av_buffer_unref(&hw_device_ctx);
+            bHWDecode = bCopyToTexture = false;
+            hw_type = AV_HWDEVICE_TYPE_NONE;
+            hw_pix_fmt = VCodecCtxQpaque.hw_pix_fmt = AV_PIX_FMT_NONE;
+            // Keep an explicit software decoder. Never retry a hardware-only codec as software.
+            pVCodec = originalCodec;
+            if (pVCodec->capabilities & AV_CODEC_CAP_HARDWARE) {
+                pVCodec = findSoftwareDecoder(pVCodecParameters->codec_id);
+                if (!pVCodec) return AVERROR_DECODER_NOT_FOUND;
+            }
+
+            if (const int retry = init_videoCodecContext(&pVCodecContext, &VCodecCtxQpaque); retry < 0)
+                return retry;
+        }
+
         pAdapter = FFMpegAdapterFactory(hw_type, hw_getDeviceContext());
         VCodecCtxQpaque.hTextureCtx = pAdapter->AllocContext();
 
@@ -947,7 +994,6 @@ private:
 		}
 
 		if (audio_stream_index < 0) {
-			//throw FFMpegException_InitFailed;
 			bNoAudio = true;
 		}
 
@@ -960,49 +1006,43 @@ private:
 			}
 
 			pACodecContext = avcodec_alloc_context3(pACodec);
-			if (!pACodecContext) {
-				return FFMpegException_InitFailed;
-			}
-
-			if (avcodec_parameters_to_context(pACodecContext, pACodecParameters) < 0) {
-				return FFMpegException_InitFailed;
-			}
-
-			if (avcodec_open2(pACodecContext, pACodec, nullptr) < 0) {
-				return FFMpegException_InitFailed;
-			}
+            if (!pACodecContext) return AVERROR(ENOMEM);
+            if (const int ret = avcodec_parameters_to_context(pACodecContext, pACodecParameters); ret < 0)
+                return ret;
+            if (const int ret = avcodec_open2(pACodecContext, pACodec, nullptr); ret < 0)
+                return ret;
 		}		
 
 		// init others
 		pVFrame = av_frame_alloc();
-		if (!pVFrame) { return FFMpegException_InitFailed; }
+		if (!pVFrame) { return AVERROR(ENOMEM); }
 
 		pAFrame = av_frame_alloc();
-		if (!pAFrame) { return FFMpegException_InitFailed; }
+		if (!pAFrame) { return AVERROR(ENOMEM); }
 
 		pVLastFrame = av_frame_alloc();
-		if (!pVLastFrame) { return FFMpegException_InitFailed; }
+		if (!pVLastFrame) { return AVERROR(ENOMEM); }
 
 #ifdef AUDIO_TEMPO
 		pAFilterFrame = av_frame_alloc();
-		if (!pAFilterFrame) { return FFMpegException_InitFailed; }
+		if (!pAFilterFrame) { return AVERROR(ENOMEM); }
 #endif //  AUDIO_TEMPO
 
 #ifdef HW_DECODE
 		if (bHWDecode) {
 			pSWFrame = av_frame_alloc();
-			if (!pSWFrame) { return FFMpegException_InitFailed; }
+			if (!pSWFrame) { return AVERROR(ENOMEM); }
 		}
 #endif // HW_DECODE
 
 		pPacket = av_packet_alloc();
-		if (!pPacket) { return FFMpegException_InitFailed; }
+		if (!pPacket) { return AVERROR(ENOMEM); }
 
 		pVPacket = av_packet_alloc();
-		if (!pVPacket) { return FFMpegException_InitFailed; }
+		if (!pVPacket) { return AVERROR(ENOMEM); }
 
 		pAPacket = av_packet_alloc();
-		if (!pAPacket) { return FFMpegException_InitFailed; }
+		if (!pAPacket) { return AVERROR(ENOMEM); }
 
 		// https://www.appsloveworld.com/cplus/100/107/finding-duration-number-of-frames-of-webm-using-ffmpeg-libavformat
 		if (pVideoStream->duration != AV_NOPTS_VALUE) {
@@ -1025,7 +1065,7 @@ private:
 						: static_cast<int64_t>(round(totalTime * 1000));
 
         frameCount = pVideoStream->nb_frames;
-        if (frameCount == 0
+        if (frameCount == 0 && totalDuration != INT64_MAX
             && pVideoStream->avg_frame_rate.num != 0 && pVideoStream->avg_frame_rate.den != 0) {
             frameCount = static_cast<int64_t>(totalTime * av_q2d(pVideoStream->avg_frame_rate));
         }
@@ -1033,12 +1073,9 @@ private:
 
 #pragma region AudioInit	
 		if (!bNoAudio) {
-			// init SDL audio
-			audio_buf = new uint8_t [AUDIO_BUFFER_SIZE];
-			memset(audio_buf, 0, AUDIO_BUFFER_SIZE);
+			audio_buf.resize(AUDIO_BUFFER_SIZE);
 
-			set_audioTempo(ATEMPO_DEFAULT);
-			av_channel_layout_default(&targetChannelLayout, TARGET_CHANNEL_NUMBER);
+            av_channel_layout_default(&targetChannelLayout, TARGET_CHANNEL_NUMBER);
 		}
 #pragma endregion
 
@@ -1049,54 +1086,26 @@ private:
 	// Seek
 	// ------------------------------------
 
-	inline int64_t get_protectedTimeInSecond(const int64_t ms) const {		
-		const auto protectedTimeInMs = Range(ms, static_cast<int64_t>(0), totalTimeInMs);
-		const auto protectedTimeInSecond = protectedTimeInMs / 1000;
+    inline int64_t get_protectedTimeStamp(const int64_t ms, const int flags = SeekFlags) const {
+        if (SeekFlagBits(flags) & AVSEEK_FLAG_BYTE) return ms;
 
-		return protectedTimeInSecond;
-	}
+        // Both playback and preview use the original timeline, including for legacy FRAME seeks.
+        const auto position = Range(ms, static_cast<int64_t>(0), totalTimeInMs);
+        const auto offset = av_rescale_q(position, AVRational{1, 1000}, time_base_q);
+        const auto origin = pFormatContext->start_time == AV_NOPTS_VALUE ? 0 : pFormatContext->start_time;
+        if (offset < 0 || origin > INT64_MAX - offset) return AV_NOPTS_VALUE;
 
-	inline int64_t get_protectedTimeStamp(const int64_t ms, const int flags = SeekFlags) const {
-		// seek by byte, do nothing
-		// If flags contain AVSEEK_FLAG_BYTE, then all timestamps are in bytes and are the file position
-		// (this may not be supported by all demuxers).
-		if ((flags & AVSEEK_FLAG_BYTE) == AVSEEK_FLAG_BYTE) {
-			return ms;
-		}
-
-		// seek by frame, do conversion
-		// If flags contain AVSEEK_FLAG_FRAME, then all timestamps are in frames in the stream with stream_index
-		// (this may not be supported by all demuxers).
-		if ((flags & AVSEEK_FLAG_FRAME) == AVSEEK_FLAG_FRAME) {
-			const auto protectedTimeStamp = static_cast<double>(get_protectedTimeInSecond(ms)) / av_q2d(pVideoStream->time_base);
-
-			return static_cast<int64_t>(protectedTimeStamp);
-		}
-
-		// default
-		// all timestamps are in units of the stream selected by stream_index or if stream_index is -1, in AV_TIME_BASE units
-		// av_rescale_q(int64_t(ms * 1000.0), time_base_q, pFormatContext->streams[stream_index]->time_base);
-		const auto protectedTimeStamp = static_cast<double>(get_protectedTimeInSecond(ms)) / av_q2d(pVideoStream->time_base);
-
-		return static_cast<int64_t>(protectedTimeStamp);
-	}
+        return av_rescale_q_rnd(origin + offset, time_base_q, pVideoStream->time_base, AV_ROUND_ZERO);
+    }
 
 	inline int seekFrame(AVFormatContext* pFormatContext, const int stream_index, const int64_t ms = 0, const int flags = SeekFlags) const {
-		// input second
-		const auto seek_target = get_protectedTimeStamp(ms, flags);
-
-		int response = flags >= 0
-			? av_seek_frame(pFormatContext, stream_index,
-				seek_target,
-				flags)
-			: avformat_seek_file(pFormatContext, stream_index,
-				seek_target, seek_target, seek_target,
-				-1 * flags);
-
-		// https://stackoverflow.com/questions/45526098/repeating-ffmpeg-stream-libavcodec-libavformat
-		// avio_seek(pFormatContext->pb, 0, SEEK_SET);
-
-		return response;
+        if (!ValidSeekFlags(flags)) return AVERROR(EINVAL);
+        const int nativeFlags = static_cast<int>(SeekFlagBits(flags) & ~SeekFlag_CustomMask);
+        const auto target = get_protectedTimeStamp(ms, nativeFlags);
+        if (target == AV_NOPTS_VALUE && !(nativeFlags & AVSEEK_FLAG_BYTE)) return AVERROR(ERANGE);
+        if (flags < 0)
+            return avformat_seek_file(pFormatContext, stream_index, target, target, target, nativeFlags);
+        return av_seek_frame(pFormatContext, stream_index, target, nativeFlags);
 	}
 
 	// forward to next valid frame
@@ -1112,9 +1121,11 @@ private:
 			AVFrame* pFrame = nullptr;
 			AVFrame* pLastFrame = nullptr;
 
-			TempFrame() {
-				pPacket = av_packet_alloc();
-				if (!pPacket) { return; }
+			explicit TempFrame(bool preview) {
+				if (preview) {
+					pPacket = av_packet_alloc();
+					if (!pPacket) { return; }
+				}
 
 				pFrame = av_frame_alloc();
 				if (!pFrame) { return; }
@@ -1132,74 +1143,45 @@ private:
 			}
 		};
 
-		const TempFrame frames;
-		if (!frames.bValid) { return -1; }
+        // Preview decoding uses scratch clocks. Never roll back live playback on return.
+        FrameSeek seek{ pFormatContext == pSeekFormatContext };
+        const TempFrame frames{ seek.preview };
+        if (!frames.bValid) return AVERROR(ENOMEM);
 
-		this->bSeeking = true;
-		this->seekingTargetPts = targetPts;
+        const auto holdSeek = HoldHelper{ &frameSeek };
+        frameSeek = &seek;
+        const auto& clock = frameSeek->preview ? frameSeek->clock : videoClock;
 
-		//how many packet processed
-		//int count = 0;
-
-		int response = 0;
-
-		while (av_read_frame(pFormatContext, frames.pPacket) >= 0) {
-			// if it's the video stream
-			if (frames.pPacket->stream_index == video_stream_index) {
-				// decode
-				response = avcodec_send_packet(pCodecContext, frames.pPacket);
-
-				if (response < 0 && response != AVERROR(EAGAIN) && response != AVERROR_EOF) {
-#ifdef _DEBUG
-					auto err = getErrorStr(response);
-#endif // _DEBUG
-					av_packet_unref(frames.pPacket);
-
-					break;
-				}
-
-				response = decode_vpacket(pCodecContext, frames.pPacket, frames.pFrame, frames.pLastFrame);
-
-				// wait until receive enough packets
-                if (response == AVERROR(EAGAIN)) { continue; }
-				if (response < 0) { break; }
-
-				// goto target
-				if (!bAccurateSeek) { break; }
-                if (videoClock > targetPts || NearlyEqualDBL(videoClock, targetPts)) { break; }
-
-				//count++;
-			}
-#ifdef UPDATE_AUDIOCLOCK_WHEN_SEEKING
-            // if it's the audio stream
-            if (frames.pPacket->stream_index == audio_stream_index) {
-#ifdef DECODE_AUDIO_WHEN_SEEKING
-                // main codec
-                if (pCodecContext != pVCodecContext) { continue; }
-
-                response = decode_apacket(pCodecContext, frames.pPacket, frames.pFrame, nullptr);
-
-                // wait until receive enough packets
-                if (response == AVERROR(EAGAIN)) { continue; }
-                if (response < 0) { break; }
-#else
-                // do not decode packet, just update audio clock
-                if (frames.pPacket != nullptr && frames.pPacket->pts != AV_NOPTS_VALUE) {
-                    seekingAudioClock = av_q2d(pAudioStream->time_base) * static_cast<double>(frames.pPacket->pts);
-                }
-#endif
+        int response = 0;
+        // A main seek can finish with a rejected packet or delayed frames still pending.
+        // Keep that input with the playback decoder. Independent previews use local storage.
+        Input previewInput = Input::read;
+        auto& input = seek.preview ? previewInput : videoInput;
+        auto* packet = seek.preview ? frames.pPacket : pVPacket;
+        for (;;) {
+            if (input == Input::read) {
+                response = av_read_frame(pFormatContext, packet);
+                if (response == AVERROR_EOF) {
+                    if (!seek.preview) finishInput();
+                    input = Input::flush;
+                } else if (response < 0) return response;
             }
-#endif
 
-			av_packet_unref(frames.pPacket);
+            if (input != Input::read || packet->stream_index == video_stream_index) {
+                response = decode_packet(input, pCodecContext, packet, frames.pFrame,
+                    frames.pLastFrame, &FFMpeg::decode_vpacket);
+                if (response == AVERROR(EAGAIN) && input == Input::read) continue;
+                if (response < 0) return response;
+                // Match queued opening: the next frame owns the end boundary.
+                if (bAccurateSeek && (clock < targetPts || NearlyEqualDBL(clock, targetPts))) continue;
+                break;
+            }
+
+            av_packet_unref(packet);
 		}
 
-		this->bSeeking = false;
-        convert_frame(pCodecContext, frames.pLastFrame, callBack);
-
-		av_packet_unref(frames.pPacket);
-
-		return response;
+        frameSeek = nullptr; // Callbacks can seek or decode another frame.
+        return convert_frame(pCodecContext, frames.pLastFrame, callBack);
 	}
 
 	// ------------------------------------
@@ -1211,7 +1193,8 @@ private:
 			int response = decode();
 
 			if (response == QUEUE_WAITING) {
-				fill_queueonce();
+				const int read = fill_queueonce();
+				if (read < 0 && read != AVERROR_EOF) return read;
 				continue;
 			}
 
@@ -1223,17 +1206,17 @@ private:
 		} while (true);
 	}
 
+    void finishInput() {
+        bReadFinish = true;
+        videoQueue.finish();
+        audioQueue.finish();
+    }
+
 	inline int fill_queueonce() {
-		SpinLockHelper lockHelper(&queueLock);
+		std::lock_guard lockHelper(queueLock);
 		const auto response = av_read_frame(pFormatContext, pPacket);
 
-		bReadFinish = (response == AVERROR_EOF);
-
-		const bool bStop = videoQueue.readFinish() && audioQueue.readFinish();
-		if (bReadFinish && !bStop) {
-			videoQueue.stopBlock();
-			audioQueue.stopBlock();
-		}
+        if (response == AVERROR_EOF) finishInput();
 
 		if (response < 0) {
 			av_packet_unref(pPacket);
@@ -1288,84 +1271,83 @@ private:
 
     // convert hardware frame to bitmap frame, aka copy data from GPU to CPU
     // callback is not called here, should call convert_bitmapFrame later for display
-    inline void convert_hardwareFrame(AVCodecContext* pCodecContext, 
-        AVFrame* pFrame, const FrameDataCallBack& callBack) {
+    inline int convert_hardwareFrame(AVFrame* pFrame) {
+        if (pFrame->format != hw_pix_fmt) return 0;
+
         av_frame_unref(pSWFrame);
+        const int ret = av_hwframe_transfer_data(pSWFrame, pFrame, 0);
+        if (ret < 0) return ret;
 
-        if (pFrame->format == hw_pix_fmt) {
-            /* retrieve data from GPU to CPU */
-            if (av_hwframe_transfer_data(pSWFrame, pFrame, 0) < 0) {
-                //fprintf(stderr, "Error transferring the data to system memory\n");
-                throw FFMpegException(FFMpegException_HWDecodeFailed);
-            }
-
-            av_frame_unref(pFrame);
-            av_frame_move_ref(pFrame, pSWFrame);
-        }
-    }
-    
-    // convert bitmap frame pixel format to PIXEL_FORMAT
-    inline void convert_bitmapFrame(AVCodecContext* pCodecContext, 
-        AVFrame* pFrame, const FrameDataCallBack& callBack) {
-        // Convert data to Bitmap data
-        // https://zhuanlan.zhihu.com/p/53305541
-
-        // allocate buffer
-        if (p_global_bgr_buffer == nullptr) {
-            num_bytes = av_image_get_buffer_size(PIXEL_FORMAT, pFrame->linesize[0], pFrame->height, 1);
-            p_global_bgr_buffer = new uint8_t[num_bytes];
-        }
-
-        // allocate sws
-        if (swsContext == nullptr) {
-            //auto pFormat = pFrame->format;
-
-            swsContext = sws_getContext(pFrame->width, pFrame->height,
-                static_cast<AVPixelFormat>(pFrame->format),
-                pFrame->width, pFrame->height,
-                PIXEL_FORMAT,
-                NULL, nullptr, nullptr, nullptr);
-        }
-
-        // make sure the sws_scale output is point to start.
-        const int linesize[8] = { abs(pFrame->linesize[0] * PIXEL_BYTE) };
-
-        uint8_t* bgr_buffer[8] = { p_global_bgr_buffer };
-
-        sws_scale(swsContext, pFrame->data, pFrame->linesize, 0, pFrame->height, bgr_buffer, linesize);
-
-        //bgr_buffer[0] is the BGR raw data, aka p_global_bgr_buffer
-        callBack(bgr_buffer[0], linesize[0], pFrame->height);
+        av_frame_unref(pFrame);
+        av_frame_move_ref(pFrame, pSWFrame);
+        return 0;
     }
 
-	inline void convert_frame(AVCodecContext* pCodecContext, 
+    // Convert a bitmap frame to the requested output pixel format.
+    inline int convert_bitmapFrame(AVFrame* pFrame, const FrameDataCallBack& callBack) {
+        // DWORD row alignment also preserves the Windows BGR24 bitmap contract.
+        const auto size = av_image_get_buffer_size(options.outputFormat, pFrame->width, pFrame->height, 4);
+        if (size < 0) return size;
+        try {
+            convertedFrameBuffer.resize(size);
+        } catch (const std::bad_alloc&) {
+            return AVERROR(ENOMEM);
+        }
+        swsContext = sws_getCachedContext(swsContext, pFrame->width, pFrame->height,
+            static_cast<AVPixelFormat>(pFrame->format), pFrame->width, pFrame->height,
+            options.outputFormat, SWS_BILINEAR, nullptr, nullptr, nullptr);
+        if (!swsContext) {
+            if (!sws_isSupportedInput(static_cast<AVPixelFormat>(pFrame->format)) ||
+                !sws_isSupportedOutput(options.outputFormat)) return AVERROR(EINVAL);
+            return AVERROR(ENOMEM);
+        }
+        uint8_t* output[4] = {};
+        int strides[4] = {};
+        const int ret = av_image_fill_arrays(output, strides, convertedFrameBuffer.data(),
+            options.outputFormat, pFrame->width, pFrame->height, 4);
+        if (ret < 0) return ret;
+        const int rows = sws_scale(swsContext, pFrame->data, pFrame->linesize, 0, pFrame->height, output, strides);
+        if (rows < 0) return rows;
+        if (rows != pFrame->height) return AVERROR_INVALIDDATA;
+        callBack(output[0], strides[0], rows);
+        return 0;
+    }
+
+    inline int convert_frame(AVCodecContext* pCodecContext,
         AVFrame* pFrame, const FrameDataCallBack& callBack) {
         // data invalid, do not trigger callback, in case of get a black frame
-        if (!pFrame->data[0]) { return; }
+        if (!pFrame->data[0]) {
+#if defined(__ANDROID__) && defined(HW_DECODE)
+            // Surface output stores the MediaCodec render buffer in data[3].
+            if (!(bHWDecode && bCopyToTexture && pFrame->format == AV_PIX_FMT_MEDIACODEC && pFrame->data[3])) return 0;
+#elif defined(__APPLE__) && defined(HW_DECODE)
+            // VideoToolbox keeps its CVPixelBuffer in data[3] for hardware transfer.
+            if (!(bHWDecode && pFrame->format == AV_PIX_FMT_VIDEOTOOLBOX && pFrame->data[3])) return 0;
+#else
+            return 0;
+#endif
+        }
 
+        int ret = 0;
 #ifdef HW_DECODE
-		if (bHWDecode) {
-            if (bCopyToTexture) { 
-                pAdapter->convert_textureFrame(pCodecContext, pFrame, callBack);
-                av_frame_unref(pFrame); 
-
-                return;
-            }
-            
-            convert_hardwareFrame(pCodecContext, pFrame, callBack);
-		}
-#endif // HW_DECODE
-
-        convert_bitmapFrame(pCodecContext, pFrame, callBack);
-		av_frame_unref(pFrame);
-	}
+        if (bHWDecode && bCopyToTexture) {
+            pAdapter->convert_textureFrame(pCodecContext, pFrame, callBack);
+            av_frame_unref(pFrame);
+            return 0;
+        }
+        if (bHWDecode) ret = convert_hardwareFrame(pFrame);
+#endif
+        if (ret >= 0) ret = convert_bitmapFrame(pFrame, callBack);
+        av_frame_unref(pFrame);
+        return ret;
+    }
 
 	inline int decode_frame(const FrameDataCallBack& callBack) {
 		SyncState syncState;
 
 		do {
 			// calc delay
-			syncState = get_syncState();			
+			syncState = get_syncState();
 
 			// decode
 			switch (syncState) {
@@ -1378,6 +1360,9 @@ private:
 				int response = fill_decode([&]() {
 					return decode_videoFrame(pVLastFrame);
 				});
+
+                // The source can temporarily have no data. Retry on the next tick.
+                if (response == AVERROR(EAGAIN)) return 0;
 
 				if (response < 0) {
 					//auto e1 = AVERROR_EOF;
@@ -1392,9 +1377,7 @@ private:
 
 		} while (syncState != SyncState::SYNC_SYNC);
 
-        convert_frame(pVCodecContext, pVLastFrame, callBack);
-
-		return 0;
+        return convert_frame(pVCodecContext, pVLastFrame, callBack);
 	}
 
 	// Drain
@@ -1404,123 +1387,86 @@ private:
 	// - Call avcodec_receive_frame() (decoding) or avcodec_receive_packet() (encoding) in a loop until AVERROR_EOF is returned. The functions will not return AVERROR(EAGAIN), unless you forgot to enter draining mode.
 	// - Before decoding can be resumed again, the codec has to be reset with avcodec_flush_buffers().
 
-	using Decoder = int(FFMpeg::*)(AVCodecContext*, const AVPacket*, AVFrame*, AVFrame*);
+	using Decoder = int(FFMpeg::*)(AVCodecContext*, AVFrame*, AVFrame*);
 
-	// pFrame: frame to receive data
-	// pLastFrame: frame to ref latest updated pFrame
-	// This function will handle the av_packet_unref
-	inline int decode_frameCore(bool& bFinishState, bool& bSendEAgain,
-		const bool& bBlockState, PacketQueue& queue,
+    // Send first. A rejected packet (including a null flush) must survive the receive.
+    // After an accepted flush, receive only until the decoder reports EOF.
+    int decode_packet(Input& input, AVCodecContext* codec, AVPacket* packet,
+                      AVFrame* frame, AVFrame* output, Decoder decoder) {
+        const bool eof = input == Input::flush || input == Input::drain;
+        const auto* data = eof ? nullptr : packet;
+        if (input != Input::drain) {
+            const int ret = avcodec_send_packet(codec, data);
+            if (ret == AVERROR(EAGAIN)) {
+                input = eof ? Input::flush : Input::retry;
+            } else if (ret < 0 && ret != AVERROR_EOF) {
+                av_packet_unref(packet);
+                input = Input::read;
+                return ret;
+            } else {
+                input = eof ? Input::drain : Input::read;
+            }
+        }
+
+        const int result = (this->*decoder)(codec, frame, output);
+        if (input == Input::read) av_packet_unref(packet);
+        return result;
+    }
+
+    inline int decode_frameCore(Input& input, PacketQueue& queue,
 		AVCodecContext* pCodecContext, AVPacket* pPacket, AVFrame* pFrame, AVFrame* pLastFrame,
 		Decoder decoder) {
-		BOOL bRespond = true;
-		
-		if (!bSendEAgain) {
-			bRespond = queue.get(pPacket, bBlockState);
-
-			if (bRespond == QUEUE_WAITING) {
-				return QUEUE_WAITING;
-			}
-		}
-
-		const auto bNoPacket = bRespond == false;
-		const auto pInputPacket = !bNoPacket ? pPacket : nullptr;
-
-		// Supply raw packet data as input to a decoder
-		// https://ffmpeg.org/doxygen/trunk/group__lavc__decoding.html#ga58bc4bf1e0ac59e27362597e467efff3
-		int response = avcodec_send_packet(pCodecContext, pPacket);
-		bSendEAgain = (response == AVERROR(EAGAIN));
-
-		if (response < 0 && !bSendEAgain && response != AVERROR_EOF) {
-			av_packet_unref(pPacket);
-			return response;
-		}
-
-		response = (this->*decoder)(pCodecContext, pInputPacket, pFrame, pLastFrame);
-
-		bFinishState = (response == AVERROR_EOF);
-
-		// won't release if current packed didn't use
-		if (!bSendEAgain) {
-			av_packet_unref(pPacket);
-		}
-
-		if (bFinishState) {
-			return END_OF_QUEUE;
-		}
-
-		return response;
+        if (input == Input::read) {
+            const int status = queue.get(pPacket);
+            if (status == QUEUE_WAITING) return status;
+            if (!status) input = Input::flush;
+        }
+        return decode_packet(input, pCodecContext, pPacket, pFrame, pLastFrame, decoder);
 	}
 
 	inline int decode_videoFrame(AVFrame* pLastFrame) {
-		return decode_frameCore(bVideoFinish, bVideoSendEAgain,
-			false, videoQueue,
-			pVCodecContext, pVPacket, pVFrame, pLastFrame
-			, &FFMpeg::decode_vpacket);
+        const int result = decode_frameCore(videoInput, videoQueue,
+			pVCodecContext, pVPacket, pVFrame, pLastFrame,
+			&FFMpeg::decode_vpacket);
+		if (result != QUEUE_WAITING) bVideoFinish = result == AVERROR_EOF;
+		return result;
 	}
 
 	inline int decode_audioFrame() {
-		return decode_frameCore(bAudioFinish, bAudioSendEAgain,
-			!bReadFinish && !bAudioCallbackPause, audioQueue,
+        const int result = decode_frameCore(audioInput, audioQueue,
 			pACodecContext, pAPacket, pAFrame, nullptr,
 			&FFMpeg::decode_apacket);
+		if (result != QUEUE_WAITING) bAudioFinish = result == AVERROR_EOF;
+		return result;
 	}
 
 	// This function will handle the av_frame_unref
 	// av_packet_unref is handled by caller
-	inline int decode_vpacket(AVCodecContext* pVCodecContext, const AVPacket* pVPacket,
-		AVFrame* pFrame, AVFrame* pLastFrame) {
+	inline int decode_vpacket(AVCodecContext* pVCodecContext, AVFrame* pFrame, AVFrame* pLastFrame) {
 		// Return decoded output data (into a frame) from a decoder
 		// https://ffmpeg.org/doxygen/trunk/group__lavc__decoding.html#ga11e6542c4e66d3028668788a1a74217c
 		int response = avcodec_receive_frame(pVCodecContext, pFrame);
 
-		if (response == AVERROR(EAGAIN) || response == AVERROR_EOF) {
-			av_frame_unref(pFrame);
-			return response;
-		}
+        if (response < 0) return response;
 
-		if (response < 0) {
-			av_frame_unref(pFrame);
-			return response;
-		}
-
-		videoPts = static_cast<double>(pFrame->best_effort_timestamp);
-
-		if (pVPacket != nullptr) {
-			if (pVPacket->dts == AV_NOPTS_VALUE
-				&& pFrame->opaque
-				&& *static_cast<int64_t*>(pFrame->opaque) != AV_NOPTS_VALUE) {
-				videoPts = static_cast<double>(*static_cast<uint64_t*>(pFrame->opaque));
-			}
-			else {
-				videoPts = static_cast<double>(pVPacket->dts != AV_NOPTS_VALUE
-					? pFrame->best_effort_timestamp
-					: 0);
-			}
-		}
-
-		videoPts *= av_q2d(pVideoStream->time_base);
+        const bool preview = frameSeek && frameSeek->preview;
+        auto& pts = preview ? frameSeek->pts : videoPts;
+        auto& clock = preview ? frameSeek->clock : videoClock;
+        pts = sourceVideoPts(pFrame, clock);
+        if (!preview && (pFrame->best_effort_timestamp != AV_NOPTS_VALUE || pFrame->pts != AV_NOPTS_VALUE)
+            && audioState.anchorByteSeek()) {
+            reset_sync(pts);
+        }
 
 #ifdef _CONSOLE
 		if (bJumped) {
-			printf("Cur video pts: %f\n", videoPts);
+			printf("Cur video pts: %f\n", pts);
 		}
 #endif
-		videoPts = synchronize_video(pFrame, videoPts);
+        clock = pts + frameDuration(pFrame);
 
-#ifdef _CONSOLE
-		if (bJumped) {
-			printf("Cur synced video pts: %f\n", videoPts);
-		}
-#endif
-
-		// update laset frame by moving ref
-		if (!bSeeking || (bSeeking && (videoClock >= seekingTargetPts))) {
-			av_frame_unref(pLastFrame);
-			av_frame_move_ref(pLastFrame, pFrame);
-		}
-
-		av_frame_unref(pFrame);
+        av_frame_unref(pLastFrame);
+        av_frame_move_ref(pLastFrame, pFrame);
 
 		return response;
 	}
@@ -1529,167 +1475,168 @@ private:
 	// av_packet_unref is handled by caller
 	// return the decoded audio data length when success
 	//https://github.com/brookicv/FFMPEG-study/blob/master/FFmpeg-playAudio.cpp
-	inline int decode_apacket(AVCodecContext* pACodecContext, const AVPacket* pAPacket,
-		AVFrame* pFrame, AVFrame* pLastFrame) {
+	inline int decode_apacket(AVCodecContext* pACodecContext, AVFrame* pFrame, AVFrame* pLastFrame) {
+		struct FrameUnref {
+			AVFrame* frame;
+			~FrameUnref() { av_frame_unref(frame); }
+		};
+		const FrameUnref decoded{pFrame};
 		int response = avcodec_receive_frame(pACodecContext, pFrame);
+		if (response < 0 && response != AVERROR_EOF) return response;
 
-		if (response == AVERROR(EAGAIN) || response == AVERROR_EOF) {
-			av_frame_unref(pFrame);
-			return response;
-		}
-
-		if (response < 0) {
-			av_frame_unref(pFrame);
-			return response;
-		}
+		const bool decoderEnd = response == AVERROR_EOF;
+        if (!decoderEnd) {
+            const bool firstPts = audioState.observeInput(*pFrame, pAudioStream->time_base,
+                timelineOriginSeconds, audioClock);
+            if (firstPts && audioState.anchorByteSeek()) {
+                // At unity PCM may already have been submitted before the first valid PTS.
+                // Rebase the seek origin without replaying those samples as silence.
+                const double submitted = audioOutputClock;
+                const double callbackStart = audioCallbackStartPts;
+                reset_sync(audioClock - submitted);
+                audioClock += submitted;
+                audioOutputClock = audioClock;
+                audioCallbackStartPts += callbackStart;
+            }
+        }
 
 		// frame to process
 		auto pBaseFrame = pFrame;
+		int totalAudioSize = 0;
 
-		// a while loop is wrapped in, `av_buffersink_get_frame` to get filtered frame
+		// Submit the decoded frame first, then collect all available filter output.
 #ifdef AUDIO_TEMPO
 		pBaseFrame = pAFilterFrame;
-		response = av_buffersrc_add_frame_flags(buffersrc_ctx, pFrame, AV_BUFFERSRC_FLAG_KEEP_REF);
-
-		if (response < 0) {
-			av_frame_unref(pFrame);
-			return response;
+		if (!audioState.filterDraining()) {
+			response = av_buffersrc_add_frame(buffersrc_ctx, decoderEnd ? nullptr : pFrame);
+			if (response < 0) return response;
+			if (decoderEnd) audioState.beginFilterDrain();
 		}
+#endif // AUDIO_TEMPO
 
 		while (true) {
+#ifdef AUDIO_TEMPO
+			const FrameUnref filtered{pAFilterFrame};
 			response = av_buffersink_get_frame(buffersink_ctx, pAFilterFrame);
-			if (response == AVERROR(EAGAIN) || response == AVERROR_EOF) {
-				break;
-			}
-
-			if (response < 0) {
-				av_frame_unref(pAFilterFrame);
-				av_frame_unref(pFrame);
-			}
-#endif //  AUDIO_TEMPO
-
-			if (pAPacket != nullptr && pAPacket->pts != AV_NOPTS_VALUE) {
-				audioClock = av_q2d(pAudioStream->time_base) * static_cast<double>(pAPacket->pts);
-#ifdef _CONSOLE
-				if (bJumped) {
-					printf("Cur audio clock: %f\n", audioClock);
-				}
-#endif
-			}
+			if (response == AVERROR(EAGAIN)) { break; }
+			const bool end = response == AVERROR_EOF;
+			if (response < 0 && !end) return response;
+#else
+			const bool end = decoderEnd;
+#endif // AUDIO_TEMPO
+			if (end && !swrContext) { break; }
 
 			// update context to avoid crash
-			if (bUpdateSwr) {
-				init_swrContext(&pBaseFrame->ch_layout,
-					static_cast<AVSampleFormat>(pBaseFrame->format),
-					pBaseFrame->sample_rate);
+			if (!end && bUpdateSwr) {
+                const int ret = init_swrContext(&pBaseFrame->ch_layout,
+                    static_cast<AVSampleFormat>(pBaseFrame->format), pBaseFrame->sample_rate);
+                if (ret < 0) return ret;
 			}
 
-			// sample after convert: a * b / c
-			// https://ffmpeg.org/doxygen/7.0/resample_audio_8c-example.html
-			const int dst_nb_samples = 
-				static_cast<int>(av_rescale_rnd(swr_get_delay(swrContext, pBaseFrame->sample_rate)
-				+ pBaseFrame->nb_samples,
-				TARGET_SAMPLE_RATE, pBaseFrame->sample_rate, static_cast<AVRounding>(1)));
+			const int dst_nb_samples = end ? 4096 : swr_get_out_samples(swrContext, pBaseFrame->nb_samples);
+			if (dst_nb_samples < 0) return dst_nb_samples;
+			if (dst_nb_samples > (INT_MAX - totalAudioSize) / pcmFrameBytes) return AVERROR(ERANGE);
+			const auto required = static_cast<size_t>(totalAudioSize + dst_nb_samples * pcmFrameBytes);
+			if (required > audio_buf.size()) {
+				try {
+					audio_buf.resize(required);
+				} catch (const std::bad_alloc&) {
+					return AVERROR(ENOMEM);
+				}
+			}
 
-			// return number of samples output per channel
-			const int nb = swr_convert(swrContext, &audio_buf, dst_nb_samples,
-				pBaseFrame->data, pBaseFrame->nb_samples);
+			// Append each output block; flush remaining resampler samples at filter EOF.
+			auto pOutput = audio_buf.data() + totalAudioSize;
+			const int nb = swr_convert(swrContext, &pOutput, dst_nb_samples,
+				end ? nullptr : pBaseFrame->extended_data, end ? 0 : pBaseFrame->nb_samples);
+			if (nb < 0) return nb;
+			if (nb == 0 && end) { break; }
 
-			const auto channels = targetChannelLayout.nb_channels;
-			const auto pcm_bytes = 2 * channels;
-			const auto audioSize = channels * nb * av_get_bytes_per_sample(TARGET_SAMPLE_FORMAT);
-            const auto clockOffset = static_cast<double>(audioSize) / (static_cast<double>(pcm_bytes) * static_cast<double>(pACodecContext->sample_rate));
+			const double step = pcmFrameDuration();
+			const double clockOffset = nb * step;
+			const double blockPts = audioClock;
+			if (totalAudioSize == 0) { audioPts = blockPts; }
+			audioClock += clockOffset;
+            audioState.accountOutput(clockOffset);
 
-			audioPts = audioClock;
-            audioClock += clockOffset;
-
-#ifdef UPDATE_AUDIOCLOCK_WHEN_SEEKING
-            prevAudioClockOffset = clockOffset;
+			const int discard = audioState.prerollSamples(blockPts, step, nb);
+			const int bytes = (nb - discard) * pcmFrameBytes;
+			if (discard) {
+				std::memmove(pOutput, pOutput + discard * pcmFrameBytes, bytes);
+				if (totalAudioSize == 0) { audioPts += discard * step; }
+			}
+			totalAudioSize += bytes;
+#ifndef AUDIO_TEMPO
+			if (!end) { break; }
 #endif
-
-#ifdef AUDIO_TEMPO
-  			av_frame_unref(pAFilterFrame);
-#endif //  AUDIO_TEMPO
-
-			av_frame_unref(pFrame);
-
-			return audioSize;
-
-#ifdef AUDIO_TEMPO
 		}
 
-		av_frame_unref(pAFilterFrame);
-#endif //  AUDIO_TEMPO
-
-		av_frame_unref(pFrame);
-
-		return -1;
+		if (totalAudioSize > 0) { return totalAudioSize; }
+		return response == 0 ? AVERROR(EAGAIN) : response;
 	}
 
 	// ------------------------------------
 	// Synchronize
 	// ------------------------------------
 
-	inline double synchronize_video(const AVFrame* pVFrame, double videoPts) {		
-		if (!NearlyEqualDBL(videoPts, 0.0)) {
-			videoClock = videoPts;
-		}
-		else {
-			videoPts = videoClock;
-		}
+    double frameDuration(const AVFrame* frame) const {
+        if (frame->duration > 0) return frame->duration * av_q2d(pVideoStream->time_base);
+        const auto rate = pVideoStream->avg_frame_rate;
+        const double nominal = rate.num > 0 && rate.den > 0 ? av_q2d(av_inv_q(rate)) : 0.04;
+        // Use repeated fields only when the frame has no explicit duration.
+        return nominal * (1.0 + 0.5 * frame->repeat_pict);
+    }
 
-		double frameDelay = av_q2d(pVideoStream->time_base);
-		frameDelay += pVFrame->repeat_pict * (frameDelay * 0.5);
+	inline double get_externalClock() const {
+        if (externalTimer == 0) return externalPosition;
+        return externalPosition + (bPause ? 0.0 : (get_curTime() - externalTimer) * atempo);
+    }
 
-		videoClock += frameDelay;
+    inline double get_audioClock() const {
+        if (!pAudioStream) return audioClock;
+        // Only interpolate through audio actually submitted in this callback.
+        // Decoded-but-buffered PCM and an unfilled EOF/starvation tail are not played.
+        const double submitted = (std::max)(0.0, audioOutputClock - audioCallbackStartPts);
+        const double elapsed = bPause ? 0.0
+            : (std::max)(0.0, get_curTime() - audioCallbackStartTimer);
+        const double played = elapsed * audioCallbackTempo;
+        // EOF compares against the exact endpoint. Avoid rounding it down by one ULP.
+        if (played >= submitted) return audioOutputClock;
+        return audioCallbackStartPts + played;
+    }
 
-		return videoPts;
-	}
+    bool audioDrained() const {
+        return bAudioFinish && audio_buf_index >= audio_buf_size;
+    }
 
-	inline double get_externalClock() {
-		const auto curTime = get_curTime();
-		const auto pausedTime = get_pausedTime();
-		
-		// reset frameTimer with an extimate time		
-		if (NearlyEqualDBL(frameTimer, -1.0)) {
-			frameTimer = curTime - videoPts;
-			tempoTimer = curTime;
-		}
-
-		const auto timeTempo = curTime - pausedTime - tempoTimer;
-
-		return (tempoTimer - frameTimer) + timeTempo * static_cast<double>(this->atempo);
-	}
-
-	inline double get_audioClock() {
-		double pts = audioClock; /* maintained in the audio thread */
-		auto bytes_per_sec = 0;
-
-		if (pAudioStream) {
-			bytes_per_sec = (TARGET_SAMPLE_RATE * TARGET_CHANNEL_NUMBER) * 2;
-		}
-
-		if (bytes_per_sec) {
-#define TIMER_OFFSET
-
-#ifdef TIMER_OFFSET
-			const auto maxPtsOffset = static_cast<double>(this->audio_stream_len) / bytes_per_sec;
-
-			const auto curTime = get_curTime();
-			const auto pausedTime = get_pausedTime();
-
-			const auto timePlayed = curTime - pausedTime - audioCallbackStartTimer;		
-			const auto protectedTimePlayed = Range(timePlayed, 0.0, maxPtsOffset);
-
-			pts = audioCallbackStartPts + protectedTimePlayed;
+    // Called with audioLock held. Reading the master never changes the clock origin.
+    double get_masterClock() const {
+#ifdef _EXTERNAL_CLOCK_SYNC
+        return get_externalClock();
 #else
-			auto hw_buf_size = audio_buf_size - audio_buf_index;
-			pts -= static_cast<double>(hw_buf_size) / bytes_per_sec;
+        if (bNoAudio) return get_externalClock();
+        const double audio = get_audioClock();
+        if (!audioState.clockEnded()) return audio;
+        if (audio < audioOutputClock) return audio;
+        return get_externalClock();
 #endif
-		}
+    }
 
-		return pts;
-	}
+    // The last submitted PCM keeps its original tempo across pause and speed changes.
+    void anchorAudioEnd() {
+        externalPosition = audioOutputClock;
+        externalTimer = audioCallbackStartTimer
+            + (audioOutputClock - audioCallbackStartPts) / audioCallbackTempo;
+    }
+
+    void rebaseExternalClock() {
+        if (audioState.clockEnded() && get_audioClock() < audioOutputClock) {
+            anchorAudioEnd();
+            return;
+        }
+        externalPosition = get_externalClock();
+        externalTimer = get_curTime();
+    }
 
 	inline SyncState get_syncState() {
 		auto delay = videoPts - frameLastPts;
@@ -1701,13 +1648,7 @@ private:
 		frameLastPts = videoPts;
 		frameLastDelay = delay;
 
-#ifdef _EXTERNAL_CLOCK_SYNC
-		auto syncClock = get_externalClock();
-#else
-		auto syncClock = !bNoAudio
-			? get_audioClock()
-			: get_externalClock();
-#endif
+        const auto syncClock = get_masterClock();
 
 		const auto diff = videoPts - syncClock;
 
@@ -1733,36 +1674,34 @@ private:
 	}
 
 	inline void reset_sync(const double targetPts = 0) {
-		videoPts = targetPts;
+        externalPosition = targetPts;
+        externalTimer = get_curTime();
+        videoPts = targetPts;
 		audioPts = targetPts;
 
 		videoClock = targetPts;
 		audioClock = targetPts;
 
-		frameTimer = -1;
-		frameLastPts = 0;
+		frameLastPts = targetPts;
 		frameLastDelay = 40e-3;
 
-		reset_pausePts();
-		audioCallbackStartPts = 0;
+        audioOutputClock = audioCallbackStartPts = targetPts;
+        audioCallbackTempo = atempo;
+        audioCallbackStartTimer = get_curTime();
 	}
 
 	inline void reset_finishState() {
 		bReadFinish = false;
 		bAudioFinish = false;
 		bVideoFinish = false;
+        av_packet_unref(pVPacket);
+        av_packet_unref(pAPacket);
+        videoInput = audioInput = Input::read;
+		bFinish = false;
 	}
 
 	static inline double get_curTime() {
-		return static_cast<double>(av_gettime()) / 1000000.0;
-	}
-
-	static inline double get_ptsMS(const AVPacket* pPacket, const AVStream* pStream) {
-		return static_cast<double>(pPacket->pts) * av_q2d(pStream->time_base) * 1000;
-	}
-
-	static inline double get_dtsMS(const AVPacket* pPacket, const AVStream* pStream) {
-		return static_cast<double>(pPacket->dts) * av_q2d(pStream->time_base) * 1000;
+		return static_cast<double>(av_gettime_relative()) / 1000000.0;
 	}
 
 	// ------------------------------------
@@ -1779,51 +1718,154 @@ private:
 		return response;
 	}
 
+    int receiveVideoFrame(AVCodecContext* codec, AVFrame*, AVFrame* output) {
+        return avcodec_receive_frame(codec, output);
+    }
+
 public:
-	//Load from file
-	explicit FFMpeg(const std::wstring& filePath, const FFMpegOptions& opt = FFMpegOptions()) {
-		bFromMem = false;
-		this->options = opt;
+    struct VideoTiming {
+        double pts;      // Seconds relative to the stream origin; NaN if unavailable.
+        double duration;
+    };
 
-		if(!init_formatContext(&pFormatContext, filePath)) {
-			throw FFMpegException(FFMpegException_InitFailed);
-		}
+    enum class VideoAction { wait, skip, display };
 
-		if (const auto ret = init_general(); ret != 0) { throw FFMpegException(ret); }
-	}
+    void interruptVideoRead(bool interrupt) { interruptVideo = interrupt; }
+    void pauseForVideoPreroll(bool pending) { audioPreroll = pending; }
+
+    int readVideoSlot(AVFrame* frame, VideoTiming& timing, bool& decoderFailed) {
+        int decoded = 0;
+        const int result = fill_decode([&] {
+            if (interruptVideo.load()) return AVERROR_EXIT;
+            decoded = decode_frameCore(videoInput, videoQueue,
+                pVCodecContext, pVPacket, pVFrame, frame, &FFMpeg::receiveVideoFrame);
+            return decoded;
+        });
+        // A demux failure follows QUEUE_WAITING, even when it has the same error code.
+        decoderFailed = decoded < 0 && decoded != AVERROR_EOF && decoded != AVERROR(EAGAIN);
+        if (result >= 0) {
+            // The slot owns the decoder output, including pts, pkt_dts and best_effort_timestamp.
+            timing.pts = sourceVideoPts(frame, std::numeric_limits<double>::quiet_NaN());
+            timing.duration = frameDuration(frame);
+        }
+        return result;
+    }
+
+    // The queue may sample the clock, but only the playback owner presents frames.
+    // Never block a queue cancellation behind audio I/O.
+    bool videoClockSnapshot(double& seconds, double& speed) {
+        std::unique_lock lock(audioLock, std::try_to_lock);
+        if (!lock) return false;
+        const bool running = !bPause && !audioPreroll && !audioState.awaitingSeekPts();
+        if (running) {
+            speed = atempo;
+            seconds = get_masterClock();
+        }
+        if (!running) speed = 0;
+        return true;
+    }
+
+    template<class Schedule>
+    VideoAction consumeVideoSlot(AVFrame* frame, const VideoTiming& timing, bool preview,
+                                 double fallback, Schedule schedule) {
+        std::unique_lock lock(audioLock, std::defer_lock);
+        if (preview) lock.lock();
+        else if (!lock.try_lock()) return VideoAction::wait;
+        const double pts = std::isnan(timing.pts) ? (preview ? fallback : videoClock) : timing.pts;
+        const bool anchor = audioState.awaitingSeekPts() && !std::isnan(timing.pts);
+        const auto action = schedule(pts, anchor ? pts : get_masterClock());
+        if (action == VideoAction::wait || (preview && action == VideoAction::skip)) return action;
+        if (anchor && audioState.anchorByteSeek()) reset_sync(pts);
+        videoPts = pts;
+        videoClock = pts + timing.duration;
+        if (preview) { audioPts = pts; audioClock = videoClock; }
+        if (action == VideoAction::display) {
+            av_frame_unref(pVLastFrame);
+            av_frame_move_ref(pVLastFrame, frame);
+        }
+        return action;
+    }
+
+    int deliverVideoSlot(const FrameDataCallBack& callback) {
+        return convert_frame(pVCodecContext, pVLastFrame, callback);
+    }
+
+    void finishVideoSlots() {
+        std::lock_guard lock(audioLock);
+        bVideoFinish = true;
+        bFinish = bReadFinish.load();
+    }
+
+    bool holdingPreviewImage() const { return heldPreviewImage; }
+
+private:
+    bool isImageFormat() const {
+        const std::string_view name = pFormatContext->iformat->name;
+        return name == "image2" || name.find("_pipe") != std::string_view::npos;
+    }
+
+    double sourceVideoPts(const AVFrame* frame, double clock) const {
+        const auto timestamp = frame->best_effort_timestamp != AV_NOPTS_VALUE
+            ? frame->best_effort_timestamp : frame->pts;
+        return timestamp == AV_NOPTS_VALUE ? clock
+            : static_cast<double>(timestamp) * av_q2d(pVideoStream->time_base)
+                - timelineOriginSeconds;
+    }
+
+
+
+private:
+    // Only construction translates native errors into playback exceptions.
+    void finishInitialization(int result) {
+        if (result < 0) throw FFMpegException::InputFailure(result);
+
+        result = init_streamInfo();
+        if (result < 0) throw FFMpegException::InputFailure(result);
+
+        result = init_general();
+        if (result < 0) throw FFMpegException(FFMpegException_InitFailed, result);
+        if (!bNoAudio) {
+            result = set_audioTempo(ATEMPO_DEFAULT);
+            if (result < 0) throw FFMpegException(FFMpegException_FilterInitFailed, result);
+        }
+    }
+    FFMpeg() = default;
+public:
+    FFMpeg(const FFMpeg&) = delete;
+    FFMpeg& operator=(const FFMpeg&) = delete;
+    //Load from file
+	explicit FFMpeg(const std::string& filePath, const FFMpegOptions& opt = FFMpegOptions()) : FFMpeg() {
+        options = opt;
+        finishInitialization(options.createInput
+            ? init_formatContext(&pFormatContext, playbackIO)
+            : init_formatContext(&pFormatContext, filePath.c_str()));
+    }
+
+    explicit FFMpeg(const std::wstring& filePath, const FFMpegOptions& opt = FFMpegOptions())
+        : FFMpeg(to_byte_string(filePath, CP_UTF8), opt) {}
 
 	//Load from memory
 	//https://blog.csdn.net/leixiaohua1020/article/details/12980423
-	FFMpeg(unsigned char* pBuffer, const size_t bfSz, const FFMpegOptions& opt = FFMpegOptions()) {
-		bFromMem = true;
-		this->options = opt;
+	FFMpeg(unsigned char* pBuffer, const size_t bfSz, const FFMpegOptions& opt = FFMpegOptions()) : FFMpeg() {
+        if (!pBuffer || !bfSz) throw FFMpegException::InputFailure(AVERROR(EINVAL));
 
-		if (!init_formatContext(&pFormatContext, &pAvioContext, &pMemBuf, pBuffer, bfSz)) {
-			throw FFMpegException(FFMpegException_InitFailed);
-		}
-
-		if (const auto ret = init_general(); ret != 0) { throw FFMpegException(ret); }
-	}
+        options = opt;
+        borrowedMemory = pBuffer;
+        options.createInput = ofe::avio::fromMemory(pBuffer, bfSz);
+        finishInitialization(init_formatContext(&pFormatContext, playbackIO));
+    }
 
 	~FFMpeg() {
+        interruptVideo = true;
+
 		bExit = true;
 
-		//Wait for callback finish
-		bAudioCallbackPause = true;
-
-		SDL_AtomicLock(&audioLock);
+		// Wait for the active audio callback to finish.
+        std::lock_guard lock(audioLock);
 
 		// must be flushed before free the context
 		audioQueue.flush();
 		videoQueue.flush();
-
-		// flush will restart queue and may cause deadlock
-		// so pause again here
-		// as call destructor directly is UB
-		audioQueue.pause();
-		videoQueue.pause();
-
-		delete[] audio_buf;
 
 		av_packet_free(&pPacket);
 
@@ -1849,9 +1891,14 @@ public:
 
 		sws_freeContext(swsContext);
 		swr_free(&swrContext);
+        av_channel_layout_uninit(&targetChannelLayout);
 
-        pAdapter->FreeContext(VCodecCtxQpaque.hTextureCtx);        
-        pAdapter->FreeContext(VGetCodecCtxQpaque.hTextureCtx);
+        // Delegated construction also runs this destructor when opening/probing
+        // or codec initialization fails before the adaptor factory is reached.
+        if (pAdapter) {
+            pAdapter->FreeContext(VCodecCtxQpaque.hTextureCtx);
+            pAdapter->FreeContext(VGetCodecCtxQpaque.hTextureCtx);
+        }
         
         avcodec_free_context(&pVCodecContext);
 		avcodec_free_context(&pVGetCodecContext);
@@ -1864,19 +1911,8 @@ public:
 		av_buffer_unref(&hw_device_ctx);
 #endif // HW_DECODE		
 
-		if (bFromMem) {
-			delete pMemBuf;
-			pMemBuf = nullptr;
-			delete pSeekMemBuf;
-			pSeekMemBuf = nullptr;
-
-            avio_context_free(&pAvioContext);
-            avio_context_free(&pSeekAvioContext);
-		}
-
-		delete[] p_global_bgr_buffer;
-
-		SDL_AtomicUnlock(&audioLock);
+        previewIO.reset();
+        playbackIO.reset();
 	}
 
 	// ------------------------------------
@@ -1888,28 +1924,17 @@ public:
 	}
 
 	inline void set_pause(const bool bPause, const bool bUpdatePts = true) {
-		this->bPause = bPause;
-		if (!bUpdatePts) { return; }
-
-		if (bPause) {
-			pausePts = get_curTime();
-		}
-		else {
-			unPausePts = get_curTime();
-		}
-	}
-
-	inline double get_pausedTime(bool bReset = true) {
-		const auto pausedTime = unPausePts - pausePts;
-		reset_pausePts();
-
-		return pausedTime;
-	}
-
-	inline void reset_pausePts() {
-		pausePts = 0;
-		unPausePts = 0;
-	}
+        std::lock_guard lockHelper(audioLock);
+        if (this->bPause == bPause) return;
+        if (bUpdatePts) {
+            audioCallbackStartPts = get_audioClock();
+            audioCallbackStartTimer = get_curTime();
+            rebaseExternalClock();
+        } else if (externalTimer == 0) {
+            externalTimer = get_curTime();
+        }
+        this->bPause = bPause;
+    }
 
 	// ------------------------------------
 	// Play control
@@ -1932,20 +1957,11 @@ public:
 	// ------------------------------------
 
 	inline const uint8_t* get_memBufSrc() const {
-		if (bFromMem == false) {
-			return nullptr;
-		}
-
-		if (pMemBuf == nullptr) {
-			return nullptr;
-		}
-
-		const auto pSrc = pMemBuf->getSrc();
-
-		return pSrc;
-	}
+        return borrowedMemory;
+    }
 
 	inline int64_t get_videoPosition() const {
+		std::lock_guard lock(audioLock);
 		return static_cast<int64_t>(videoPts * 1000);
 	}
 
@@ -1955,6 +1971,13 @@ public:
 
     inline int64_t get_videoFrameCount() const {
         return frameCount;
+    }
+
+    bool isSingleFrame() const {
+        if (heldPreviewImage) return true;
+        if (pVideoStream->nb_frames != 0) return pVideoStream->nb_frames == 1;
+        // A short video's estimated frame count may truncate to one.
+        return frameCount == 1 && isImageFormat();
     }
 
 	inline int get_width() const {
@@ -2065,30 +2088,41 @@ public:
 	// ------------------------------------
 
 	inline int get_streamIndex() const {
-		int steam_index = -1;
+		int stream_index = -1;
 
-		if (video_stream_index >= 0) { steam_index = video_stream_index; }
-		else if (audio_stream_index >= 0) { steam_index = audio_stream_index; }
+		if (video_stream_index >= 0) { stream_index = video_stream_index; }
+		else if (audio_stream_index >= 0) { stream_index = audio_stream_index; }
 
-		return steam_index;
+		return stream_index;
 	}
 
 	// seek to given time stamp
 	// call goto_videoPosition to next valid frame if needed
 	inline int set_videoPosition(int64_t ms = 0, const int flags = SeekFlags) {
-        SpinLockHelper lockHelper(&audioLock);
-        const int steam_index = get_streamIndex();
-        if (steam_index == -1) { return -1; }
+        std::lock_guard lockHelper(audioLock);
+        return setVideoPositionLocked(ms, flags);
+    }
 
-		// protection	
-		ms = (flags & AVSEEK_FLAG_BYTE) != AVSEEK_FLAG_BYTE
-			? Range(ms, static_cast<int64_t>(0), get_videoDuration())
-			: ms;
-        const auto targetPts = static_cast<double>(ms) / 1000.0;
+private:
+    int setVideoPositionLocked(int64_t ms, int flags) {
+        const int stream_index = get_streamIndex();
+        if (stream_index == -1) { return -1; }
 
-		int response = seekFrame(pFormatContext, steam_index, ms, flags);
+        const auto seekFlags = SeekFlagBits(flags);
+        const bool byteSeek = (seekFlags & AVSEEK_FLAG_BYTE) != 0;
+#ifdef AUDIO_TEMPO
+        PendingAudioFilters next;
+        if (!bNoAudio) {
+            const int result = prepareAudioFilters(next, atempo);
+            if (result < 0) return result;
+        }
+#endif
+        if (!byteSeek) ms = Range(ms, static_cast<int64_t>(0), get_videoDuration());
+
+		int response = seekFrame(pFormatContext, stream_index, ms, flags);
 
 		if (response < 0) { return response; }
+        ++seekGeneration;
 
 		if (video_stream_index >= 0) {
 			videoQueue.flush();
@@ -2100,12 +2134,26 @@ public:
 			avcodec_flush_buffers(pACodecContext);
 		}
 
-		reset_sync(targetPts);
-		reset_finishState();
+        audio_buf_size = audio_buf_index = 0;
+        // Flushing the decoder does not reset its cumulative frame count.
+        frameNumAtSeek = pVCodecContext->frame_num;
+        previewFromStart = !byteSeek && ms == 0;
+#ifdef AUDIO_TEMPO
+        if (!bNoAudio) installAudioFilters(next);
+#endif
+        if (byteSeek) {
+            audioState.resetForByteSeek();
+            reset_sync();
+        } else {
+            const double seconds = ms / 1000.0;
+            audioState.resetForTimeSeek(seconds);
+            reset_sync(seconds);
+        }
+        reset_finishState();
 
 #ifdef _CONSOLE
 		bJumped = true;
-		auto oldPos = get_videoPosition();
+		const auto oldPos = static_cast<int64_t>(videoPts * 1000);
 
 		printf("Cur Video Pts: %f, Cur Clock: %f, Cur Pos: %lld, Jump to MS: %zu\n", videoPts, videoClock, oldPos, ms);
 #endif
@@ -2113,61 +2161,61 @@ public:
 		return response;
 	}
 
-	// call set_videoPosition first to seek to target frame
-	// then call this to decode to next valid frame if needed
-	inline int goto_videoPosition(const size_t ms, const FrameDataCallBack& callBack) {
-		// As audio thread can affect the main format context, lock it here
-        SpinLockHelper lockHelper(&audioLock);
-        // clear video queue to clear old data, e.g., filled by audio thread with old context
-        // which may break decoder then return bad frames
-        if (video_stream_index >= 0) { videoQueue.flush(); }
-
-        // clear audio queue
-        if (audio_stream_index >= 0) {
-            audioQueue.flush();
-            // video packet will be used for decode while audio packet are dropped
-            // so flush is needed here
-            avcodec_flush_buffers(pACodecContext);
+    int decodeAtPosition(int64_t ms, int flags, bool reposition, const FrameDataCallBack& callBack) {
+        uint64_t beforeCallback;
+        const unsigned char* presented = nullptr;
+        int stride = 0, height = 0, response = 0;
+        bool updated = false;
+        {
+            std::lock_guard lockHelper(audioLock);
+            if (reposition) {
+                // Keep audio from reading past the target before forwardFrame takes over.
+                response = setVideoPositionLocked(ms, flags);
+                if (response < 0) return response;
+            } else {
+                // A standalone goto can follow an earlier seek with intervening audio reads.
+                if (video_stream_index >= 0) videoQueue.flush();
+                if (audio_stream_index >= 0) {
+                    audioQueue.flush();
+                    avcodec_flush_buffers(pACodecContext);
+                }
+            }
+            beforeCallback = seekGeneration;
+            response = forwardFrame(pFormatContext, pVCodecContext, ms / 1000.0,
+                [&](const unsigned char* data, int pitch, int rows) {
+                    presented = data; stride = pitch; height = rows; updated = true;
+                });
+            audioPts = videoPts;
+            audioClock = videoClock;
         }
+        if (updated) callBack(presented, stride, height);
+        if (response < 0) return response;
+        // Rewind a zero preview unless the callback already repositioned playback.
+        if (reposition && ms == 0 && !(SeekFlagBits(flags) & SeekFlag_NoRevert) && beforeCallback == seekGeneration)
+            return set_videoPosition(0, flags);
+        return response;
+    }
 
-		const auto targetPts = ms / 1000.0;
-		const auto response = forwardFrame(pFormatContext, pVCodecContext, targetPts, callBack);
-
-        // reset sync, or video will be treat as faster and playback won't continue
-        // until audio thread catches up, which causes a "jump" of video frame finally
-        // the frame will change in a very fast speed which is not demanded
-#ifndef UPDATE_AUDIOCLOCK_WHEN_SEEKING
-        audioPts = videoPts;
-        audioClock = videoClock;
-#else
-#ifndef DECODE_AUDIO_WHEN_SEEKING
-        audioPts = seekingAudioClock;
-        audioClock = seekingAudioClock + prevAudioClockOffset;   
-#endif
-#endif
-
-		return response;
-	}
+public:
+    inline int goto_videoPosition(const size_t ms, const FrameDataCallBack& callBack) {
+        return decodeAtPosition(ms, SeekFlags, false, callBack);
+    }
 
 	// get video frame of given time stamp
 	inline int get_videoFrame(const size_t ms, const bool bAccurateSeek, const FrameDataCallBack& callBack) {
 		// update context
 		if (!pSeekFormatContext) {
-			const auto bSuccess = bFromMem
-				? init_formatContext(&pSeekFormatContext, &pSeekAvioContext,
-					&pSeekMemBuf, const_cast<uint8_t*>(pMemBuf->getSrc()), pMemBuf->getSrcSize(),
-					pFormatContext->iformat)
-				: init_formatContext(&pSeekFormatContext, pFormatContext->url, pFormatContext->iformat);
-			if (!bSuccess) { return FFMpegException_InitFailed; }
-		}
+            const auto result = options.createInput
+                ? init_formatContext(&pSeekFormatContext, previewIO, pFormatContext->iformat)
+                : init_formatContext(&pSeekFormatContext, pFormatContext->url, pFormatContext->iformat);
+            if (result < 0) return result;
+        }
 
-        if (!pVGetCodecContext ) {
-            // force to share context
-            const auto sharedHardWareDeviceHelper = HoldHelper{ &bSharedHardWareDevice };
-            bSharedHardWareDevice = true;
-
-            if (init_videoCodecContext(&pVGetCodecContext, &VGetCodecCtxQpaque) != 0) {
-                return FFMpegException_InitFailed;
+        if (!pVGetCodecContext) {
+            VGetCodecCtxQpaque.hw_pix_fmt = VCodecCtxQpaque.hw_pix_fmt;
+            if (const int ret = init_videoCodecContext(&pVGetCodecContext, &VGetCodecCtxQpaque); ret < 0) {
+                avcodec_free_context(&pVGetCodecContext);
+                return ret;
             }
 		}
 
@@ -2176,21 +2224,11 @@ public:
         }
 
         // copy opaque context
-        VGetCodecCtxQpaque.hw_pix_fmt = VCodecCtxQpaque.hw_pix_fmt;
         pAdapter->CopyContext(VCodecCtxQpaque.hTextureCtx, VGetCodecCtxQpaque.hTextureCtx);
 
 		int response = seekFrame(pSeekFormatContext, video_stream_index, ms);
 
-		if (response < 0) {
-			return -1;
-		}
-
-		// keep current pts & clock
-        const auto clockHelper = HoldHelper{ &videoClock };
-        const auto ptsHelper = HoldHelper{ &videoPts };
-
-		videoClock = 0;
-		videoPts = 0;
+        if (response < 0) return response;
 
         gpu_flushCodecAndWait(pVGetCodecContext);
 		response = forwardFrame(pSeekFormatContext, pVGetCodecContext, ms / 1000.0, callBack, bAccurateSeek);
@@ -2198,22 +2236,71 @@ public:
 		return response;
 	}
 
+    // Shared policy previously implemented in the Windows Fusion wrapper.
+    int seek(int64_t ms, int flags, bool accurate, const FrameDataCallBack& callback) {
+        if (heldPreviewImage) return 0;
+        ms = std::max<int64_t>(ms, 0);
+        const bool single = isSingleFrame();
+        const auto bits = SeekFlagBits(flags);
+        const bool bGoto = single || (accurate && !(bits & AVSEEK_FLAG_BYTE));
+        if (!bGoto || (bits & SeekFlag_NoGoto))
+            return single ? 0 : set_videoPosition(ms, flags);
+
+        // Still images need a decode without repositioning their demuxer.
+        return decodeAtPosition(ms, flags, !single, callback);
+    }
+
 	// read next frame and handle loop automatically
-	inline int get_nextFrame(const FrameDataCallBack& callBack) {
-		int response = handleLoop();
-
-		if (!bFinish) { response = decode_frame(callBack); }
-
-		//do not wait audio finish to get fluent loop
-		//bFinish = bReadFinish && bVideoFinish && bAudioFinish;
-		bFinish = bReadFinish && bVideoFinish;
-
+    inline int get_nextFrame(const FrameDataCallBack& callBack) {
+        int response = handleLoop();
+        const unsigned char* presented = nullptr;
+        int stride = 0, height = 0;
+        bool updated = false;
+        {
+            std::lock_guard lockHelper(audioLock);
+            if (!bFinish) response = decode_frame([&](const unsigned char* data, int pitch, int rows) {
+                presented = data; stride = pitch; height = rows; updated = true;
+            });
+            // Preserve Windows' existing video-only fluent-loop policy.
+            bFinish = bReadFinish && bVideoFinish;
 #ifdef _CONSOLE
-		bJumped = false;
+            bJumped = false;
 #endif
+        }
+        if (updated) callBack(presented, stride, height);
+        return response;
+    }
+public:
+    bool holdCompletedImage() {
+        if (!bFinish || !previewFromStart || pVCodecContext->frame_num - frameNumAtSeek != 1) return false;
+        if (!isImageFormat()) return false;
+        heldPreviewImage = true;
+        frameCount = 1;
+        bFinish = false;
+        return true;
+    }
 
-		return response;
-	}
+
+public:
+    bool has_audio() const { return !bNoAudio; }
+    bool audio_finished() {
+        std::lock_guard lockHelper(audioLock);
+        return bNoAudio || audioDrained();
+    }
+    bool playback_finished() {
+        std::lock_guard lockHelper(audioLock);
+        if (!bFinish) return false;
+        if (bNoAudio)
+            return totalTimeInMs == INT64_MAX || get_externalClock() * 1000.0 >= totalTimeInMs;
+        if (!audioDrained()) return false;
+        if (get_audioClock() < audioOutputClock) return false;
+        // When audio ends first, the external clock runs through the last picture.
+        return get_masterClock() >= videoClock;
+    }
+    double get_playbackClock() {
+        std::lock_guard lockHelper(audioLock);
+        return get_masterClock() * 1000.0;
+    }
 
 	// ------------------------------------
 	// Volume
@@ -2221,17 +2308,19 @@ public:
 
 	// range: 0 ~ 100
 	inline void set_volume(const int volume) {
-		this->volume = static_cast<int>((Range(volume, 0, 100) / 100.0) * 128);
+        std::lock_guard lockHelper(audioLock);
+		this->volume = static_cast<int>((Range(volume, 0, 100) / 100.0) * maxVolume);
 	}
 
 	// range: 0 ~ 100
 	inline int get_volume() const {
-		return static_cast<int>((volume / 128.0) * 100);
+		return static_cast<int>((static_cast<double>(volume) / maxVolume) * 100);
 	}
 
 	// range: 0 ~ 128
 	inline void set_sdl_volume(const int volume) {
-		this->volume = Range(volume, 0, 128);
+        std::lock_guard lockHelper(audioLock);
+		this->volume = Range(volume, 0, maxVolume);
 	}
 
 	// range: 0 ~ 128
@@ -2243,52 +2332,24 @@ public:
 	// Audio control
 	// ------------------------------------
 
-	inline void set_audioTempo(float atempo) {
-#ifndef AUDIO_TEMPO
-		this->atempo = ATEMPO_DEFAULT;
+    inline int set_audioTempo(float value) {
+        std::lock_guard lockHelper(audioLock);
+#ifdef AUDIO_TEMPO
+        const auto newTempo = value > 0 ? (std::min)(value, ATEMPO_MAX) : ATEMPO_DEFAULT;
+        if (NearlyEqualFLT(atempo, newTempo) && (bNoAudio || filter_graph)) return 0;
+        if (!bNoAudio) {
+            PendingAudioFilters next;
+            const int result = prepareAudioFilters(next, newTempo);
+            if (result < 0) return result;
+            installAudioFilters(next);
+        }
+        rebaseExternalClock();
+        atempo = newTempo;
 #else
-		const auto newTempo = atempo > 0
-			? (std::min)(atempo, ATEMPO_MAX)
-			: ATEMPO_DEFAULT;
-
-		// won't update if param is the same		
-		if (NearlyEqualFLT(this->atempo, newTempo)) {
-			return;
-		}
-
-		this->atempo = newTempo;
-
-		// make sure member value is updated
-		if (this->bNoAudio) {
-			// reset timer, also trigger tempoTimer update
-			frameTimer = -1;
-
-			return;
-		}
-
-		std::string fliters;
-		auto tempo = this->atempo;
-
-		if (this->atempo > 2.0f) {
-			do {
-				fliters += "atempo=2.0,";
-			} while ((tempo /= 2) > 2.0f);
-		}
-		else if (this->atempo < 0.5f) {
-			do {
-				fliters += "atempo=0.5,";
-			} while ((tempo *= 2) < 0.5f);
-		}
-
-		fliters += std::format("atempo={:1.1f}", tempo);
-
-		if (strlen(filters_descr) != 0) {
-			fliters += std::format(",{}", filters_descr);
-		}
-
-		init_audioFilters(pFormatContext, pACodecContext, filter_graph, fliters.c_str());
-#endif //  AUDIO_TEMPO
-	}
+        atempo = ATEMPO_DEFAULT;
+#endif
+        return 0;
+    }
 
 	inline float get_audioTempo() const {
 		return this->atempo;
@@ -2298,21 +2359,21 @@ public:
 	using Mixer = std::function<void(void* dst, const void* src, size_t len, int volume)>;
 
 	inline int audio_fillData(uint8_t* stream, int len, const Setter& setter, const Mixer& mixer) {
-        SpinLockHelper lockHelper(&audioLock);
+        std::lock_guard lockHelper(audioLock);
 
-		this->audio_stream = stream;
-		this->audio_stream_len = len;
+        const int requested = len;
 		setter(stream, 0, len);
 
-		bool bValid = !bNoAudio && !bExit && !bPause && !bSeeking;
+		bool bValid = !bNoAudio && !bExit && !bPause && !audioPreroll;
 		if (!bValid) { return 0; }
-
-		this->audioCallbackStartPts = audioClock;
-		this->audioCallbackStartTimer = get_curTime();
+        if (audioDrained()) return 0;
+        const double callbackStart = get_curTime();
+        const double secondsPerFrame = pcmFrameDuration();
+        const double secondsPerByte = secondsPerFrame / pcmFrameBytes;
 
 		// check the lenth remain in audio cache
 		while (len > 0) {
-			if (this->bAudioCallbackPause) { break; }
+			if (bExit) { break; }
 
 			// check if we need to decode
 			if (audio_buf_index >= audio_buf_size) {
@@ -2323,32 +2384,57 @@ public:
 				});
 
 				// If error, output silence.
-				if (response < 0) {
-					audio_buf_size = SDL_AUDIO_BUFFER_SIZE;
-					memset(audio_buf, 0, AUDIO_BUFFER_SIZE);
-				}
+                if (response < 0) {
+                    audio_buf_size = audio_buf_index = 0;
+#ifndef _EXTERNAL_CLOCK_SYNC
+                    if (audioDrained()) {
+                        audioState.finishClock();
+                        anchorAudioEnd();
+                    }
+#endif
+                    return requested - len;
+                }
 				else {
 					// return the audio data length
-					audio_buf_size = response;
-				}
+                    audio_buf_size = response;
+                }
 
 				// reset write index
 				audio_buf_index = 0;
 			}
 
+            // An empty EOF callback must not replace the last real submission.
+            if (len == requested) {
+                audioCallbackStartPts = audioOutputClock;
+                audioCallbackTempo = atempo;
+                audioCallbackStartTimer = callbackStart;
+            }
+
+            // Preserve a source's delayed audio start as silence on the output
+            // timeline instead of jumping the video master clock to the first sample.
+            const double bufferedPts = audioPts + audio_buf_index * secondsPerByte;
+            if (bufferedPts > audioOutputClock + secondsPerFrame) {
+                const int silence = static_cast<int>((std::min)(static_cast<double>(len / pcmFrameBytes),
+                    std::ceil((bufferedPts - audioOutputClock) / secondsPerFrame))) * pcmFrameBytes;
+                if (silence) {
+                    len -= silence; stream += silence; audioOutputClock += silence * secondsPerByte;
+                    continue;
+                }
+            }
 			// calculate the remain length of decode cache, protect if exceeds
 			int wt_stream_len = static_cast<int>(audio_buf_size - audio_buf_index);
 			if (wt_stream_len > len) { wt_stream_len = len; }
 
 			// mix audio steam from given index
-			mixer(stream, audio_buf + audio_buf_index, len, volume);
+			mixer(stream, audio_buf.data() + audio_buf_index, wt_stream_len, volume);
 
 			// update
 			len -= wt_stream_len;
 			stream += wt_stream_len;
-			audio_buf_index += wt_stream_len;
+            audio_buf_index += wt_stream_len;
+            audioOutputClock += wt_stream_len * secondsPerByte;
 		}
 
-		return 0;
-	}
+        return requested - len;
+    }
 };

@@ -1,0 +1,19 @@
+name: PCM buffer regression
+on:
+  pull_request:
+    paths:
+      - .github/workflows/pcm-buffer.yml
+      - Extensions/_DeLib/PCMBuffer.h
+      - Extensions/Android_Gradle/tests/sdl_mixer/PCMBufferTest.cpp
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run PCM buffer regression
+        run: |
+          c++ -std=c++17 -pthread -Wall -Wextra -Werror -I Extensions/_DeLib \
+            Extensions/Android_Gradle/tests/sdl_mixer/PCMBufferTest.cpp -o /tmp/ofe-pcm-buffer-test
+          /tmp/ofe-pcm-buffer-test

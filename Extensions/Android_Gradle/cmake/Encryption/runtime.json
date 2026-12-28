@@ -1,0 +1,16 @@
+{
+  "inputs": "a1827ae211502807f8229607c65696819f1bd7e4a4af112761800584f4d31036",
+  "sha256": {
+    "app/src/main/jniLibs/arm64-v8a/libc++_shared.so": "cd61762848882a16c8244c964a6f396c0caa0b440588a210ce9cc4ab0e6d9f0c",
+    "app/src/main/jniLibs/arm64-v8a/libofe_encryption.so": "05e9d8e28a94f46eedf1d6f92e93e7478aa5ddb66978842cdf6cdb3efcfa30e9",
+    "app/src/main/jniLibs/armeabi-v7a/libc++_shared.so": "e7e20f6e0f3f181e853cea50373ecee2ccfe95c668dce72d0999b2469c92d0e1",
+    "app/src/main/jniLibs/armeabi-v7a/libofe_encryption.so": "999bcdca2be34a9beb4e703ab542a0f367049d1cce6e8da1e1f723f8e5fb63e9",
+    "app/src/main/jniLibs/x86/libc++_shared.so": "23ff3b208a61693deda577e381a7da775b104b6c5e997465802037ab8952d9f1",
+    "app/src/main/jniLibs/x86/libofe_encryption.so": "02dcaebfad3f17f2551109a2b026e3862b608b36e65c0fb15dabe081dfeb904f",
+    "app/src/main/jniLibs/x86_64/libc++_shared.so": "2e855857f80819737d25a663109fedf816a5e996a85423166806014a06593256",
+    "app/src/main/jniLibs/x86_64/libofe_encryption.so": "d7176eacb36bc5dc073df4a45d6768cbd23d6c130752d0bf1e7d2cb15f82a785",
+    "licenses/NDK-NOTICE.txt": "faf0dc52cf6ce9ab09a04b0c074a378dd2565ee1ed9bc1179d83793bcdba012e",
+    "licenses/NDK-TOOLCHAIN-NOTICE.txt": "789714a9076571c580cf531bdcebec776a4d889c12c3c1108adafc6e4338710a",
+    "licenses/OpenSSL.txt": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"
+  }
+}

@@ -116,6 +116,7 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 
 	rdPtr->bStrChanged = true;
 	rdPtr->pStr = new std::wstring(&edPtr->pText);
+	rdPtr->pFormats = new NeoStrFormatDefinitions;
 	
 	rdPtr->bFontChanged = true;
 
@@ -192,6 +193,7 @@ short WINAPI DLLExport DestroyRunObject(LPRDATA rdPtr, long fast)
 	
 	delete rdPtr->pStr;
 	delete rdPtr->pNeoStr;
+	delete rdPtr->pFormats;
 
     delete static_cast<NeoStr::IConData*>(rdPtr->pIConData);
 	delete static_cast<NeoStr::IConParamParser*>(rdPtr->pIConParamParser);
@@ -491,7 +493,7 @@ void WINAPI DLLExport EndFrame(mv _far *mV, DWORD dwReserved, int nFrameIndex)
 // if you remove the comments below.
 
 void WINAPI GetRunObjectFont(LPRDATA rdPtr, LOGFONT* pLf) {
-	memcpy(pLf, &rdPtr->logFont, sizeof(LOGFONT));
+	*pLf = NeoStrRendererGDIPlus::ToFusion(rdPtr->logFont);
 }
 
 // -------------------
@@ -500,7 +502,7 @@ void WINAPI GetRunObjectFont(LPRDATA rdPtr, LOGFONT* pLf) {
 // Change the font used by the object.
 // 
 void WINAPI SetRunObjectFont(LPRDATA rdPtr, LOGFONT* pLf, RECT* pRc) {
-    rdPtr->logFont = *pLf;
+    rdPtr->logFont = NeoStrRendererGDIPlus::FromFusion(*pLf);
     rdPtr->bFontChanged = true;
 }
 

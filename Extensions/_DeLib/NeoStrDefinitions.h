@@ -1,13 +1,13 @@
 ﻿#pragma once
 
-#include <exception>
+#include <stdexcept>
 
 // ------------
 // Char Defaults
 // ------------
-constexpr auto CHAR_SPACE = L' ';
-constexpr auto CHAR_EMSPACE = L'\x3000';
-constexpr auto CHAR_TAB = L'\t';
+constexpr auto CHAR_SPACE = U' ';
+constexpr auto CHAR_EMSPACE = U'\x3000';
+constexpr auto CHAR_TAB = U'\t';
 
 constexpr auto DEFAULT_EBORDER_OFFSET = 20;
 constexpr auto DEFAULT_FORMAT_RESERVE = 10;
@@ -15,7 +15,7 @@ constexpr auto DEFAULT_FORMAT_RESERVE = 10;
 constexpr auto DEFAULT_CHARACTER = CHAR_EMSPACE;
 constexpr auto EMPTY_CHAR = CHAR_SPACE;
 
-constexpr auto DEFAULT_PARAM = L" ";
+constexpr auto DEFAULT_PARAM = U" ";
 
 // ------------
 // New Line Char Count
@@ -55,13 +55,13 @@ constexpr auto FORMAT_OPERATION_GetRawStringByFilteredStringLength = 0b00000001;
 
 constexpr auto FORMAT_INVALID_ICON = -1;
 
-struct NeoStrFormatException final :std::exception {
+struct NeoStrFormatException final :std::runtime_error {
 private:
     int flag = 0;
 
 public:
-    NeoStrFormatException(char const* const pMsg, int flag = 0) noexcept
-        :std::exception(pMsg) {
+    NeoStrFormatException(char const* const pMsg, int flag = 0)
+        :std::runtime_error(pMsg) {
         this->flag = flag;
     }
 

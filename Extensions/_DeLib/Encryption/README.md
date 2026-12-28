@@ -33,6 +33,9 @@ The exported `Encryption_*` C function names are unchanged.
   It reads only the last ciphertext block and its predecessor to validate padding
   and determine size, then caches at most 64 KiB of plaintext on demand. FileSource
   serializes positioned reads so clones can serve separate decoders safely.
+- The FFmpeg integration lives in the FFMpeg plugin. The plugin passes
+  a DecryptReader directly to the AVIO callbacks. Neither
+  the core nor its installed headers depend on FFmpeg.
 - `CAPI.h` exposes C functions with opaque, explicitly destroyed
   contexts, caller-owned buffers and exception-to-result translation. The C ABI
   supports incremental ciphers/hashes, callback streams, FILE adapters and pull
@@ -69,6 +72,21 @@ ClearEncryptData explicitly clears input, output and cached string/hash results,
 while retaining Key/IV and buffer settings. A cleared input is invalid; a supplied
 zero-length input is valid and has the standard empty-string/file hash.
 
+The Windows FFMpeg event adapter streams encrypted files through DecryptReader.
+Set OFE_FFMPEG_LEGACY_CACHE=1 when building the extension to restore the Cache
+property and preload/erase actions. With that build, Cache must also be enabled
+on the object to use full-file caching.
+
+`FFMpegOptions::createInput` holds a factory capturing the source and reader
+constructor arguments. Each playback, preview or decoder retry gets its own
+reader and AVIO context. The callbacks in `FFMpegAVIO.h` handle seek flags,
+short reads, EOF and exceptions. Native files and URLs use FFmpeg protocols.
+
+The memory constructor borrows the exact address and length until playback
+and preview close. The caller keeps that storage alive. Legacy cache tracking
+uses the original address. The player closes each demuxer before freeing the
+current AVIO buffer, context and reader.
+
 ## Existing asset compatibility
 
 `Encryption/KeyGen.h` is the string-to-Key/IV entry point. It accepts arbitrary-length
@@ -90,7 +108,7 @@ normalization is applied, and string_view lengths preserve embedded NUL units.
 This retains the existing asset mapping; it is not a new salted/password KDF.
 
 KeyGen is used by Encryption::GenerateKey, the C ABI string derivation
-functions. The shared global helpers in `UnicodeConversion.h`
+functions, and the FFMpeg extension's encrypted-input selection. The shared global helpers in `UnicodeConversion.h`
 also preserve the byte representation of old wide-string inputs. This header is a C++17
 utility with no OpenSSL, Windows API or iconv dependency and is included by the
 `GeneralDefinition.h` umbrella. File I/O uses `std::filesystem::path` directly; the C ABI
@@ -186,6 +204,12 @@ consumer's native API level. Supply ABI-specific OpenSSL headers/libraries. The
 plugin's publisher must prebuild/package its owned native libraries and required
 STL/dependency binaries under jniLibs; do not replace Fusion's Gradle templates.
 The core needs no Java Runtime or JNI changes by itself.
+On Android's 32-bit ABIs at API 21–23, FileSource uses the available 64-bit
+descriptor I/O rather than unavailable 64-bit stdio declarations. The branch is
+guarded by Android/ABI/API macros; Windows, other operating systems, 64-bit
+Android and API 24+ retain their existing stdio path. Build with
+`_FILE_OFFSET_BITS=64`, as the CMake target already specifies.
+
 
 For iOS, compile separate device/simulator libraries with Apple's SDK and matching
 OpenSSL slices, then include the required libraries/headers in the consuming
@@ -205,9 +229,12 @@ ctest --test-dir build --output-on-failure
 The suite covers NIST CBC answers, frozen old Win32/Win64 derivation vectors,
 Unicode, arbitrary chunks, finalization/errors, short reads, random/EOF seeking,
 >4 GiB offsets, bounded first-read I/O, facade operations and compilation/calls
-from real C. `.github/workflows/encryption.yml` builds with native VS MSBuild on
-Windows and CMake on Linux/macOS. Full Fusion .mfx, Android APK and Apple
-exporter/device validation are separate from these core tests.
+from real C. If pkg-config locates FFmpeg development libraries, CMake also tests
+real encrypted WAV demuxing, payload equality, AVIO sizes, timestamp seeking and
+independent primary/secondary contexts. `.github/workflows/encryption.yml` builds
+with native VS MSBuild on Windows and CMake on Linux/macOS. Full Fusion .mfx,
+Android APK and Apple device/exporter validation are separate from these core tests.
+
 
 The existing NeoPic `Test_Encrypt.dat` / `Test_Origin.jpg` sample pair is also an
 independent asset-format regression, using password `12345678ABCDEFGH`. Tests

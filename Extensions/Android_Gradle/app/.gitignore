@@ -30,3 +30,13 @@
 
 !/src/main/java/Extensions/CExtLoad.java
 !/src/main/java/Extensions/CRunTemplate.java
+
+!/src/main/java/Extensions/CRunFFMpeg.java
+
+!/src/main/java/Extensions/CRunSDL_Mixer.java
+
+!/src/main/java/Extensions/CRunFini.java
+!/src/main/java/Extensions/CRunStringSplitter.java
+!/src/main/java/Extensions/CRunNeoStr.java
+!/src/main/java/Application/NeoPicEffect.java
+!/src/main/java/Extensions/CRunNeoPic.java

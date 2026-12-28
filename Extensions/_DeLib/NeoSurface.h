@@ -64,11 +64,11 @@ public:
         return ::GetSfCoef(this);
     }
 
-    inline void nSf_ReleaseSfCoef(SfCoef coef) {
+    inline void nSf_ReleaseSfCoef(const SfCoef& coef) {
         return ::ReleaseSfCoef(this, coef);
     }
 
-    inline void nSf_IteratePixel(std::function<void(int, int, const SfCoef, BYTE*, BYTE*)> process) {
+    inline void nSf_IteratePixel(std::function<void(int, int, const SfCoef&, BYTE*, BYTE*)> process) {
         IteratePixel(this, process);
     }
 

@@ -47,13 +47,38 @@ struct SfCoef {
 	int alphaPitch = 0;
 	int alphaByte = 0;
 	int alphaSz = 0;
+
+	SfCoef() = default;
+	SfCoef(const SfCoef&) = delete;
+	SfCoef& operator=(const SfCoef&) = delete;
+	~SfCoef() { unlock(); }
+
+	bool lockAlpha(LPSURFACE src);
+
+private:
+	// The surface is borrowed and must outlive the lock.
+	mutable LPSURFACE surface = nullptr;
+	BYTE* lockedBuffer = nullptr;
+	bool alphaLocked = false;
+
+	// Only the factories may transfer ownership when returning by value.
+	SfCoef(SfCoef&& other) noexcept
+		: pData(other.pData), pitch(other.pitch), byte(other.byte), sz(other.sz),
+		  pAlphaData(other.pAlphaData), alphaPitch(other.alphaPitch),
+		  alphaByte(other.alphaByte), alphaSz(other.alphaSz),
+		  surface(other.surface), lockedBuffer(other.lockedBuffer), alphaLocked(other.alphaLocked) {
+		other.surface = nullptr;
+	}
+	void unlock() const;
+
+	friend SfCoef GetSfCoef(LPSURFACE);
+	friend SfCoef GetSfAlphaCoef(LPSURFACE);
+	friend void ReleaseSfCoef(LPSURFACE, const SfCoef&);
 };
 
 inline SfCoef GetSfCoef(LPSURFACE pSf);
 inline void ReleaseSfCoef(LPSURFACE pSf, const SfCoef& coef);
 inline SfCoef GetSfAlphaCoef(LPSURFACE pSf);
-inline void ReleaseSfAlphaCoef(LPSURFACE pSf);
-inline void GetSfAlphaCoef(LPSURFACE pSf, SfCoef& pSfCoef);
 inline BYTE* GetPixelAddress(int width, int height, int x, int y, const SfCoef& coef);
 inline BYTE* GetAlphaPixelAddress(int width, int height, int x, int y, const SfCoef& coef);
 
@@ -776,7 +801,6 @@ inline bool IsOpaque(LPSURFACE pSf) {
 			}
 		}
 
-		ReleaseSfCoef(pSf, coef);
 		});
 
 	return bRet;
@@ -1186,7 +1210,6 @@ inline void _ForceAddAlpha(LPSURFACE Src, BYTE coef = 255) {
     if (!Src->HasAlpha()) { Src->CreateAlpha(); }
     const auto sfCoef = GetSfAlphaCoef(Src);
     memset(sfCoef.pAlphaData, coef, sfCoef.alphaSz);
-    ReleaseSfAlphaCoef(Src);
 }
 
 // add alpha then init to coef if surface doesn't have alpha channel
@@ -1757,8 +1780,6 @@ inline LPSURFACE PerspectiveTransformation(const LPSURFACE pSrc, const double ma
 			pAlphaPixel[0] = pSrcAlphaPixel[0];
 	});
 
-	ReleaseSfCoef(pSrc, pSrcCoef);
-
 	return pBitmap;
 }
 #endif
@@ -1770,67 +1791,63 @@ inline LPSURFACE PerspectiveTransformation(const LPSURFACE pSrc, const double ma
 //dec2rgb
 #define DEC2RGB(DEC) RGB(((DEC) >> 16), ((DEC) >> 8) & 0xff, (DEC) & 0xff)
 
-inline SfCoef GetSfCoef(LPSURFACE pSf) {
-	SfCoef pSfCoef = {};
-	
-    if (pSf == nullptr) { return pSfCoef; }
+inline bool SfCoef::lockAlpha(LPSURFACE src) {
+	if (!src || !src->HasAlpha()) return false;
+	if (alphaLocked || (lockedBuffer && surface != src)) return false;
 
-	int width = pSf->GetWidth();
-	int height = pSf->GetHeight();
-
-	// normal
-	pSfCoef.pData = (BYTE*)pSf->LockBuffer();
-
-	if (!pSfCoef.pData) { return pSfCoef; }
-
-	pSfCoef.pitch = pSf->GetPitch();
-	if (pSfCoef.pitch < 0) {
-		pSfCoef.pitch *= -1;
-		pSfCoef.pData -= pSfCoef.pitch * (height - 1);
+	pAlphaData = src->LockAlpha();
+	if (!pAlphaData) return false;
+	surface = src;
+	alphaLocked = true;
+	const int height = src->GetHeight();
+	alphaPitch = src->GetAlphaPitch();
+	if (alphaPitch < 0) {
+		alphaPitch = -alphaPitch;
+		pAlphaData -= alphaPitch * (height - 1);
 	}
-	pSfCoef.sz = pSfCoef.pitch * height;
-	pSfCoef.byte = pSf->GetDepth() >> 3;
-
-	// alpha
-    GetSfAlphaCoef(pSf, pSfCoef);
-
-	return pSfCoef;
+	alphaSz = alphaPitch * height;
+	alphaByte = 1;
+	return true;
 }
 
-inline void ReleaseSfCoef(LPSURFACE pSf, const SfCoef& coef) {
-	pSf->UnlockBuffer(coef.pData);	
-    ReleaseSfAlphaCoef(pSf);    // alpha
+inline void SfCoef::unlock() const {
+	if (!surface) return;
+	if (alphaLocked) surface->UnlockAlpha();
+	if (lockedBuffer) surface->UnlockBuffer(lockedBuffer);
+	surface = nullptr;
+}
+
+inline SfCoef GetSfCoef(LPSURFACE pSf) {
+	SfCoef coef;
+	if (!pSf) return coef;
+
+	coef.lockedBuffer = (BYTE*)pSf->LockBuffer();
+	if (!coef.lockedBuffer) return coef;
+	coef.surface = pSf;
+
+	// Keep the original lock address for UnlockBuffer on bottom-up surfaces.
+	const int height = pSf->GetHeight();
+	coef.pData = coef.lockedBuffer;
+	coef.pitch = pSf->GetPitch();
+	if (coef.pitch < 0) {
+		coef.pitch = -coef.pitch;
+		coef.pData -= coef.pitch * (height - 1);
+	}
+	coef.sz = coef.pitch * height;
+	coef.byte = pSf->GetDepth() >> 3;
+	coef.lockAlpha(pSf);
+	return coef;
 }
 
 inline SfCoef GetSfAlphaCoef(LPSURFACE pSf) {
-    SfCoef pSfCoef = {};
-    if (pSf == nullptr) { return pSfCoef; }
-    GetSfAlphaCoef(pSf, pSfCoef);
-
-    return pSfCoef;
+	SfCoef coef;
+	coef.lockAlpha(pSf);
+	return coef;
 }
 
-inline void ReleaseSfAlphaCoef(LPSURFACE pSf) {
-    if (pSf->HasAlpha()) { pSf->UnlockAlpha(); }
-}
-
-inline void GetSfAlphaCoef(LPSURFACE pSf, SfCoef& pSfCoef) {
-    if (pSf == nullptr) { return; }
-    if (!pSf->HasAlpha()) { return; }
-
-    int width = pSf->GetWidth();
-    int height = pSf->GetHeight();
-
-    pSfCoef.pAlphaData = pSf->LockAlpha();
-    if (!pSfCoef.pAlphaData) { return; }
-
-    pSfCoef.alphaPitch = pSf->GetAlphaPitch();
-    if (pSfCoef.alphaPitch < 0) {
-        pSfCoef.alphaPitch *= -1;
-        pSfCoef.pAlphaData -= pSfCoef.alphaPitch * (height - 1);
-    }
-    pSfCoef.alphaSz = pSfCoef.alphaPitch * height;
-    pSfCoef.alphaByte = 1;
+// Allow early release before the caller modifies or destroys the surface.
+inline void ReleaseSfCoef(LPSURFACE pSf, const SfCoef& coef) {
+	if (coef.surface == pSf) coef.unlock();
 }
 
 inline BYTE* GetPixelAddress(int width, int height, int x, int y, const SfCoef& coef) {
@@ -1859,7 +1876,6 @@ inline void ProcessPixel(LPSURFACE pSf, const std::function<void(const SfCoef& c
 		}
 
 		processor(coef);
-		ReleaseSfCoef(pSf, coef);
 	});
 }
 
@@ -2004,9 +2020,6 @@ inline bool MixAlpha(LPSURFACE pSrc, int srcX, int srcY, int srcWidth, int srcHe
 			alphaPixelD[0] = static_cast<BYTE>(result);
 		}
 	}
-
-	ReleaseSfCoef(pDst, dstCoef);
-	ReleaseSfCoef(pSrc, srcCoef);
 
 	return true;
 }

@@ -1,0 +1,84 @@
+name: Package Fini runtime
+on:
+  workflow_call:
+    inputs:
+      component:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  COMPONENT: ${{ inputs.component }}
+  PYTHONPATH: Extensions/_Script
+
+jobs:
+  lookup:
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.lookup.outputs.run }}
+      host: ${{ steps.lookup.outputs.host }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          import NativeArtifacts as native
+          component = os.environ['COMPONENT']
+          print('host=' + native.CONFIG['components'][component]['host'])
+          artifact = native.remote_artifact(native.artifact_name(component, native.fingerprint(component)))
+          if artifact:
+              print('run=' + str(artifact['workflow_run']['id']))
+          PY
+  native:
+    needs: lookup
+    if: needs.lookup.outputs.run == ''
+    uses: ./.github/workflows/native-artifacts.yml
+    with:
+      component: ${{ inputs.component }}
+      host: ${{ needs.lookup.outputs.host }}
+      revision: ${{ github.sha }}
+  package:
+    needs: [lookup, native]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --depth 1 Extensions/_3rdLib/simpleini
+      - if: inputs.component == 'fini-android'
+        run: git submodule update --init --depth 1 Extensions/_3rdLib/nlohmann
+      - name: Verify the native artifact and stage the Fusion runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ needs.lookup.outputs.run || github.run_id }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import NativeArtifacts as native
+          import FiniRelease as fini
+          component = os.environ['COMPONENT']
+          key = native.fingerprint(component)
+          root = Path('work/native') / native.artifact_name(component, key)
+          native.run('gh', 'run', 'download', os.environ['RUN'], '--name', root.name, '--dir', str(root))
+          native.verify(root, component, key)
+          package = {'fini-android': fini.package_android, 'encryption-ios': fini.package_ios}
+          package[component](root, Path('work/mobile'))
+          PY
+      - name: Inspect all Android binaries extracted from Fini.zip
+        if: inputs.component == 'fini-android'
+        run: FINI_MOBILE=work/mobile python3 Extensions/Android_Gradle/tests/fini/audit_native.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.component == 'fini-android' && 'Fini-Android' || 'Fini-iOS' }}
+          path: work/mobile/
+          if-no-files-found: error

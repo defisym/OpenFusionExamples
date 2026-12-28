@@ -2,6 +2,7 @@
 
 #include "JsonInterface.h"
 
+#include "WindowsCommon.h"
 #include "Encryption.h"
 #include "GeneralDefinition.h"
 
@@ -23,7 +24,7 @@ inline bool LoadJsonFile(JsonInterface& JI, const LPCWSTR pFileName, const LPCTS
 
     if (!ret) {
 #if !defined(RUN_ONLY)
-        MSGBOX(L"Json file load error");
+        MSGBOX(ConvertStrToWStr(JI.LastError()), L"Json file load error");
 #endif
     }
 

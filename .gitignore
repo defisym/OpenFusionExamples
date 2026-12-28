@@ -14,10 +14,13 @@ Extensions/*_Release.zip
 
 Extensions/*/ToInstall/Files/Data/Runtime/Android/*.zip
 Extensions/*/ToInstall/Files/Data/Runtime/Html5/*.js
+Extensions/*/ToInstall/Files/Data/Runtime/iPhone/*.ext
+Extensions/NeoStr/ToInstall/Files/Data/Runtime/iPhone/OFEEncryption-iOS.zip
 Extensions/Android_Extensions.lnk
 
 # Generated FFmpeg SDK and dependency downloads
 /Extensions/_3rdLib/FFmpeg-sdk/
+/Extensions/_3rdLib/FFmpeg-sdk-Android/
 /Extensions/_3rdLib/FFmpeg-build/out/
 
 # Python caches
@@ -25,3 +28,12 @@ __pycache__/
 # Generated OpenSSL SDK, vcpkg checkout and dependency caches
 /Extensions/_3rdLib/Encrypt-sdk/
 /Extensions/_3rdLib/Encrypt-build/out/
+
+# Platform crypto SDK uses the Windows version pin with Android binaries.
+/Extensions/_3rdLib/Encrypt-sdk-Android/
+
+# Local builds, toolchains, downloads and verification logs
+/work/
+
+# Per-user Visual Studio settings in dependency build projects
+/Extensions/_3rdLib/*-build/**/*.vcxproj.user

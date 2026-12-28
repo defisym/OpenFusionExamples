@@ -1,0 +1,25 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <_ZlibSource>$(MSBuildThisFileDirectory).</_ZlibSource>
+    <_ZlibBuild>$(MSBuildThisFileDirectory)out\$(Platform)-$(PlatformToolset)\$(Configuration)</_ZlibBuild>
+    <_ZlibConfig>Release</_ZlibConfig>
+    <_ZlibConfig Condition="$(Configuration.StartsWith('Debug'))">Debug</_ZlibConfig>
+    <_ZlibLibrary>$(_ZlibBuild)\lib\$(_ZlibConfig)\zlib.lib</_ZlibLibrary>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(_ZlibBuild)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(_ZlibLibrary);%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <Target Name="BuildFiniZlib" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)'!='true'"
+          Inputs="$(_ZlibSource)\CMakeLists.txt;$(_ZlibSource)\Zlib.props"
+          Outputs="$(_ZlibLibrary);$(_ZlibBuild)\include\zlib.h;$(_ZlibBuild)\include\zconf.h">
+    <Exec Command="&quot;$(OfeEncryptCMake)&quot; -S &quot;$(_ZlibSource)&quot; -B &quot;$(_ZlibBuild)&quot; -A $(Platform) -T $(PlatformToolset)" />
+    <Exec Command="&quot;$(OfeEncryptCMake)&quot; --build &quot;$(_ZlibBuild)&quot; --config $(_ZlibConfig) --target zlibstatic" />
+  </Target>
+</Project>

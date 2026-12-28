@@ -1,6 +1,7 @@
 """Packaging regression tests; no SDK, NDK or network required."""
 import hashlib
 import importlib.util
+import sys
 import io
 import json
 import subprocess
@@ -9,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '_Script'))
 spec = importlib.util.spec_from_file_location('ftw_publish', Path(__file__).resolve().parents[2] / '_Script/FindTheWay.py')
 publish = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publish)
@@ -32,13 +34,14 @@ class PublisherTests(unittest.TestCase):
             java / 'Extensions/Main.java': 'package Extensions; import static _DeLib.Helper.save; class Main {}',
             java / '_DeLib/Helper.java': 'package _DeLib; class Helper { Common value; }',
             java / '_DeLib/Common.java': 'package _DeLib; class Common {}',
-            native / 'FindTheWayJNI.cpp': '#include "Core.h"\n',
-            native / 'extra/Additional.cpp': '#include "Local.hpp"\n',
+            native / 'FindTheWayJNI.cpp': '#include "Core.h"\n#include "extra/Local.hpp"\n',
+            native / 'Fini/FiniJNI.cpp': '#include "ForeignImplementation.h"\n',
             native / 'extra/Local.hpp': '// local header\n',
             native / 'CMakeLists.txt': '# sources\n',
             core / 'Core.h': '#include "Base64.h"\n',
             third / 'Base64.h': '// external header\n',
             android / 'cmake/DeLibHelpers.cmake': '# configuration\n',
+            android / 'cmake/Fini/CMakeLists.txt': '# other plugin configuration\n',
             android / 'release.gradle': '// gradle\n',
             android / 'ReleaseSettings.gradle': '// settings\n',
             android / 'app/proguard-rules.pro': '# rules\n',
@@ -95,10 +98,12 @@ class PublisherTests(unittest.TestCase):
     def test_complete_recursive_dependencies(self):
         publish.stage_android(self.stage)
         for name in ['app/src/main/java/_DeLib/Helper.java', 'app/src/main/java/_DeLib/Common.java',
-                     'app/src/main/cpp/extra/Additional.cpp', 'app/src/main/cpp/extra/Local.hpp',
+                     'app/src/main/cpp/FindTheWayJNI.cpp', 'app/src/main/cpp/extra/Local.hpp',
                      'app/src/main/cpp/shared/_DeLib/Core.h', 'app/src/main/cpp/shared/_3rdLib/Base64.h',
                      'app/src/main/cpp/third_party/iconv/source.tar.gz']:
             self.assertTrue((self.stage / name).is_file(), name)
+        self.assertFalse((self.stage / 'app/src/main/cpp/Fini').exists())
+        self.assertFalse((self.stage / 'cmake/Fini').exists())
         manifest = json.loads((self.stage / 'FindTheWay-package-manifest.json').read_text())
         self.assertTrue(all(publish.digest(self.stage / p) == h for p, h in manifest.items()))
 
@@ -127,10 +132,11 @@ class PublisherTests(unittest.TestCase):
         toolchain = sdk / 'ndk' / publish.NDK_VERSION / 'build/cmake/android.toolchain.cmake'
         toolchain.parent.mkdir(parents=True)
         toolchain.touch()
-        cmake = sdk / 'cmake/3.31.8/bin/cmake'
+        suffix = '.exe' if publish.os.name == 'nt' else ''
+        cmake = sdk / 'cmake/3.31.8/bin' / ('cmake' + suffix)
         cmake.parent.mkdir(parents=True)
         cmake.touch()
-        ninja = cmake.parent / 'ninja'
+        ninja = cmake.parent / ('ninja' + suffix)
         ninja.touch()
         result = subprocess.CompletedProcess([], 0, 'cmake version 3.31.8\n', '')
         with patch.dict(publish.os.environ, {'ANDROID_HOME': str(sdk)}, clear=True), \

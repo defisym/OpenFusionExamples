@@ -3,7 +3,7 @@
 The production helpers live in `app/src/main/java/_3rdLib`. Their Windows references
 are `Extensions/_3rdLib/ObjectBase.h`, `ObjectSelection.h`, and `ObjectCreation.h`.
 
-Last reviewed Windows revision: `234676b7ed306f19a35ab6d69519a0ba6aa52598`.
+Last reviewed Windows revision: `1738c8194694364a0781070a5911f6f92fac5bd2`.
 The three Windows reference files had no local modifications at that review.
 For every Android extension/runtime update, follow the repository's
 [`android-runtime-parity` skill](../../../../.agents/skills/android-runtime-parity/SKILL.md)

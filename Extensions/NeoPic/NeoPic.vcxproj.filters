@@ -148,6 +148,24 @@
     <ClInclude Include="Definition.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoPicTexture.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoPicCache.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoPicRenderer.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="NeoPicTextureFusion.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="NeoPicImageIOFusion.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="NeoPicRendererFusion.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="Func.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -164,6 +182,27 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="..\_DeLib\Animation.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoPicAnimation.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\NeoPicNineSlice.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\HotSpot.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_DeLib\RGB.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_3rdLib\JsonInterface.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_3rdLib\JsonUtilities.h">
+      <Filter>Animation</Filter>
+    </ClInclude>
+    <ClInclude Include="..\_3rdLib\EasingFunctions.h">
       <Filter>Animation</Filter>
     </ClInclude>
     <ClInclude Include="AnimationInterface.h">

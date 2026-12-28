@@ -7,39 +7,34 @@ condition 27, which accepts a Windows-only `cSurface*`. On iOS use picture impor
 (condition 12) or an Active's fixed value/frame (condition 26). This is source
 coverage, not a claim that Fusion export or device tests have already passed.
 
-`Artifacts/Current` contains the author-built **ABI 2** core, built with Xcode
-27.2 (27B52) for iOS 17.0 device/simulator arm64. Source fingerprints and archive
-hashes match this revision; Windows can package these artifacts directly.
-ABI 2 adds unit/ZOC-aware searches, areas, line ranges, AOE, map display, caching
-and map-update callbacks. No shared algorithm header has been changed; the iOS
-C boundary calls the same C++ classes as Windows.
+Build FindTheWay **Run_Only Unicode / Win32** in Visual Studio. The Windows
+publisher verifies the local cache for the ABI 2 core (iOS 17.0, device and
+simulator arm64). On a miss it checks GitHub Actions, dispatches the hosted
+macOS job when necessary, verifies the resulting XCFramework and resumes
+packaging. Install Python 3.10+ on Windows and authenticate GitHub CLI
+(`gh auth login`) for remote lookup and dispatch. Push changes to native
+inputs before requesting their hosted build.
 
-Rebuild only after native sources, ABI or producer configuration change.
-Requires full Xcode selected with xcode-select, Python 3.10+, CMake 3.22+, and
-optionally Ninja. Both iOS device and simulator use arm64; no Intel/Rosetta slice.
+RunOnly generates `FindTheWay.ext`, stages it under
+`ToInstall/Files/Data/Runtime/iPhone`, installs it to Fusion and includes it
+in the combined release archive. When testing a custom Fusion installation,
+set `FusionRoot` or pass `/p:FusionRoot=...` to MSBuild.
 
-```sh
-set -o pipefail
-python3 Extensions/iOS/FindTheWay/build.py --minimum-ios 17.0 \
-  2>&1 | tee /tmp/findtheway-ios-build.log
-```
-
-Commit/transfer `Extensions/iOS/FindTheWay/Artifacts/Current` to Windows. Build
-FindTheWay **Run_Only Unicode / Win32** in Visual Studio once. Python 3.10+ is
-required there. RunOnly verifies the transferred core, creates `FindTheWay.ext`,
-installs it into Fusion and includes it in the combined ToInstall release archive.
-No Wine, GUI automation or Mac-generated .ext is required.
-
-For a non-default Fusion installation, set the `FusionRoot` environment variable
-before starting Visual Studio, or pass `/p:FusionRoot=...` to MSBuild. The default
-matches the existing Steam publisher; missing iPhone runtime directories fail
-explicitly. Standalone packaging/install is also available:
+Standalone packaging and installation use the same resolver:
 
 ```bat
-python Extensions\_Script\FindTheWayIOS.py --artifacts Extensions\iOS\FindTheWay\Artifacts\Current --install
+python Extensions\_Script\FindTheWayIOS.py --install
 ```
 
-## Configure the Fusion export on Mac
+Use `--artifacts <directory>` or `/p:FindTheWayIOSArtifacts=<directory>` to test
+an explicitly supplied, verified native bundle. The Apple Silicon build
+command remains available for local producer diagnosis with full Xcode:
+
+```sh
+python3 Extensions/iOS/FindTheWay/build.py --minimum-ios 17.0 --output /tmp/findtheway-core
+```
+
+## Configure a Fusion iOS export
 
 After each Fusion iOS export, close Xcode and run the included Python
 configurator in the exported folder before reopening the project:

@@ -76,6 +76,7 @@
     <LibraryPath>..\Lib;..\_3rdLib\FreeType\lib\$(Platform);$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Run_Only Unicode|Win32'">
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
     <OutDir>.\Obj\Unicode\Run_Only\</OutDir>
     <IntDir>.\Obj\Unicode\Run_Only\</IntDir>
     <LinkIncremental>false</LinkIncremental>
@@ -246,11 +247,49 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Extensions\Un
 copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\Unicode"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(NeoStrHarfBuzz)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>NEOSTR_HARFBUZZ_GPU;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(IntDir).;$(HarfBuzzInclude);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <FxCompile>
+      <AdditionalIncludeDirectories>$(HarfBuzzInclude);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ShaderModel>5.0</ShaderModel>
+      <EntryPointName>Main</EntryPointName>
+      <ObjectFileOutput></ObjectFileOutput>
+      <HeaderFileOutput>$(IntDir)%(Filename).inc</HeaderFileOutput>
+      <VariableName>%(Filename)</VariableName>
+    </FxCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(HarfBuzzLib);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>harfbuzz-gpu.lib;harfbuzz.lib;dwrite.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <None Include="Shader\NeoStrFragment.hlsli" />
+    <FxCompile Include="Shader\NeoStrVertex.hlsl">
+      <ExcludedFromBuild Condition="'$(NeoStrHarfBuzz)'!='true'">true</ExcludedFromBuild>
+      <ShaderType>Vertex</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Shader\NeoStrPixel.hlsl">
+      <ExcludedFromBuild Condition="'$(NeoStrHarfBuzz)'!='true'">true</ExcludedFromBuild>
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+  </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\_DeLib\Encryption.cpp" />
     <ClCompile Include="..\_DeLib\NeoStrContext.cpp" />
     <ClCompile Include="..\_DeLib\NeoStrContextFreeType.cpp" />
     <ClCompile Include="..\_DeLib\NeoStrContextGDIPlus.cpp" />
+    <ClCompile Include="..\_DeLib\NeoStrRendererGDIPlus.cpp" />
+    <ClCompile Include="..\_DeLib\NeoStrD3D11Frame.cpp">
+      <ExcludedFromBuild Condition="'$(NeoStrHarfBuzz)'!='true'">true</ExcludedFromBuild>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <ClCompile Include="..\_DeLib\NeoStrRendererHarfBuzz.cpp">
+      <ExcludedFromBuild Condition="'$(NeoStrHarfBuzz)'!='true'">true</ExcludedFromBuild>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="..\_DeLib\NeoStrFactory.cpp" />
     <ClCompile Include="..\_DeLib\NeoStrFontCache.cpp" />
     <ClCompile Include="..\_DeLib\NeoStrFontCacheFreeType.cpp" />
@@ -304,6 +343,17 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
     <ClInclude Include="..\_DeLib\Fusion.h" />
     <ClInclude Include="..\_DeLib\FusionUtilities.h" />
     <ClInclude Include="..\_DeLib\GeneralDefinition.h" />
+    <ClInclude Include="..\_DeLib\NeoStrFormats.h" />
+    <ClInclude Include="..\_DeLib\NeoStrFormatParser.h" />
+    <ClInclude Include="..\_DeLib\NeoStrRenderer.h" />
+    <ClInclude Include="..\_DeLib\NeoStrRendererGDIPlus.h" />
+    <ClInclude Include="..\_DeLib\NeoStrAdapter.h" />
+    <ClInclude Include="..\_DeLib\NeoStrAdapterFusion.h" />
+    <ClInclude Include="..\_DeLib\NeoStrCore.h" />
+    <ClInclude Include="..\_DeLib\NeoStrHarfBuzzBatch.h" />
+    <ClInclude Include="..\_DeLib\NeoStrD3D11Frame.h" />
+    <ClInclude Include="..\_DeLib\NeoStrRendererHarfBuzz.h" />
+    <ClInclude Include="..\_DeLib\NeoStrFontFiles.h" />
     <ClInclude Include="..\_DeLib\NeoStr.h" />
     <ClInclude Include="..\_DeLib\NeoStrContext.h" />
     <ClInclude Include="..\_DeLib\NeoStrContextFreeType.h" />
@@ -330,6 +380,9 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
   </ItemGroup>
   <Import Project="..\_DeLib\Encryption.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="PublishNeoStr" AfterTargets="Build" Condition="'$(Configuration)|$(Platform)'=='Run_Only Unicode|Win32' and '$(DesignTimeBuild)'!='true'">
+    <Exec Command="call &quot;$(ProjectDir)..\_Script\NeoStr.bat&quot; --configuration &quot;$(Configuration)&quot; --fusion &quot;C:\Steam\steamapps\common\Clickteam Fusion 2.5&quot;" />
+  </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
 </Project>

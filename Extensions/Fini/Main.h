@@ -64,7 +64,7 @@
 
 #define _NODISPLAY // for UpdateHoImgInfo
 
-struct Localization;
+namespace fini { class State; }
 
 typedef struct tagEDATA_V1
 {
@@ -141,28 +141,20 @@ typedef struct tagRDATA
 	rVal			rv;				// Alterable values
 
 	// Object's runtime data
-	//Auto Save
-	bool AutoSave = false;
-	bool Modified = false;
+	fini::State* state = nullptr;
 
-	std::wstring* AutoSaveFilePath = nullptr;
-	std::wstring* AutoSaveKey = nullptr;
-	
 	//ReturnStr
 	std::wstring* Str = nullptr;
 	
-	//ini
-	LPINI ini = nullptr;
-
 	std::wstring* SecLoopName = nullptr;
 	std::wstring* ItemLoopName = nullptr;
 
 	std::wstring* CurrentSec = nullptr;
 	std::wstring* CurrentItem = nullptr;
 	
-	Localization* pLocalization = nullptr;
+	bool linked = false;
+	long localizationFixed = 0;
 
-	Base64<std::wstring>* pB64 = nullptr;
 	std::wstring* b64Str = nullptr;
 
 	bool cf25p;

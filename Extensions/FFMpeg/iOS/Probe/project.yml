@@ -1,0 +1,28 @@
+name: FFMpegProbe
+options:
+  deploymentTarget:
+    iOS: '17.0'
+targets:
+  FFMpegProbe:
+    type: application
+    platform: iOS
+    sources:
+      - path: main.m
+      - path: video.mp4
+        buildPhase: resources
+      - path: video.enc
+        buildPhase: resources
+    configFiles:
+      Debug: Simulator.xcconfig
+      Release: Simulator.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.openfusionexamples.FFMpegProbe
+        INFOPLIST_FILE: Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CLANG_ENABLE_OBJC_ARC: YES
+        CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - framework: OFEVideo.xcframework
+        embed: true
+        codeSign: true

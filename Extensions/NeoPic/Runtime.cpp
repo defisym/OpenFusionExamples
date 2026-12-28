@@ -8,6 +8,7 @@
 
 // Common Include
 #include	"common.h"
+#include	"NeoPicRendererFusion.h"
 
 // DEBUGGER /////////////////////////////////////////////////////////////////
 
@@ -131,17 +132,12 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 	rdPtr->HWA = edPtr->HWA;
 	rdPtr->stretchQuality = edPtr->stretchQuality;
 	
-	// to create new surface, don't change
-	rdPtr->fromLib = true;
+	rdPtr->pPicture = new NeoPicPicture;
 
 	rdPtr->FileName = new std::wstring;
 	rdPtr->FilePath = new std::wstring;
 	rdPtr->RelativeFilePath = new std::wstring;
 	rdPtr->Key = new std::wstring;
-
-	rdPtr->src = nullptr;
-
-	rdPtr->isTransparent = transpTBD;
 
 	rdPtr->hotSpotPos = static_cast<HotSpotPos>(edPtr->hotSpotComboID);
 	rdPtr->zoomScale = { 1.0,1.0 };
@@ -149,6 +145,7 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 	rdPtr->pFrameCapture = CreateFrameCapture(rdPtr,
         NormalizeCaptureBackend(static_cast<std::uint32_t>(edPtr->captureBackend))).release();
 
+	rdPtr->pRenderer = new NeoPicRendererFusion(rdPtr);
 	rdPtr->pAI = new AnimationInterface(rdPtr);
 	rdPtr->pNS = new NineSliceInterface(rdPtr);
 
@@ -159,11 +156,6 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 
 		pData->bDX11 = D3D11(rdPtr);
 		pData->bPreMulAlpha = PreMulAlpha(rdPtr);
-
-		//Get specific
-		if (rdPtr->isLib) {
-			pData->SetClean(edPtr->autoClean, edPtr->memoryLimit, edPtr->sizeLimit);
-		}
 
 		//Update pointer
 		SetExtUserData(pData);
@@ -178,12 +170,8 @@ short WINAPI DLLExport CreateRunObject(LPRDATA rdPtr, LPEDATA edPtr, fpcob cobPt
 	rdPtr->pVRAMU = rdPtr->pData->pVRAMU;
 #endif
 
-	//Get specific
-	if (rdPtr->isLib) {		
-		rdPtr->pLib = rdPtr->pData->pLib;
-		rdPtr->pData->pPreloadHandler->ResumePreload(rdPtr);
-	}
-	
+	BindNeoPicLibrary(rdPtr, *edPtr);
+
 	// No errors
 	return 0;
 }
@@ -200,6 +188,8 @@ short WINAPI DLLExport DestroyRunObject(LPRDATA rdPtr, long fast)
    When your object is destroyed (either with a Destroy action or at the end of
    the frame) this routine is called. You must free any resources you have allocated!
 */
+	UnbindNeoPicLibrary(rdPtr);
+
 	//Display
 	delete rdPtr->pLoadCallbackInfo;
 
@@ -215,14 +205,9 @@ short WINAPI DLLExport DestroyRunObject(LPRDATA rdPtr, long fast)
 
 	delete rdPtr->pAI;
 	delete rdPtr->pNS;
-
-	if (rdPtr->isLib) {
-		rdPtr->pData->pPreloadHandler->PausePreload();
-	}
-	else {
-		DetachFromLib(rdPtr);
-		FreeColMask(rdPtr->pColMask);
-	}
+	delete rdPtr->pRenderer;
+	delete rdPtr->pPicture;
+	if (!rdPtr->isLib) FreeColMask(rdPtr->pColMask);
 
 	// No errors
 	return 0;
@@ -265,14 +250,14 @@ short WINAPI DLLExport HandleRunObject(LPRDATA rdPtr)
    At the end of the loop this code will run
 */
 
-    rdPtr->pFrameCapture->Update(rdPtr); // Source preparation only; capture stays synchronous.
-
+	rdPtr->pFrameCapture->Update(rdPtr);
+	RefreshPicture(rdPtr);
 	rdPtr->pAI->UpdateAnimation();
 	rdPtr->pNS->Render();
 
-	if (rdPtr->isLib) {
-		rdPtr->pData->AutoClean();
-		rdPtr->pData->MergeLib(rdPtr);
+	if (rdPtr->isLib && rdPtr->pLib->ActiveObject() == rdPtr) {
+		rdPtr->pLib->AutoClean();
+		rdPtr->pLib->MergeLib();
 	}
 
 	if (!rdPtr->isLib && rdPtr->rc.rcChanged) {
@@ -294,27 +279,10 @@ short WINAPI DLLExport DisplayRunObject(LPRDATA rdPtr)
    If you return REFLAG_DISPLAY in HandleRunObject this routine will run.
 */
 	if (CanDisplay(rdPtr)) {
-		// Begin render process...
-		const LPSURFACE ps = WinGetSurface((int)rdPtr->rHo.hoAdRunHeader->rhIdEditWin);
-
-		// On-screen coords
-		const int screenX = rdPtr->rHo.hoX - rdPtr->rHo.hoAdRunHeader->rhWindowX;
-		const int screenY = rdPtr->rHo.hoY - rdPtr->rHo.hoAdRunHeader->rhWindowY;
-
-		HandleFlip(rdPtr);
-		
-		DWORD flags = 0;
-
-		if (rdPtr->stretchQuality) {
-			flags |= STRF_RESAMPLE;
-		}
-
-		rdPtr->src->BlitEx(*ps, (float)screenX, (float)screenY,
-			abs(rdPtr->zoomScale.XScale), abs(rdPtr->zoomScale.YScale), 0, 0,
-			rdPtr->src->GetWidth(), rdPtr->src->GetHeight(), &rdPtr->hotSpot, rdPtr->angle,
-			(rdPtr->rs.rsEffect & EFFECTFLAG_TRANSPARENT) ? BMODE_TRANSP : BMODE_OPAQUE,
-			BlitOp(rdPtr->rs.rsEffect & EFFECT_MASK),
-			rdPtr->rs.rsEffectParam, flags);
+		const auto rh = rdPtr->rHo.hoAdRunHeader;
+		RefreshPicture(rdPtr);
+		rdPtr->pRenderer->Display(*rdPtr->pPicture, rdPtr->rHo.hoX, rdPtr->rHo.hoY,
+			rh->rhWindowX, rh->rhWindowY, PictureTransform(rdPtr));
 	}
 
 	// Ok
@@ -359,20 +327,24 @@ LPSMASK WINAPI DLLExport GetRunObjectCollisionMask(LPRDATA rdPtr, LPARAM lParam)
 		}
 
 		// Transparent? Create mask
+		RefreshPicture(rdPtr);
 		LPSMASK pMask = rdPtr->pColMask;
 
 		if (pMask == nullptr) {
-			GetTransformedBitmap(rdPtr, rdPtr->src, [&] (const LPSURFACE pBitmap) {				
-				DWORD dwMaskSize = pBitmap->CreateMask(nullptr, lParam);
+			WithPictureBitmap(rdPtr,
+				[&](const NeoPicTexture& bitmap, int, int) {
+					const auto pBitmap = NeoPicTextureFusion::Native(bitmap);
+					DWORD dwMaskSize = pBitmap->CreateMask(nullptr, lParam);
 
-				if (dwMaskSize != 0) {
-					pMask = (LPSMASK)calloc(dwMaskSize, 1);
+					if (dwMaskSize != 0) {
+						pMask = (LPSMASK)calloc(dwMaskSize, 1);
 
-					if (pMask != nullptr) {
-						pBitmap->CreateMask(pMask, lParam);
-						rdPtr->pColMask = pMask;
+						if (pMask != nullptr) {
+							pBitmap->CreateMask(pMask, lParam);
+							rdPtr->pColMask = pMask;
+						}
 					}
-				}});
+				});
 		}
 
 		// Note: for active objects, lParam is always the same.
@@ -693,19 +665,19 @@ void WINAPI DLLExport GetDebugItem(LPTSTR pBuffer, LPRDATA rdPtr, int id)
 	case DB_LIBSIZE:
 		libFilter(L"Lib Size: %d", L"Lib Size: %s", libNegative, 
 			[&](LPCWSTR pattern) {
-			swprintf_s(pBuffer, DB_BUFFERSIZE, pattern, rdPtr->pLib->size());
+			swprintf_s(pBuffer, DB_BUFFERSIZE, pattern, rdPtr->pLib->entries.size());
 			});
 		break;
 	case DB_LIBMEMUSE:
 		libFilter(L"Auto Clean Cache: %s", L"Auto Clean Cache: %s", libNegative,
 			[&](LPCWSTR pattern) {
-			swprintf_s(pBuffer, DB_BUFFERSIZE, pattern, rdPtr->pData->autoClean ? L"True" : L"False");
+			swprintf_s(pBuffer, DB_BUFFERSIZE, pattern, rdPtr->pLib->autoClean ? L"True" : L"False");
 			});
 		break;
 	case DB_FROMLIB:
 		displayFilter(L"From Lib: %s", L"From Lib: %s", displayNegative,
 			[&](LPCWSTR pattern) {
-			swprintf_s(pBuffer, DB_BUFFERSIZE, pattern, rdPtr->fromLib ? L"True" : L"False");
+			swprintf_s(pBuffer, DB_BUFFERSIZE, pattern, rdPtr->pPicture->Entry() ? L"True" : L"False");
 			});
 		break;
 	case DB_FILENAME:

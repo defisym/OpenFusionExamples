@@ -50,6 +50,7 @@ struct NineSliceInterface;
 
 #include	"GeneralDefinition.h"
 #include	"Definition.h"
+#include	"NeoPicRenderer.h"
 
 // Specific to this cox
 #include	"resource.h"
@@ -63,6 +64,7 @@ struct NineSliceInterface;
 #include	"FusionUtilities.h"
 #include	"Fusion.h"
 
+#include	"NeoPicImageIOFusion.h"
 #include	"Func.h"
 #include	"FrameCapture.h"
 

@@ -1,0 +1,26 @@
+{
+  "plugin": "NeoStr",
+  "run_only": "Run_Only Unicode",
+  "platforms": ["android", "ios"],
+  "dependencies": {
+    "neostr-android": ["encryption-android"],
+    "encryption-android": [],
+    "neostr-ios": ["encryption-ios"],
+    "encryption-ios": []
+  },
+  "android": {
+    "common": "encryption-android",
+    "component": "neostr-android",
+    "ndk": "28.2.13676358",
+    "cmake": "3.22.1",
+    "command_line_tools": "19.0",
+    "native_api": 26,
+    "abis": ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"]
+  },
+  "ios": {
+    "common": "encryption-ios",
+    "component": "neostr-ios",
+    "minimum": "17.0",
+    "architectures": {"device": ["arm64"], "simulator": ["arm64"]}
+  }
+}
