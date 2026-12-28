@@ -8,35 +8,11 @@
 #include <optional>
 #include <utility>
 
-struct SurfaceMemUsage {
-    std::uint64_t estimateRAMSizeMB = 0;
-    std::uint64_t estimateVRAMSizeMB = 0;
+#include "Graphics/Texture.h"
 
-    SurfaceMemUsage& operator+=(SurfaceMemUsage other) {
-        estimateRAMSizeMB += other.estimateRAMSizeMB;
-        estimateVRAMSizeMB += other.estimateVRAMSizeMB;
-        return *this;
-    }
-};
-
-// Each handle owns one backend resource. Replacing pixels publishes a new
-// handle so consumers can distinguish two images with identical dimensions.
-class NeoPicTexture {
-public:
-    struct Size {
-        int width = 0, height = 0;
-        bool operator==(const Size&) const = default;
-    };
-
-    virtual ~NeoPicTexture() = default;
-    virtual Size GetSize() const = 0;
-    virtual bool IsValid() const = 0;
-    virtual bool IsHardware() const = 0;
-    virtual bool IsTransparent() const = 0;
-    virtual SurfaceMemUsage GetEstimateMemUsage() const = 0;
-};
-
-using NeoPicTextureHandle = std::shared_ptr<NeoPicTexture>;
+using SurfaceMemUsage = ofe::graphics::SurfaceMemUsage;
+using NeoPicTexture = ofe::graphics::Texture;
+using NeoPicTextureHandle = ofe::graphics::TextureHandle;
 
 // Only the owner thread changes the library. The preload thread reads the
 // totals without walking the map or touching any graphics resources.

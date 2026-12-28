@@ -152,10 +152,10 @@ void Object::Change(Assets& assets, int action, Object* other, const std::wstrin
         const auto& src = static_cast<const NeoPicPixels&>(*picture.Original());
         NeoPicTextureHandle output;
         if (action == 15) {
-            output = NeoPicRaster::Perspective(src,file,t.hotX,t.hotY);
+            output = ofe::graphics::Raster::Perspective(src,file,t.hotX,t.hotY);
             if (output) anchor = HotSpotPos::CUSTOM;
-        } else if (action == 24) output = NeoPicRaster::StackBlur(src,int(x),float(y),int(z));
-        else output = NeoPicRaster::ChangeAlpha(src,int(x),int(y));
+        } else if (action == 24) output = ofe::graphics::Raster::StackBlur(src,int(x),float(y),int(z));
+        else output = ofe::graphics::Raster::ChangeAlpha(src,int(x),int(y));
         if (output) {
             picture.SetLocal(std::move(output));
             if (action == 32) Loaded(path);
@@ -469,7 +469,7 @@ Application::Bitmap Application::Output(Assets& assets, std::int64_t id, int op,
     } else {
         result.image = std::dynamic_pointer_cast<NeoPicPixels>(SourceImage(o,assets,path,key));
         if (op == 31 && result.image && result.image->GetSize() != NeoPicTexture::Size{width,height})
-            result.image = NeoPicRaster::Resize(*result.image,{width,height});
+            result.image = ofe::graphics::Raster::Resize(*result.image,{width,height});
     }
     return result;
 }

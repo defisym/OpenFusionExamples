@@ -220,6 +220,7 @@
         "Extensions/iOS/NeoPic/build.py",
         "Extensions/iOS/NeoPic/OFENeoPic.mm",
         "Extensions/iOS/NeoPic/Runtime/OFENeoPic.h",
+        "Extensions/_DeLib/Graphics",
         "Extensions/_DeLib/NeoPic",
         "Extensions/_DeLib/NeoPic*.h",
         "Extensions/_DeLib/Encryption/CAPI.h",

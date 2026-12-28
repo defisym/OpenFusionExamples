@@ -18,8 +18,8 @@ filter, shader index and independent secondary sampler leases.
 
 ## Software fallback
 
-NeoPicRaster.cpp uses 128-bit compiler vectors for NEON and SSE2 targets with
-Clang or GCC 12+. Define NEOPIC_FORCE_SCALAR=1 when compiling the translation
+The shared _DeLib/Graphics/Raster.cpp uses 128-bit compiler vectors for NEON and SSE2 targets with
+Clang or GCC 12+. Define OFE_RASTER_FORCE_SCALAR=1 when compiling the translation
 unit to select the original scalar kernels. Unsupported targets use those kernels
 automatically. Operations cover ARGB to RGBA conversion, optional premultiplication,
 alpha replacement, transparency scanning, horizontal mirroring and the four

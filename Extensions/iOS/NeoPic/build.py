@@ -28,7 +28,7 @@ def build(work, output):
                  "-I", EXT / "_DeLib", "-I", EXT / "_3rdLib"]
         objects = []
         for unit in [SRC / "NeoPicRuntime.cpp", SRC / "NeoPicAssets.cpp", SRC / "NeoPicRaster.cpp",
-                     HERE / "OFENeoPic.mm"]:
+                     EXT / "_DeLib/Graphics/Raster.cpp", HERE / "OFENeoPic.mm"]:
             obj = folder / (unit.stem + ".o")
             run(*flags, *(["-fobjc-arc", "-fobjc-exceptions"] if unit.suffix == ".mm" else []),
                 "-c", unit, "-o", obj)

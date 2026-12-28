@@ -8,6 +8,18 @@ using Image = NeoPicPixels;
 // Compare actual bytes, including unaligned destinations and incomplete vectors.
 static void CheckKernels() {
     NeoPicRaster renderer;
+    using namespace ofe::graphics;
+    std::uint32_t rows[] = {4,5,6,0xdeadbeef,1,2,3,0xdeadbeef};
+    PixelView flipped(rows+4,{3,2},-16);
+    auto copy = Raster::Mirror(flipped,false);
+    CHECK(copy->Data()[0]==4 && copy->Data()[5]==3);
+    std::uint8_t bytes[24]{};
+    flipped.Upload(bytes,sizeof(bytes),false);
+    CHECK(bytes[2]==1 && bytes[22]==6);
+    try {
+        PixelView bad(rows,{3,2},8);
+        CHECK(false);
+    } catch (const std::invalid_argument&) {}
     for (int w : {1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 257}) {
         Image src({w,5});
         CHECK(src.IsTransparent());
@@ -32,7 +44,7 @@ static void CheckKernels() {
         for (int i = 0; i < w*5; ++i)
             CHECK(row[i]==src.Data()[(i/w+1)*w-1-i%w]);
         for (int alpha : {-1, 0, 137, 255}) {
-            auto keyed = NeoPicRaster::ChangeAlpha(src,-1,alpha);
+            auto keyed = ofe::graphics::Raster::ChangeAlpha(src,-1,alpha);
             for (int i = 0; i < w*5; ++i) {
                 unsigned p = src.Data()[i], rgb = p & 0xffffff;
                 CHECK(keyed->Data()[i]==(!rgb ? 0u : alpha==-1 ? p : rgb|(unsigned(alpha)<<24)));
@@ -70,24 +82,24 @@ int main() {
     CHECK(!renderer.OffsetImage(input,-1,0,true)->IsTransparent());
     CHECK(!renderer.Mosaic(input,{0,10}));
 
-    auto keyed = NeoPicRaster::ChangeAlpha(input,0x0000ff,128);
+    auto keyed = ofe::graphics::Raster::ChangeAlpha(input,0x0000ff,128);
     CHECK(keyed->Data()[0] == 0x00ff0000 && keyed->Data()[1] == 0x800000ff);
-    CHECK(NeoPicRaster::ChangeAlpha(input,-1,-1)->IsTransparent());
+    CHECK(ofe::graphics::Raster::ChangeAlpha(input,-1,-1)->IsTransparent());
     CHECK(input.Data()[0] == 0xffff0000);
     Image impulse({3,1});
     impulse.Data()[1] = 0xffffffff;
-    auto blur = NeoPicRaster::StackBlur(impulse,1,1,2);
+    auto blur = ofe::graphics::Raster::StackBlur(impulse,1,1,2);
     CHECK(blur->Data()[0] == 0x3f3f3f3f && blur->Data()[1] == 0x7f7f7f7f && blur->Data()[2] == 0x3f3f3f3f);
     Image solid({1,1});
     solid.Data()[0] = 0xffffffff;
-    CHECK(NeoPicRaster::StackBlur(solid,254,100,-1)->Data()[0] == 0xffffffff);
+    CHECK(ofe::graphics::Raster::StackBlur(solid,254,100,-1)->Data()[0] == 0xffffffff);
     int hx = 1, hy = 0;
-    CHECK(!NeoPicRaster::Perspective(input,L"{{1,0,0},{0,0,0},{0,0,1}}",hx,hy));
-    CHECK(!NeoPicRaster::Perspective(input,L"{{1,0,0},{0,1,0},{-1,0,1}}",hx,hy));
-    auto warp = NeoPicRaster::Perspective(input,L"{{2,0,0},{0,1,0},{0,0,1}}",hx,hy);
+    CHECK(!ofe::graphics::Raster::Perspective(input,L"{{1,0,0},{0,0,0},{0,0,1}}",hx,hy));
+    CHECK(!ofe::graphics::Raster::Perspective(input,L"{{1,0,0},{0,1,0},{-1,0,1}}",hx,hy));
+    auto warp = ofe::graphics::Raster::Perspective(input,L"{{2,0,0},{0,1,0},{0,0,1}}",hx,hy);
     CHECK(warp && warp->GetSize() == Image::Size{4,1} && hx == 2 && hy == 0);
     CHECK(warp->Data()[1] == 0xffff0000 && warp->Data()[2] == 0x000000ff);
-    CHECK(!NeoPicRaster::Resize(input,{INT32_MAX,2}));
+    CHECK(!ofe::graphics::Raster::Resize(input,{INT32_MAX,2}));
 
     NeoPicRenderer::Tiles tiles;
     for (int i = 0; i < 9; ++i) {
