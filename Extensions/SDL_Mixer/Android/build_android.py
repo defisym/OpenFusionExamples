@@ -61,6 +61,16 @@ def prepare(cache: Path):
         sources[name]=destination
     return sources
 
+def audio_codecs_command(cmake, sources, directory, stage):
+    return [cmake,'-S',sources['AudioCodecs'],'-B',directory/'codecs-build',
+        '-DCMAKE_BUILD_TYPE=Release','-DCMAKE_INSTALL_PREFIX='+str(stage),
+        '-DCMAKE_POLICY_VERSION_MINIMUM=3.5','-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
+        '-DSDL2_REPO_PATH='+str(stage),'-DSDL2_INSTALL_DIR='+str(stage),
+        '-DDOWNLOAD_SDL2_DEPENDENCY=OFF','-DUSE_LOCAL_SDL2=OFF',
+        '-DCODECS_BUILD_SHARED=OFF','-DCODECS_BUILD_STATIC=ON',
+        '-DBUILD_ADLMIDI=OFF','-DBUILD_OPNMIDI=OFF','-DBUILD_MPG123=OFF','-DBUILD_FLAC=OFF',
+        '-DGME_YM2612_EMU=GENS']
+
 def build(sources, build_root: Path, cmake: Path, ndk: Path | None, abis, jobs=4, tests=False, ninja=None, codecs=True):
     builds={}
     if ninja is None and os.name=='nt' and cmake.with_name('ninja.exe').is_file(): ninja=cmake.with_name('ninja.exe')
@@ -98,14 +108,7 @@ def build(sources, build_root: Path, cmake: Path, ndk: Path | None, abis, jobs=4
             if not sdl_library.exists():
                 sdl_library=next((directory/'lib'/name for name in ['libSDL2-2.0.so','libSDL2.dylib','libSDL2-2.0.dylib'] if (directory/'lib'/name).exists()),sdl_library)
             shutil.copy2(sdl_library,stage/'lib'/('libSDL2.dylib' if sdl_library.suffix=='.dylib' else 'libSDL2.so'))
-            codec_command=[cmake,'-S',sources['AudioCodecs'],'-B',directory/'codecs-build',
-                '-DCMAKE_BUILD_TYPE=Release','-DCMAKE_INSTALL_PREFIX='+str(stage),
-                '-DCMAKE_POLICY_VERSION_MINIMUM=3.5','-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
-                '-DSDL2_REPO_PATH='+str(stage),'-DSDL2_INSTALL_DIR='+str(stage),
-                '-DDOWNLOAD_SDL2_DEPENDENCY=OFF','-DUSE_LOCAL_SDL2=OFF',
-                '-DCODECS_BUILD_SHARED=OFF','-DCODECS_BUILD_STATIC=ON',
-                '-DBUILD_ADLMIDI=OFF','-DBUILD_OPNMIDI=OFF','-DBUILD_MPG123=OFF','-DBUILD_FLAC=OFF',
-                '-DGME_YM2612_EMU=GENS']
+            codec_command=audio_codecs_command(cmake,sources,directory,stage)
             if ninja:codec_command+=['-G','Ninja','-DCMAKE_MAKE_PROGRAM='+str(ninja)]
             elif os.name=='nt':codec_command+=['-G','Ninja']
             if ndk and abi in ('armeabi-v7a','x86'):codec_command+=['-DHAVE_FSEEKO:BOOL=OFF']
