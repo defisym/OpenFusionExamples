@@ -5,7 +5,44 @@
 using Image = NeoPicPixels;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { std::fprintf(stderr,"Failure at %d\n",__LINE__); std::abort(); } } while (false)
 
+// Compare actual bytes, including unaligned destinations and incomplete vectors.
+static void CheckKernels() {
+    NeoPicRaster renderer;
+    for (int w : {1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 257}) {
+        Image src({w,5});
+        CHECK(src.IsTransparent());
+        src.Data()[w*5-1] = 0x01000000;
+        CHECK(!src.IsTransparent());
+        for (int i = 0; i < w*5; ++i) src.Data()[i] = 0x9e3779b9u * i;
+        for (bool pm : {false,true}) {
+            std::vector<std::uint8_t> bytes(w*20+2, 0xaa);
+            src.Upload(bytes.data()+1,w*20,pm);
+            CHECK(bytes.front()==0xaa && bytes.back()==0xaa);
+            for (int i = 0; i < w*5; ++i) {
+                const unsigned pixel = src.Data()[i], a = pixel >> 24;
+                CHECK(bytes[4*i+4]==a);
+                for (int c = 0; c < 3; ++c) {
+                    auto v = (pixel >> (16-8*c)) & 255;
+                    CHECK(bytes[4*i+1+c]==(pm ? (v*a+127)/255 : v));
+                }
+            }
+        }
+        auto reversed = renderer.Mirror(src,true);
+        auto* row = static_cast<Image&>(*reversed).Data();
+        for (int i = 0; i < w*5; ++i)
+            CHECK(row[i]==src.Data()[(i/w+1)*w-1-i%w]);
+        for (int alpha : {-1, 0, 137, 255}) {
+            auto keyed = NeoPicRaster::ChangeAlpha(src,-1,alpha);
+            for (int i = 0; i < w*5; ++i) {
+                unsigned p = src.Data()[i], rgb = p & 0xffffff;
+                CHECK(keyed->Data()[i]==(!rgb ? 0u : alpha==-1 ? p : rgb|(unsigned(alpha)<<24)));
+            }
+        }
+    }
+}
+
 int main() {
+    CheckKernels();
     NeoPicRaster renderer;
     Image input({2,1});
     input.Data()[0] = 0xffff0000;

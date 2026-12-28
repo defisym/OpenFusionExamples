@@ -2,9 +2,42 @@
 #include <bit>
 #include <sstream>
 #include <thread>
+#include <cstring>
+
+// Both mobile toolchains use Clang. Request only baseline 128-bit operations
+// for a target that already enables NEON or SSE2. No extra ISA flags needed.
+#if !defined(NEOPIC_FORCE_SCALAR) && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)) && \
+    (defined(__ARM_NEON) || defined(__SSE2__)) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define NEOPIC_SIMD 1
+#else
+#define NEOPIC_SIMD 0
+#endif
 
 namespace {
 using Image = NeoPicPixels;
+#if NEOPIC_SIMD
+using U32x4 = std::uint32_t __attribute__((vector_size(16)));
+using U8x4 = std::uint8_t __attribute__((vector_size(4)));
+
+U32x4 Load4(const void* p) {
+    U32x4 v;
+    std::memcpy(&v, p, sizeof(v));
+    return v;
+}
+void Store4(void* p, U32x4 v) { std::memcpy(p, &v, sizeof(v)); }
+
+// Round each 8-bit product exactly as (channel * alpha + 127) / 255.
+U32x4 Premultiply(U32x4 channel, U32x4 alpha) {
+    auto n = channel * alpha + 128u;
+    return (n + (n >> 8)) >> 8;
+}
+
+U32x4 Channels(unsigned pixel) {
+    U8x4 bytes;
+    std::memcpy(&bytes, &pixel, sizeof(bytes));
+    return __builtin_convertvector(bytes, U32x4);
+}
+#endif
 
 // Sample in premultiplied space to avoid color fringes at transparent edges.
 std::uint32_t Filter(const Image& src, double x, double y) {
@@ -68,13 +101,82 @@ std::shared_ptr<Image> NeoPicRaster::Resize(const Image& src, Size size) {
     return dst;
 }
 
+bool NeoPicPixels::IsTransparent() const {
+    std::size_t n = 0;
+#if NEOPIC_SIMD
+    for (; n + 4 <= pixels.size(); n += 4) {
+        const auto a = Load4(Data()+n) >> 24;
+        if (a[0] | a[1] | a[2] | a[3]) return false;
+    }
+#endif
+    return std::none_of(pixels.begin()+n, pixels.end(), [](auto argb) { return argb >> 24; });
+}
+
+void NeoPicPixels::Upload(std::uint8_t* out, std::size_t capacity, bool premultiply) const {
+    if (!out || capacity < pixels.size()*4) throw std::invalid_argument("Short RGBA buffer");
+    std::size_t n = 0;
+#if NEOPIC_SIMD
+    for (; n + 4 <= pixels.size(); n += 4, out += 16) {
+        auto p = Load4(Data()+n);
+        auto r = (p >> 16) & 255u, g = (p >> 8) & 255u, b = p & 255u;
+        const auto a = p >> 24;
+        if (premultiply) {
+            r = Premultiply(r,a);
+            g = Premultiply(g,a);
+            b = Premultiply(b,a);
+        }
+        Store4(out, r | (g << 8) | (b << 16) | (a << 24));
+    }
+#endif
+    for (; n < pixels.size(); ++n) {
+        const auto p = pixels[n], a = p >> 24;
+        for (int shift : {16, 8, 0}) {
+            const auto c = (p >> shift) & 255;
+            *out++ = static_cast<std::uint8_t>(premultiply ? (c * a + 127) / 255 : c);
+        }
+        *out++ = static_cast<std::uint8_t>(a);
+    }
+}
+
+NeoPicTextureHandle NeoPicRaster::Mirror(const NeoPicTexture& input, bool horizontal) {
+    const auto& src = Native(input);
+    const auto [w, h] = src.GetSize();
+    auto dst = Allocate(src.GetSize());
+    for (int y = 0; y < h; ++y) {
+        const auto* row = src.Data() + y*w;
+        if (!horizontal) {
+            std::copy_n(row, w, dst->Data() + (h-1-y)*w);
+            continue;
+        }
+        auto* out = dst->Data() + y*w;
+        int x = 0;
+#if NEOPIC_SIMD
+        for (; x+4 <= w; x += 4) {
+            const auto v = Load4(row+w-x-4);
+            Store4(out+x, __builtin_shufflevector(v,v,3,2,1,0));
+        }
+#endif
+        std::reverse_copy(row, row+w-x, out+x);
+    }
+    return dst;
+}
+
 std::shared_ptr<Image> NeoPicRaster::ChangeAlpha(const Image& src, int color, int alpha) {
     auto dst = Allocate(src.GetSize());
     // Fusion's RGB() stores red in the least significant byte.
     auto rgb = std::uint32_t(color);
     auto match = color == -1 ? src.Data()[0] & 0xffffffu
         : ((rgb & 255)<<16) | (rgb & 0xff00) | ((rgb>>16)&255);
-    for (std::size_t n = 0; n < src.pixels.size(); ++n) {
+    std::size_t n = 0;
+#if NEOPIC_SIMD
+    for (; n+4 <= src.pixels.size(); n += 4) {
+        const auto p = Load4(src.Data()+n), rgb = p & 0xffffffu;
+        const auto keep = __builtin_convertvector(rgb != match, U32x4);
+        const auto a = alpha == -1 ? p & 0xff000000u : U32x4{} + (std::uint32_t(alpha)<<24);
+        Store4(dst->Data()+n, rgb | (a & keep));
+    }
+#endif
+    for (; n < src.pixels.size(); ++n) {
         auto p = src.Data()[n], value = p & 0xffffffu;
         dst->Data()[n] = value == match ? value : alpha == -1 ? p : value | (std::uint32_t(alpha)<<24);
     }
@@ -95,6 +197,25 @@ void BlurPass(const Image& src, Image& dst, int radius, bool vertical, int worke
         for (int row = worker; row < lines; row += workers) {
             const int offset = vertical ? row : row*w;
             auto sample = [&](int x) { return src.Data()[offset+std::clamp(x,0,length-1)*stride]; };
+#if NEOPIC_SIMD
+            // Four independent channel sums. Keep the scalar kernel's integer
+            // multiplier, edge replication and rounding, including alpha.
+            U32x4 sum{}, left{}, right{};
+            for (int j = -radius; j <= radius+1; ++j) {
+                const auto v = Channels(sample(j));
+                sum += v * unsigned(radius+1-std::abs(j));
+                if (j <= 0) left += v;
+                else right += v;
+            }
+            for (int x = 0; x < length; ++x) {
+                auto packed = __builtin_convertvector((sum*multiplier) >> shift, U8x4);
+                std::memcpy(dst.Data()+offset+x*stride, &packed, sizeof(packed));
+                auto mid = Channels(sample(x+1));
+                sum += right-left;
+                left += mid-Channels(sample(x-radius));
+                right += Channels(sample(x+radius+2))-mid;
+            }
+#else
             int sum[4]{}, left[4]{}, right[4]{};
             auto channel = [](unsigned p,int c) { return int((p >> (8*c)) & 255); };
             for (int j = -radius; j <= radius+1; ++j) {
@@ -116,6 +237,7 @@ void BlurPass(const Image& src, Image& dst, int radius, bool vertical, int worke
                 }
                 dst.Data()[offset+x*stride] = result;
             }
+#endif
         }
     };
     std::vector<std::thread> threads;

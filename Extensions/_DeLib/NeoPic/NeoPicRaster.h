@@ -29,23 +29,11 @@ public:
     Size GetSize() const override { return size; }
     bool IsValid() const override { return !pixels.empty(); }
     bool IsHardware() const override { return false; }
-    bool IsTransparent() const override {
-        return std::none_of(pixels.begin(), pixels.end(), [](auto argb) { return argb >> 24; });
-    }
+    bool IsTransparent() const override;
     SurfaceMemUsage GetEstimateMemUsage() const override { return {(pixels.size() * 4) >> 20, 0}; }
 
     // RGBA bytes for glTexSubImage2D, independent of Java buffer byte order.
-    void Upload(std::uint8_t* out, std::size_t capacity, bool premultiply) const {
-        if (!out || capacity < pixels.size() * 4) throw std::invalid_argument("Short RGBA buffer");
-        for (auto p : pixels) {
-            const auto a = p >> 24;
-            for (int shift : {16, 8, 0}) {
-                const auto c = (p >> shift) & 255;
-                *out++ = static_cast<std::uint8_t>(premultiply ? (c * a + 127) / 255 : c);
-            }
-            *out++ = static_cast<std::uint8_t>(a);
-        }
-    }
+    void Upload(std::uint8_t* out, std::size_t capacity, bool premultiply) const;
 };
 
 class NeoPicRaster final : public NeoPicRenderer {
@@ -96,17 +84,7 @@ public:
         Transform transform;
     } frame{};
 
-    NeoPicTextureHandle Mirror(const NeoPicTexture& input, bool horizontal) override {
-        const auto& src = Native(input);
-        const auto [w, h] = src.GetSize();
-        auto dst = Allocate(src.GetSize());
-        for (int y = 0; y < h; ++y) {
-            const auto* row = src.Data() + y * w;
-            if (horizontal) std::reverse_copy(row, row + w, dst->Data() + y * w);
-            else std::copy_n(row, w, dst->Data() + (h - 1 - y) * w);
-        }
-        return dst;
-    }
+    NeoPicTextureHandle Mirror(const NeoPicTexture& input, bool horizontal) override;
 
     NeoPicTextureHandle OffsetImage(const NeoPicTexture& input, int x, int y, bool wrap) override {
         const auto& src = Native(input);
