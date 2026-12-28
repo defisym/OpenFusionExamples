@@ -50,6 +50,7 @@ def package(folder, common, config):
         'Classes/Extensions/CRunEncrypter.h': (HERE/'CRunEncrypter.h').read_bytes(),
         'Classes/Extensions/CRunEncrypter.m': b'// See CRunEncrypter.mm.\n',
         'Classes/Extensions/CRunEncrypter.mm': (HERE/'CRunEncrypter.mm').read_bytes(),
+        'OFEEncrypter/FileSystem.h': (IOS.parent/'_DeLib/FileSystem.h').read_bytes(),
         'OFEEncrypter/FusionFiles.h': (IOS/'Files/FusionFiles.h').read_bytes(),
         'OFEEncrypter/CAPI.h': header.read_bytes(),
         'configure_encrypter_export.py': (HERE/'configure_export.py').read_bytes(),

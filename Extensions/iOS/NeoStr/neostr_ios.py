@@ -13,6 +13,7 @@ from apple_artifacts import shared_archive
 def contents(client):
     files = {
         'Classes/Extensions/NeoStrRuntime.h': EXT/'_DeLib/NeoStrRuntime.h',
+        'Classes/Extensions/FileSystem.h': EXT/'_DeLib/FileSystem.h',
         'Classes/Extensions/FusionFiles.h': HERE.parent/'Files/FusionFiles.h',
         'configure_neostr_export.py': HERE/'configure_export.py',
         'configure_runtime.py': TOOLS/'configure_runtime.py',

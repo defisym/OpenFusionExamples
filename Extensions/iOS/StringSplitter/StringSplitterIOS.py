@@ -8,7 +8,7 @@ EXT = IOS.parent
 sys.path.insert(0,str(IOS/'Tools'))
 import make_ext
 
-DELIB = ('GeneralDefinition.h GeneralMacros.h PathUtilities.h MemoryConstants.h HashUtilities.h '
+DELIB = ('FileSystem.h GeneralDefinition.h GeneralMacros.h PathUtilities.h MemoryConstants.h HashUtilities.h '
          'StringTraits.h StringConversion.h UnicodeConversion.h StringUtilities.h StringSplit.h '
          'ArithmeticTraits.h ArithmeticUtilities.h ContainerUtilities.h Split.h Split.cpp Encryption/CAPI.h').split()
 

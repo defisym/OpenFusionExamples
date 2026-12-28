@@ -17,6 +17,16 @@ embed.dst_subfolder_spec = '10'
   app.frameworks_build_phase.add_file_reference(ref, true)
   embed.add_file_reference(ref, true).settings = { 'ATTRIBUTES' => %w[CodeSignOnCopy RemoveHeadersOnCopy] }
 end
+# FusionFiles uses std::filesystem. Scope the compiler flags to this adapter.
+app.source_build_phase.files.each do |file|
+  next unless File.basename(file.file_ref&.path.to_s) == 'CRunSDL_Mixer.mm'
+  file.settings ||= {}
+  flags = file.settings.fetch('COMPILER_FLAGS', '').to_s
+  flags = flags.gsub(/(?:^|\s)-std=(?:gnu|c)\+\+(?:98|03|11|14)\b/, '')
+  flags += ' -std=c++17' unless flags.include?('-std=')
+  flags += ' -fno-objc-arc' unless flags.include?('-fno-objc-arc')
+  file.settings['COMPILER_FLAGS'] = flags.strip
+end
 app.build_configurations.each do |config|
   s = config.build_settings
   s['ARCHS[sdk=iphonesimulator*]'] = 'arm64'

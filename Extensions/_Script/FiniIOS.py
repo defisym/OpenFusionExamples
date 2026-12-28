@@ -91,7 +91,7 @@ def export_payload(common):
         'xcode_project.py': (ROOT/'iOS/Tools/xcode_project.py').read_bytes(),
     }
     headers = [
-        'iOS/Fini/Runtime/CRunFini.mm', 'iOS/Files/FusionFiles.h',
+        'iOS/Fini/Runtime/CRunFini.mm', 'iOS/Files/FusionFiles.h', '_DeLib/FileSystem.h',
         'Fini/IniCore.h', 'Fini/IniStorage.h', '_3rdLib/simpleini/SimpleIni.h', '_3rdLib/Base64.h',
         '_DeLib/Encryption/CAPI.h', '_DeLib/EventFiles.h', '_DeLib/FileAccess.h',
         '_DeLib/UnicodeConversion.h', '_DeLib/StrNum.h', '_DeLib/StringUtilities.h',
