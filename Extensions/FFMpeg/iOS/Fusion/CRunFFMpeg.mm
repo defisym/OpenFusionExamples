@@ -14,8 +14,56 @@
 #import "CImage.h"
 #import "CBitmap.h"
 #import "CValue.h"
+#import <dispatch/dispatch.h>
+#include <memory>
+
+namespace {
+// This file is compiled without ARC. A discarded result owns its decoder
+// and scope until the background block has stopped using the provider.
+struct OpenedVideo {
+    OFEVideoOptions *options = [OFEVideoOptions new];
+    OFEVideoPlayer *player = nil;
+    NSURL *grant = nil;
+    NSError *error = nil;
+    NSData *cacheData = nil;
+    NSArray *cacheKey = nil;
+    bool allowCache = true; // Only read and written by the Fusion thread.
+    dispatch_group_t done = dispatch_group_create();
+    ~OpenedVideo() {
+        [player release];
+        [grant stopAccessingSecurityScopedResource];
+        [grant release]; [options release]; [error release];
+        [cacheData release]; [cacheKey release];
+        dispatch_release(done);
+    }
+};
+
+void openFileURL(OpenedVideo& result, NSURL *url, NSString *password, int ms, NSError **error) {
+    if (!url.isFileURL || !url.path.length) {
+        *error = [NSError errorWithDomain:@"OFE.FFMpeg" code:1
+            userInfo:@{NSLocalizedDescriptionKey:@"Invalid video file URL"}];
+        return;
+    }
+    if ([url startAccessingSecurityScopedResource]) result.grant = [url retain];
+    NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+    NSError *coordinationError = nil;
+    __block NSError *openError = nil;
+    [coordinator coordinateReadingItemAtURL:url options:0 error:&coordinationError
+        byAccessor:^(NSURL *readableURL) {
+            result.player = [[OFEVideoPlayer alloc] initWithPath:readableURL.path data:nil
+                password:password options:result.options position:ms error:&openError];
+        }];
+    [coordinator release];
+    if (coordinationError) {
+        [result.player release]; result.player = nil;
+    }
+    *error = coordinationError ?: openError;
+}
+}
 
 @implementation CRunFFMpeg {
+    std::shared_ptr<OpenedVideo> _opening;
+    OFEVideoOptions *_activeOptions;
     OFEVideoPlayer *_player;
     OFEVideoOptions *_options;
     CImage *_image;
@@ -53,7 +101,12 @@
 - (void)closePlayer {
     // The decoder can reopen its input for previews or hardware fallback.
     // Relinquish the security scope only after all player-owned reads finish.
+    if (_opening) {
+        [_opening->options cancelOpening];
+        _opening.reset();
+    }
     [_player release]; _player = nil;
+    [_activeOptions release]; _activeOptions = nil;
     [_fileGrant stopAccessingSecurityScopedResource];
     [_fileGrant release]; _fileGrant = nil;
     [_shown release]; _shown = nil;
@@ -75,72 +128,80 @@
     ho->hoImgHeight = _stretch ? _height : _player.height;
     ho->hoImgXSpot = ho->hoImgYSpot = 0;
 }
-- (void)openFileURL:(NSURL *)url password:(NSString *)password position:(int)ms error:(NSError **)error {
-    if (!url.isFileURL || !url.path.length) {
-        if (error) *error = [NSError errorWithDomain:@"OFE.FFMpeg" code:1
-            userInfo:@{NSLocalizedDescriptionKey:@"Invalid video file URL"}];
-        return;
-    }
-    // An ordinary sandbox file may not need a grant. Try its readable path
-    // even if startAccessing returns NO; never fall back to a full NSData read.
-    if ([url startAccessingSecurityScopedResource]) _fileGrant = [url retain];
-    NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
-    NSError *coordinationError = nil;
-    __block NSError *openError = nil;
-    [coordinator coordinateReadingItemAtURL:url options:0 error:&coordinationError
-        byAccessor:^(NSURL *readableURL) {
-            // Use the URL resolved by the provider; keep the original grant
-            // alive while the existing native path reader and preview run.
-            _player = [[OFEVideoPlayer alloc] initWithPath:readableURL.path data:nil
-                password:password options:_options position:MAX(0, ms) error:&openError];
-        }];
-    [coordinator release];
-    if (coordinationError) {
-        [_player release]; _player = nil;
-    }
-    if (error) *error = coordinationError ?: openError;
-}
 - (void)open:(NSString *)name password:(NSString *)password position:(int)ms {
     [self closePlayer];
     NSString *newName = [name copy];
     [_name release]; _name = newName ?: @"";
-    password = password ?: @"";
-    NSError *error = nil;
-    NSData *cached = _cache ? [self cache][@[_name, password]] : nil;
-    NSString *local = ofe::apple::localPath(rh->rhApp, _name);
-    NSURL *url = [NSURL URLWithString:_name];
-    const BOOL providerPath = _name.isAbsolutePath && [_name containsString:@"File Provider Storage"];
-    const BOOL external = url.isFileURL || [_name hasPrefix:@"file://"] || providerPath;
-    const BOOL stream = [_name containsString:@"://"] && !external;
-    if (cached) {
-        // The Cache action has already read/decrypted this resource.
-        _player = [[OFEVideoPlayer alloc] initWithPath:_name data:cached password:@""
-            options:_options position:MAX(0, ms) error:&error];
-    } else if (external) {
-        [self openFileURL:providerPath && !url.isFileURL ? [NSURL fileURLWithPath:_name] : url
-            password:password position:ms error:&error];
-    } else if (local || (!_cache && stream && !password.length)) {
-        // A normal readable file does not need to be materialized, even if
-        // Cache is enabled. Password-protected input uses the existing reader.
-        _player = [[OFEVideoPlayer alloc] initWithPath:local ?: _name data:nil password:password
-            options:_options position:MAX(0, ms) error:&error];
-    } else {
-        // Fusion embedded resources and the existing cached/remote input path.
-        NSData *data = [self resource:_name password:(_cache ? password : @"") error:&error];
-        if (data) _player = [[OFEVideoPlayer alloc] initWithPath:_name data:data
-            password:(_cache ? @"" : password) options:_options position:MAX(0, ms) error:&error];
-    }
+    NSString *path = _name;
+    NSString *key = [[password copy] autorelease] ?: @"";
     _playing = _autoplay;
+    auto result = std::make_shared<OpenedVideo>();
+    _opening = result;
+    OFEVideoOptions *options = result->options;
+    options.threads = _options.threads; options.hardware = _options.hardware;
+    options.mute = _options.mute; options.accurate = _options.accurate;
+    options.loop = _options.loop;
+    options.videoCodec = _options.videoCodec; options.audioCodec = _options.audioCodec;
+    const BOOL cache = _cache;
+    NSData *cached = cache ? [self cache][@[path, key]] : nil;
+    NSString *local = ofe::apple::localPath(rh->rhApp, path);
+    NSURL *url = [NSURL URLWithString:path];
+    const BOOL provider = path.isAbsolutePath && [path containsString:@"File Provider Storage"];
+    const BOOL external = url.isFileURL || [path hasPrefix:@"file://"] || provider;
+    const BOOL stream = [path containsString:@"://"] && !external;
+    const BOOL remoteData = stream && (cache || key.length) &&
+        ([url.scheme.lowercaseString isEqualToString:@"https"] || [url.scheme.lowercaseString isEqualToString:@"http"]);
+    // Only Fusion may resolve embedded resources. Never dereference rh or
+    // mutate the application cache on the background queue.
+    NSError *resourceError = nil;
+    BOOL embedded = !cached && !external && !local && !remoteData && !(stream && !cache && !key.length);
+    NSData *resource = embedded ? [self resource:path password:(cache ? key : @"") error:&resourceError] : nil;
+    dispatch_group_async(result->done, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            NSError *error = resourceError;
+            if (!cached && external) {
+                openFileURL(*result, provider && !url.isFileURL ? [NSURL fileURLWithPath:path] : url,
+                            key, MAX(0, ms), &error);
+            } else {
+                NSData *data = cached ?: resource;
+                if (!cached && remoteData) {
+                    data = [NSData dataWithContentsOfURL:url options:0 error:&error];
+                    if (data && cache && key.length) data = [OFEVideoPlayer decryptData:data password:key error:&error];
+                    if (data && cache) {
+                        result->cacheData = [data retain];
+                        result->cacheKey = [@[path, key] retain];
+                    }
+                }
+                if (data || (!embedded && !remoteData))
+                    result->player = [[OFEVideoPlayer alloc] initWithPath:(data ? path : (local ?: path))
+                        data:data password:(data && cache ? @"" : key) options:options
+                        position:MAX(0, ms) error:&error];
+            }
+            result->error = [error retain];
+        }
+    });
+}
+- (BOOL)finishOpening:(BOOL)wait {
+    if (!_opening) return _player != nil;
+    if (dispatch_group_wait(_opening->done, wait ? DISPATCH_TIME_FOREVER : DISPATCH_TIME_NOW)) return NO;
+    auto result = std::move(_opening);
+    _player = result->player; result->player = nil;
+    _fileGrant = result->grant; result->grant = nil;
+    _activeOptions = [result->options retain];
+    _activeOptions.loop = _options.loop; _activeOptions.accurate = _options.accurate;
+    if (result->allowCache && result->cacheData) [self cache][result->cacheKey] = result->cacheData;
+    NSError *error = result->error;
     [_player setVolume:_volume];
-    // The native initializer has prepared the first frame synchronously.
     if (_player) [self sizeImage];
     if (!_player || ![_player setTempo:_tempo error:&error] || ![_player play:_playing && !_suspended error:&error]) {
         [self closePlayer];
         NSLog(@"FFMpeg open: %@", error.localizedDescription ?: @"Video resource could not be opened");
-        [ho generateEvent:5 withParam:0]; return;
+        [ho generateEvent:5 withParam:0]; return NO;
     }
+    return YES;
 }
 - (int)handleRunObject {
+    if (_opening) return [self finishOpening:NO] ? REFLAG_DISPLAY : 0;
     if (!_player) return 0;
     NSError *error = nil;
     OFEVideoTick tick = [_player tick:&error];
@@ -181,6 +242,7 @@
     [self closePlayer]; [_options release]; [_name release]; [super dealloc];
 }
 - (BOOL)condition:(int)n withCndExtension:(CCndExtension *)c {
+    if (n == 0 || n == 1 || n == 3 || n == 6) [self finishOpening:YES];
     switch (n) {
         case 0: return _player != nil;
         case 1: return _playing && !_finished;
@@ -203,23 +265,24 @@
         }
         case 1: [self closePlayer]; break;
         case 2: case 3:
-            _playing = _player && n == 2; if (_playing) _hidden = NO;
+            _playing = (_player || _opening) && n == 2; if (_playing) _hidden = NO;
             [_player play:_playing && !_suspended error:&error]; break;
         case 4: _volume = MAX(0, MIN(100, number(0))); [_player setVolume:_volume]; break;
-        case 5: _options.loop = number(0) != 0; break;
+        case 5: _options.loop = number(0) != 0; _activeOptions.loop = _options.loop; break;
         case 6: case 7: {
             int ms = number(0), flags = n == 7 ? number(1) : 1;
-            if ([_player seek:ms flags:flags accurate:_options.accurate error:&error]) _finished = _hidden = NO;
+            if ([self finishOpening:YES] && [_player seek:ms flags:flags accurate:_options.accurate error:&error]) _finished = _hidden = NO;
             break;
         }
         case 8: _options.threads = MAX(0, MIN(16, number(0))); break;
-        case 9: _options.accurate = number(0) != 0; break;
+        case 9: _options.accurate = number(0) != 0; _activeOptions.accurate = _options.accurate; break;
         case 10: {
             NSString *name = string(0), *key = string(1);
             if (_cache) [self resource:name password:key error:&error]; break;
         }
         case 11: {
             NSString *name = string(0); if (!_cache) break;
+            if (_opening && (!name.length || [name isEqualToString:_name])) _opening->allowCache = false;
             NSMutableDictionary *cache = [self cache];
             for (NSArray *key in cache.allKeys)
                 if (!name.length || [key.firstObject isEqual:name]) [cache removeObjectForKey:key];
@@ -240,6 +303,7 @@
     if (error) NSLog(@"FFMpeg: %@", error);
 }
 - (CValue *)expression:(int)n {
+    if (n == 1 || n == 2 || n == 6 || n == 7 || n == 9 || n == 10) [self finishOpening:YES];
     switch (n) {
         case 0: return [rh getTempString:_name];
         case 1: return [rh getTempValue:_player ? (int)_player.position : -1];

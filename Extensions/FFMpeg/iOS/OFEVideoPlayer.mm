@@ -7,9 +7,14 @@
 #include "Encryption/Core.h"
 #include "FFMpegAVIO.h"
 
-@implementation OFEVideoOptions
+@implementation OFEVideoOptions {
+    std::shared_ptr<std::atomic_bool> _cancel;
+}
+- (void)cancelOpening { _cancel->store(true); }
+- (std::shared_ptr<std::atomic_bool>)openingFlag { return _cancel; }
 - (instancetype)init {
     if ((self = [super init])) {
+        _cancel = std::make_shared<std::atomic_bool>(false);
         _accurate = YES;
         _videoCodec = _audioCodec = @"";
     }
@@ -104,6 +109,7 @@ void errorOut(NSError **out, NSString *message) {
     _data = [data copy];
     _start = ms;
     _playbackOptions = options;
+    _options.cancelOpen = [options openingFlag];
     _volume = 100;
     _tempo = 1;
     _options.outputFormat = AV_PIX_FMT_RGBA;

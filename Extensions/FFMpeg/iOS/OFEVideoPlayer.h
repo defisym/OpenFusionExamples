@@ -9,6 +9,8 @@ typedef NS_OPTIONS(NSInteger, OFEVideoTick) {
 @property(nonatomic) BOOL hardware, mute, accurate, loop;
 @property(nonatomic) int threads;
 @property(nonatomic, copy) NSString *videoCodec, *audioCodec;
+// Call only on the per-open options snapshot, never on shared preferences.
+- (void)cancelOpening;
 @end
 
 // Control and presentation belong to the calling thread. The core owns decode workers.
