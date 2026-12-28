@@ -2,7 +2,6 @@
 import argparse
 import datetime
 import graphlib
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,6 +18,7 @@ sys.path[:0] = [str(EXT/p) for p in ('iOS/Tools', 'iOS/NeoStr', 'Android_Gradle/
 import apple_artifacts
 import NativeArtifacts
 import neostr_android
+import prebuilt
 import neostr_ios
 import PackageExtension
 
@@ -50,22 +50,6 @@ def verify_common(existing, source):
     present = libraries(existing)
     if expected and present == expected:
         return
-    if existing.name == 'OFEEncryption.zip':
-        # A previously released ABI 1 build has different OpenSSL build paths.
-        # Allow it to remain installed only if all pinned ELF hashes and the
-        # selected NDK STL match. The release still uses the current CI build.
-        pin = CONFIG['android']['installed_encryption_abi1']
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            (work/'app').mkdir()
-            neostr_android.android_runtime.install_once(existing, work)
-        def matches(name, data):
-            if name.endswith('/libc++_shared.so'):
-                return data == expected[name]
-            return hashlib.sha256(data).hexdigest() == pin.get(name.split('/')[-2])
-        if expected.keys() == present.keys() and all(matches(k,v) for k,v in present.items()):
-            print('Keeping verified installed OFEEncryption ABI 1:', existing)
-            return
     raise ValueError(f'Conflicting installed runtime {existing}. Update shared dependencies together.')
 
 
@@ -110,8 +94,11 @@ def publish(args):
             common = artifacts[config['common']]
             if platform == 'android':
                 relative = Path('Data/Runtime/Android')
+                shared = prebuilt.distribution(common/'OFEEncryption.zip',
+                                               args.fusion/relative if args.fusion else None,
+                                               config['abis'], 'NeoStr', scratch/'shared')
                 files = neostr_android.package(stage/relative, config, build/'android',
-                                               common/'OFEEncryption.zip', args.hb_source)
+                                               shared, args.hb_source)
             elif platform == 'ios':
                 relative = Path('Data/Runtime/iPhone')
                 files = neostr_ios.package(stage/relative, common, artifacts[config['component']])

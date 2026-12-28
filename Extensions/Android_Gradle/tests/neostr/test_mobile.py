@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import plistlib
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -92,7 +93,16 @@ class Mobile(unittest.TestCase):
             target = root/stl
             target.parent.mkdir(parents=True)
             target.write_bytes(b'already installed')
-            files = {lib: b'common', stl: b'different'}
+            # Use one arm64 PT_LOAD and the redistribution notices required by all clients.
+            elf = bytearray(120)
+            elf[:6] = b'\x7fELF\x02\x01'
+            struct.pack_into('<H', elf, 18, 183)
+            struct.pack_into('<Q', elf, 32, 64)
+            struct.pack_into('<HH', elf, 54, 56, 1)
+            struct.pack_into('<I', elf, 64, 1)
+            struct.pack_into('<Q', elf, 112, 16384)
+            files = {lib: bytes(elf)+b'common', stl: bytes(elf)+b'different',
+                     'licenses/OpenSSL.txt': b'OpenSSL', 'licenses/NDK-NOTICE.txt': b'NDK'}
             hashes = {name: hashlib.sha256(blob).hexdigest() for name, blob in files.items()}
             manifest = dict(runtime='OFEEncryption', abiVersion=1, abis=['arm64-v8a'], sha256=hashes)
             with zipfile.ZipFile(runtime/'OFEEncryption.zip','w') as archive:
