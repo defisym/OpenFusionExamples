@@ -79,7 +79,9 @@ class ReleaseTest(unittest.TestCase):
             module = root/'windows.mfx'
             module.write_bytes(b'MZfixture')
 
-            def android(_, stage):
+            def android(_, stage, *, common, installed):
+                self.assertEqual(common, root/'OFEEncryption.zip')
+                self.assertEqual(installed, (fusion/release.ANDROID).parent)
                 (stage/release.ANDROID).parent.mkdir(parents=True, exist_ok=True)
                 (stage/release.ANDROID).write_bytes(b'android fixture')
 

@@ -12,6 +12,7 @@ import FiniIOS
 import NativeArtifacts
 import PackageExtension
 import apple_artifacts
+import prebuilt
 
 FILES = Fini.EXT / 'Fini/ToInstall/Files'
 WINDOWS = ('Extensions/Unicode/Fini.mfx', 'Data/Runtime/Unicode/Fini.mfx')
@@ -46,10 +47,12 @@ def check_android(client):
                 raise ValueError('Stale Java adapter: ' + java)
 
 
-def package_android(android, folder):
+def package_android(android, folder, *, common=None, installed=None):
     client = folder / ANDROID
+    shared = prebuilt.distribution(common or android/'OFEEncryption.zip', installed,
+                                   Fini.ABIS, 'Fini', folder.parent/'shared')
     Fini.package(client, {abi: android/abi for abi in Fini.ABIS}, include_sources=False,
-                 runtime=android/'OFEEncryption.zip')
+                 runtime=shared)
     check_android(client)
 
 
@@ -70,6 +73,7 @@ def release(fusion, editor, runtime):
         if not (fusion/name).parent.is_dir():
             raise ValueError('Missing Fusion runtime: ' + str((fusion/name).parent))
     android = NativeArtifacts.resolve('fini-android', cache)
+    common = NativeArtifacts.resolve('encryption-android', cache)/'OFEEncryption.zip'
     apple = NativeArtifacts.resolve('encryption-ios', cache)
     output = Fini.EXT/'Fini_Release.zip'
     with tempfile.TemporaryDirectory(dir=output.parent, prefix='fini-release-') as temp:
@@ -85,7 +89,7 @@ def release(fusion, editor, runtime):
                     target = stage/path.relative_to(FILES)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(path, target)
-        package_android(android, stage)
+        package_android(android, stage, common=common, installed=(fusion/ANDROID).parent)
         payload = package_ios(apple, stage)
         pending = Path(temp)/output.name
         PackageExtension.make_zip(stage, pending)

@@ -139,6 +139,31 @@
       ],
       "host": "linux",
       "label": "Fini Android API 26 NDK r28c four ABIs OFEEncryption 1"
+    },
+    "encryption-android": {
+      "host": "linux",
+      "inputs": [
+        "Extensions/Android_Gradle/app/src/main/cpp/Encryption",
+        "Extensions/Android_Gradle/cmake/Encryption/android_runtime.py",
+        "Extensions/Android_Gradle/cmake/Encryption/build_runtime.py",
+        "Extensions/_Script/FiniNativeTools.py",
+        "Extensions/_Script/Encryption/prepare_openssl.py",
+        "Extensions/_3rdLib/Encrypt-build/EncryptVersion.cmake",
+        "Extensions/_DeLib/Encryption",
+        "Extensions/_DeLib/FileAccess.h",
+        "Extensions/_DeLib/UnicodeConversion.h"
+      ],
+      "command": [
+        "{python}",
+        "Extensions/Android_Gradle/cmake/Encryption/build_runtime.py",
+        "{output}",
+        "28.2.13676358",
+        "26"
+      ],
+      "required": [
+        "OFEEncryption.zip"
+      ],
+      "label": "Shared Encryption Android API 26 NDK r28c OpenSSL 3.6.5 four ABIs ABI 1"
     }
   }
 }
