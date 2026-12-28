@@ -34,7 +34,8 @@ public final class MediaSource implements AutoCloseable {
         private MediaSource open(String name,String key,boolean cache,boolean localOnly) throws Exception {
             if(closed)throw new IllegalStateException("Media source application ended");
             if(name==null||name.isEmpty()||key==null||name.indexOf('\0')>=0)throw new IllegalArgumentException("Invalid media path or key");
-            String local=AndroidFiles.local(name);
+            String local=AndroidFiles.mapped(context,name,false);
+            if (local==null) local=AndroidFiles.local(name);
             if (!local.contains("://")) local=FileAccess.target(context.getFilesDir(),local).getPath();
             // The Android FFmpeg SDK has no TLS backend. Let Android handle HTTP redirects and TLS.
             boolean protocol=name.contains("://")&&!name.startsWith("asset://")&&!name.startsWith("content://")
