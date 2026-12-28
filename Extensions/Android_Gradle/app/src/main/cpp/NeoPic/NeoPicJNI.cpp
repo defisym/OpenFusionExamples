@@ -277,7 +277,10 @@ NATIVE jint EXPORT(imageHandle)(JNIEnv* e,jclass,jlong app,jlong id,jobject stor
                                 jint op,jstring path,jstring key) {
     return Guard<jint>(e,0,[&] {
         Files assets(e,storage);
-        return apps.at(app).Handle(assets,id,op,Wide(e,path),Wide(e,key));
+        auto& owner = apps.at(app);
+        auto& object = owner.objects.at(id);
+        if (op == 11 && object.NeedsMirror()) owner.ReadSource(e,object,{});
+        return owner.Handle(assets,id,op,Wide(e,path),Wide(e,key));
     });
 }
 NATIVE jint EXPORT(publishList)(JNIEnv* e,jclass,jlong app,jstring list) {
@@ -375,14 +378,18 @@ NATIVE jint EXPORT(tick)(JNIEnv* e,jclass,jlong app,jlong id,jobject storage) {
 NATIVE jlong EXPORT(frame)(JNIEnv* e,jclass,jlong app,jlong id,jint x,jint y,jint wx,jint wy,
                            jint rgba,jintArray geometry,jfloatArray scales) {
     return Guard<jlong>(e,0,[&]() -> jlong {
-        jint info[13];
+        if (!geometry || !scales || e->GetArrayLength(geometry) < 13 || e->GetArrayLength(scales) < 3)
+            return 0;
+        // Old adapters pass 13 fields and need the software variant.
+        const bool nativeFlip = e->GetArrayLength(geometry) >= 14;
+        jint info[14]{};
         jfloat values[3];
         auto& object = Get(app,id);
-        if (object.transform.scaleX < 0 || object.transform.scaleY < 0)
+        if (!nativeFlip && (object.transform.scaleX < 0 || object.transform.scaleY < 0))
             apps.at(app).ReadSource(e,object,{});
-        auto token = object.Frame(x,y,wx,wy,rgba,info,values);
+        auto token = object.Frame(x,y,wx,wy,rgba,info,values,nativeFlip ? &info[13] : nullptr);
         if (!token) return 0;
-        e->SetIntArrayRegion(geometry,0,jsize(std::size(info)),info); Check(e);
+        e->SetIntArrayRegion(geometry,0,nativeFlip ? 14 : 13,info); Check(e);
         e->SetFloatArrayRegion(scales,0,jsize(std::size(values)),values); Check(e);
         return jlong(token);
     });

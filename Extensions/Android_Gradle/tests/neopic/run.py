@@ -87,6 +87,9 @@ fixtures["Actions/CActExtension"] = fixtures["Actions/CActExtension"].replace("p
 fixtures["Services/CServices"] = "public class CServices {public static int SemiTranspToAlpha(int n){return 255-2*n;}}"
 fixtures["OpenGL/GLRenderer"] = fixtures["OpenGL/GLRenderer"].replace("public static GLRenderer", """
  public static final int BOP_COPY=0,BOP_BLEND=1,BOP_RGBAFILTER=4096,BOP_MASK=4095,BOP_EFFECTEX=13;
+ public void renderScaledRotatedImageWrapAndFlip(ITexture image,float angle,float sx,float sy,
+     int hx,int hy,int x,int y,int w,int h,int shader,int effect,int param,int ox,int oy,int wrap,
+     int flipH,int flipV,int filter,int transp) { throw new UnsupportedOperationException(); }
  public static int copies, reads;
  public static boolean failCopy, legacy=false;
  public void readFrameToTexture(ITexture t,int x,int y,int w,int h,int color,boolean intexture){
@@ -243,5 +246,5 @@ with tempfile.TemporaryDirectory() as tmp:
     renderer = root / "OpenGL/GLRenderer.java"
     legacy = renderer.read_text(encoding="utf-8").replace(
         "int h,int color,boolean intexture){", "int h){ int color=-1; boolean intexture=false;")
-    renderer.write_text(legacy.replace("legacy=false", "legacy=true"), encoding="utf-8")
+    renderer.write_text(legacy.replace("legacy=false", "legacy=true").replace("renderScaledRotatedImageWrapAndFlip", "missingFlip"), encoding="utf-8")
     test(root / "legacy-adapter", sources, "AdapterTest", examples)

@@ -122,7 +122,7 @@ def publish(opts):
         with zipfile.ZipFile(rules, "w") as jar:
             jar.writestr(zipfile.ZipInfo("META-INF/proguard/NeoPic.pro"), "-keep class Extensions.CRunNeoPic { *; }\n"
                          "-keep class _DeLib.FusionFrameCapture { *; }\n"
-                         "-keepclassmembers class OpenGL.GLRenderer { public void readFrameToTexture(...); }\n"
+                         "-keepclassmembers class OpenGL.GLRenderer { public void readFrameToTexture(...); public void renderScaledRotatedImageWrapAndFlip(...); }\n"
                          "-keep class _DeLib.NeoPicNative { *; }\n-keep class _DeLib.NeoPicStorage { *; }\n")
         license_file = next((opts.json_root / "nlohmann").glob("LICENSE*"))
         shutil.copyfile(license_file, stage / "nlohmann-LICENSE.txt")

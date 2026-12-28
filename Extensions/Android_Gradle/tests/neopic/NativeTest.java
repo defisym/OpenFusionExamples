@@ -152,6 +152,13 @@ public final class NativeTest {
         ByteBuffer pm = pixels(d,true);
         check(pm.get(0)==64 && pm.get(1)==32 && pm.get(2)==16 && (pm.get(3)&255)==128);
         action(d,6,0,"",-2,3);
+        int[] nativeInfo = new int[14];
+        check(NeoPicNative.frame(app,d,101,79,23,17,-1,nativeInfo,scale)==first);
+        check(nativeInfo[13]==1 && scale[0]==2 && scale[1]==3);
+        int handle = NeoPicNative.imageHandle(app,d,files,11,"","");
+        int[] mirrored = NeoPicNative.bitmap(app,d,files,23,"","",handle,0);
+        check(mirrored.length==8 && (mirrored[4]>>>16&255)==2 && (mirrored[5]>>>16&255)==128);
+        check(NeoPicNative.frame(app,d,101,79,23,17,-1,nativeInfo,scale)==first && frame(peer)==first);
         expect(d,2,128,4,3);
         long flip = frame(d);
         check(flip != first && frame(d)==flip && frame(peer)==first);

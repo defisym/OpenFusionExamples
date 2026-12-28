@@ -2,6 +2,8 @@ package _DeLib;
 
 import Banks.CImage;
 import OpenGL.GLRenderer;
+import OpenGL.ITexture;
+import java.lang.reflect.Method;
 import Runtime.MMFRuntime;
 import android.opengl.EGL14;
 import android.opengl.EGLContext;
@@ -68,9 +70,35 @@ public final class NeoPicImage {
 
     public CImage texture() { return image; }
 
-    public void draw(int[] info, float[] transform, int shader, int effect, int param) {
+    // Older exporters lack this entry point. Probe the exact ABI only once.
+    private static Method findFlip() {
+        try {
+            Class<?>[] args = new Class<?>[20];
+            args[0] = ITexture.class;
+            args[1] = args[2] = args[3] = float.class;
+            java.util.Arrays.fill(args, 4, args.length, int.class);
+            return GLRenderer.class.getMethod("renderScaledRotatedImageWrapAndFlip", args);
+        } catch (NoSuchMethodException | SecurityException unavailable) { return null; }
+    }
+    private static Method flip = findFlip();
+    public static boolean canFlip() { return flip != null; }
+
+    public boolean draw(int[] info, float[] transform, int shader, int effect, int param) {
+        int flags = info.length > 13 ? info[13] : 0;
+        if (flags != 0) {
+            try {
+                flip.invoke(GLRenderer.inst, image, transform[2], transform[0], transform[1],
+                    info[4], info[5], info[0], info[1], info[2], info[3], shader, effect, param,
+                    0, 0, 0, flags & 1, flags >> 1, info[10], 1);
+                return true;
+            } catch (ReflectiveOperationException | LinkageError unavailable) {
+                flip = null;
+                return false;
+            }
+        }
         GLRenderer.inst.renderScaledRotatedImage(image, info[10] != 0, transform[2],
             transform[0], transform[1], info[4], info[5], info[0], info[1], info[2], info[3],
             shader, effect, param);
+        return true;
     }
 }

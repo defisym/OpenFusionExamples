@@ -18,8 +18,10 @@ The Windows surface callback and the unused size threshold are reserved.
   and embedded sources. BitmapFactory supplies straight ARGB pixels through
   getPixels. JSONC passes as bounded UTF-8 to the original C++ models.
 * NeoPicRaster implements the shared renderer's software operations.
-  Its targets are CPU pixel buffers. NeoPicRenderer selects a cached flip,
-  subtracts the window scroll once and calculates the nine-slice rectangles.
+  Use 14 geometry fields for native draw flips. The optional last field is a
+  bitmask (1 horizontal, 2 vertical). Older renderers and 13-field clients
+  select a cached software variant. Scroll is subtracted once in both paths.
+  The shared renderer also calculates the nine-slice rectangles.
   Rotation uses the common RotateFunction hotspot calculation. Filtered bitmap
   sampling interpolates in premultiplied space.
 * A frame returns an image ID, source hotspot, positive scales, angle, bounds
@@ -89,7 +91,8 @@ exporters with a scaled copy rectangle and failed copies use readFramePixels.
 NeoPic retains the snapshot while the native image is referenced, including
 through a library. Straight display skips CPU transfer and texture upload.
 The existing C++ ABI still reserves an ARGB buffer. JNI populates it on demand
-for CPU operations such as export, mirror, pixel effects and backdrop creation.
+for export, physical mirrors, pixel effects and backdrop creation. Drawing a
+mirror on supported exporters borrows the original capture without a readback.
 The first such read uses the saved texture, even if the scene has since changed.
 Sampler variants have separate addressing state. Pause attempts to preserve
 pending pixels before EGL teardown. Unexpected context loss without a CPU

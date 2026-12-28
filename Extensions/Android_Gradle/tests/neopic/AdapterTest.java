@@ -22,7 +22,14 @@ import java.nio.file.Paths;
 
 /** Runs the production Java adapter and host JNI. Android and GL are fixtures. */
 public final class AdapterTest extends GLRenderer {
-    private int draws;
+    private int draws, flips;
+    public void renderScaledRotatedImageWrapAndFlip(ITexture image,float angle,float sx,float sy,
+            int hx,int hy,int x,int y,int w,int h,int shader,int effect,int param,int ox,int oy,
+            int wrap,int flipH,int flipV,int filter,int transp) {
+        check(ox == 0 && oy == 0 && wrap == 0 && transp == 1);
+        flips = flipH | (flipV << 1);
+        renderScaledRotatedImage(image,filter != 0,angle,sx,sy,hx,hy,x,y,w,h,shader,effect,param);
+    }
     private boolean active;
     private final java.util.List<String> names = new java.util.ArrayList<>();
     private final java.util.List<CImage> bound = new java.util.ArrayList<>();
@@ -337,7 +344,13 @@ public final class AdapterTest extends GLRenderer {
         first.action(6,new CActExtension(-2,1));
         first.action(7,new CActExtension(90));
         first.displayRunObject();
-        check(GLES20.uploads == 4 && first.ho.hoImgWidth == first.expression(3).getInt());
+        check(GLES20.uploads == (GLRenderer.legacy ? 4 : 3) && first.ho.hoImgWidth == first.expression(3).getInt());
+        if (!GLRenderer.legacy) {
+            check(renderer.flips == 1 && CImage.live == 1);
+            first.action(6,new CActExtension(1,-1));
+            first.displayRunObject();
+            check(renderer.flips == 2 && GLES20.uploads == 3);
+        }
         first.action(6,new CActExtension(1,1));
         first.action(7,new CActExtension(0));
         first.action(33,new CActExtension(a.ho,"Animation",key));
@@ -363,6 +376,13 @@ public final class AdapterTest extends GLRenderer {
         shot.action(30,new CActExtension());
         shot.action(30,new CActExtension());
         check(CImage.live==1 && GLES20.readbacks==reads);
+        if (!GLRenderer.legacy) {
+            int beforeFlip = GLES20.uploads;
+            shot.action(6,new CActExtension(-1,-1));
+            shot.displayRunObject();
+            check(renderer.flips == 3 && GLES20.readbacks == reads && GLES20.uploads == beforeFlip);
+            shot.action(6,new CActExtension(1,1));
+        }
         shot.pauseRunObject();
         shot.pauseRunObject();
         check(GLES20.readbacks==reads+1);

@@ -26,8 +26,8 @@ public final class CRunNeoPic extends CRunExtension {
     private boolean library, displayed, callback;
     private final CValue result = new CValue(0);
     // Screen XY, unscaled WH and hotspot, rotated bounds WH and hotspot,
-    // resampling, animated, composed RGBA. Scales are positive after C++ flips.
-    private final int[] info = new int[13];
+    // resampling, animated, composed RGBA, optional draw-time flip bits.
+    private int[] info = new int[NeoPicImage.canFlip() ? 14 : 13];
     private final float[] transform = new float[3];
 
     @Override public int getNumberOfConditions() { return 10; }
@@ -90,6 +90,7 @@ public final class CRunNeoPic extends CRunExtension {
         if ((effect & GLRenderer.BOP_RGBAFILTER) != 0) rgba = ho.ros.rsEffectParam;
         else if ((effect & GLRenderer.BOP_MASK) == GLRenderer.BOP_BLEND)
             rgba = (CServices.SemiTranspToAlpha(ho.ros.rsEffectParam) << 24) | 0xffffff;
+        if (info.length > 13 && !NeoPicImage.canFlip()) info = new int[13];
         long token = NeoPicNative.frame(storage.handle, object, ho.hoX, ho.hoY,
                                        rh.rhWindowX, rh.rhWindowY, rgba, info, transform);
         if (token != 0) {
@@ -119,7 +120,15 @@ public final class CRunNeoPic extends CRunExtension {
                 param = info[12];
             }
             samplers.apply(storage, object, ho.ros.rsEffectShader);
-            image.draw(info, transform, ho.ros.rsEffectShader, effect, param);
+            if (!image.draw(info, transform, ho.ros.rsEffectShader, effect, param)) {
+                // Retry this event with an actual mirrored bitmap.
+                token = prepare();
+                if (token == 0) return;
+                image = storage.bind(image, object, token, info);
+                if (image == null) return;
+                samplers.apply(storage, object, ho.ros.rsEffectShader);
+                image.draw(info, transform, ho.ros.rsEffectShader, effect, param);
+            }
         } catch (Exception ex) { failure(ex); }
     }
 
