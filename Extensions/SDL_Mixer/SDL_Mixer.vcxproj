@@ -57,8 +57,8 @@
   <Import Project="..\_3rdLib\SoundTouch.props" />
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
-    <SDLMixerPackageAndroid Condition="'$(SDLMixerPackageAndroid)'=='' and '$(Configuration)'=='Run_Only Unicode'">true</SDLMixerPackageAndroid>
-    <DisableFastUpToDateCheck Condition="'$(SDLMixerPackageAndroid)'=='true' and '$(Configuration)'=='Run_Only Unicode'">true</DisableFastUpToDateCheck>
+    <FusionRoot Condition="'$(FusionRoot)'==''">C:\Steam\steamapps\common\Clickteam Fusion 2.5</FusionRoot>
+    <DisableFastUpToDateCheck Condition="'$(Configuration)'=='Run_Only Unicode'">true</DisableFastUpToDateCheck>
   </PropertyGroup>
   <PropertyGroup>
     <_ProjectFileVersion>16.0.31515.66</_ProjectFileVersion>
@@ -188,10 +188,10 @@
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <OutputFile>.\Release/Template.bsc</OutputFile>
     </Bscmake>
-    <PostBuildEvent>
+    <PostBuildEvent Condition="'$(MixerEditorForRelease)'!='true'">
       <Message>Copy file to installer directory</Message>
-      <Command>copy $(TargetPath) ".\ToInstall\Files\Extensions\Unicode"
-copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Extensions\Unicode"</Command>
+      <Command>copy "$(TargetPath)" ".\ToInstall\Files\Extensions\Unicode"
+copy "$(TargetPath)" "$(FusionRoot)\Extensions\Unicode"</Command>
     </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Run_Only Unicode|Win32'">
@@ -244,11 +244,6 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Extensions\Un
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <OutputFile>.\Run_Only/Template.bsc</OutputFile>
     </Bscmake>
-    <PostBuildEvent>
-      <Message>Copy extension to installer directory</Message>
-      <Command>copy $(TargetPath) ".\ToInstall\Files\Data\Runtime\Unicode"
-copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\Unicode"</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="..\_DeLib\Encryption.cpp" />
@@ -326,10 +321,16 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
-  <Target Name="PackageSDLMixerAndroid" AfterTargets="Build"
-          Condition="'$(SDLMixerPackageAndroid)'=='true' and '$(Configuration)'=='Run_Only Unicode' and '$(DesignTimeBuild)'!='true'">
-    <Message Text="Packaging SDL Mixer Android extension ZIP" Importance="high" />
+  <Target Name="BuildMixerEditor" DependsOnTargets="Build" Returns="$(TargetPath)" />
+  <Target Name="PublishSDLMixer" AfterTargets="Build"
+          Condition="'$(Configuration)'=='Run_Only Unicode' and '$(DesignTimeBuild)'!='true'">
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="BuildMixerEditor"
+             Properties="Configuration=Release Unicode;Platform=Win32;MixerEditorForRelease=true;BuildProjectReferences=false"
+             RemoveProperties="OutDir;IntDir;TargetPath;TargetDir;TargetName;TargetFileName">
+      <Output TaskParameter="TargetOutputs" ItemName="MixerEditor" />
+    </MSBuild>
+    <Error Condition="!Exists('@(MixerEditor)')" Text="Missing SDL_Mixer editor MFX" />
     <Exec WorkingDirectory="$(ProjectDir)"
-          Command="call &quot;$(ProjectDir)..\_Script\SDL_Mixer_Android.bat&quot; --no-pause" />
+          Command="python -u &quot;$(ProjectDir)..\_Script\SDL_Mixer.py&quot; --release --editor &quot;@(MixerEditor)&quot; --runtime &quot;$(TargetPath)&quot; --sdl &quot;$(OfeSDLRoot)\lib\$(OfeSDLArch)&quot; --soundtouch &quot;$(OfeSoundTouchLibDir)&quot; --fusion &quot;$(FusionRoot)&quot;" />
   </Target>
 </Project>
