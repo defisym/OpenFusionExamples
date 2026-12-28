@@ -65,6 +65,7 @@ class WinToastHelper;
 #include	"EffectUtilities.h"
 
 #include	"Func.h"
+#include	"FuncWindows.h"
 
 #ifdef _ENABLE_TOAST
 #include	"Toast.h"
