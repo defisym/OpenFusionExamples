@@ -5,9 +5,13 @@
 #include <thread>
 #include <cstring>
 
-// Both mobile toolchains use Clang. Request only baseline 128-bit operations
-// for a target that already enables NEON or SSE2. No extra ISA flags needed.
-#if !defined(OFE_RASTER_FORCE_SCALAR) && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)) && \
+// Only mobile builds and dedicated kernel tests opt in. Desktop builds
+// keep the software path even when the compiler supports vector extensions.
+#ifndef OFE_RASTER_ENABLE_SIMD
+#define OFE_RASTER_ENABLE_SIMD 0
+#endif
+#if OFE_RASTER_ENABLE_SIMD && !defined(OFE_RASTER_FORCE_SCALAR) && \
+    (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)) && \
     (defined(__ARM_NEON) || defined(__SSE2__)) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define OFE_RASTER_SIMD 1
 #else

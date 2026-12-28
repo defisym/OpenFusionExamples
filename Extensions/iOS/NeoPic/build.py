@@ -24,7 +24,7 @@ def build(work, output):
         root = subprocess.check_output(["xcrun", "--sdk", sdk, "--show-sdk-path"], text=True).strip()
         triple = arch + "-apple-ios17.0" + ("-simulator" if sdk == "iphonesimulator" else "")
         flags = ["xcrun", "--sdk", sdk, "clang++", "-isysroot", root, "-target", triple,
-                 "-std=c++20", "-O2", "-fexceptions", "-fvisibility=hidden", "-I", SRC,
+                 "-std=c++20", "-O2", "-DOFE_RASTER_ENABLE_SIMD=1", "-fexceptions", "-fvisibility=hidden", "-I", SRC,
                  "-I", EXT / "_DeLib", "-I", EXT / "_3rdLib"]
         objects = []
         for unit in [SRC / "NeoPicRuntime.cpp", SRC / "NeoPicAssets.cpp", SRC / "NeoPicRaster.cpp",
