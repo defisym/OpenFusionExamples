@@ -1,6 +1,10 @@
 # FFMpeg for Fusion iOS
 
-The iOS 17+ runtime links the same C++ player, two-slot decode worker, FFmpeg release and encryption core as the Windows and Android extensions. VideoToolbox decoding uses FFmpeg's hardware-frame transfer to produce RGBA for Fusion's CImage renderer. Frame upload and presentation run on the Fusion thread. A background worker fills two PCM blocks sized from the audio session I/O duration. AVAudioSourceNode converts staged samples to planar float stereo, and video follows the submitted audio clock. A failed VideoToolbox opening is retried with software decoding. Opening waits for the first decoded frame even when autoplay is off.
+The iOS 17+ runtime links the same C++ player, two-slot decode worker, FFmpeg release and encryption core as the Windows and Android extensions. VideoToolbox decoding uses FFmpeg's hardware-frame transfer to produce RGBA for Fusion's CImage renderer. Frame upload and presentation run on the Fusion thread. A background worker fills two PCM blocks sized from the audio session I/O duration. AVAudioSourceNode converts staged samples to planar float stereo, and video follows the submitted audio clock. A failed VideoToolbox opening is retried with software decoding. The Fusion adapter resolves embedded resources on the caller, then opens the
+decoder and prepares the first frame on a background queue even when autoplay is
+off. Normal updates poll. Seek and explicit queries for status, timing or actual
+hardware wait for publication. An immediate dependent query can still block on
+network input. The standalone OFEVideoPlayer initializer remains synchronous.
 
 Direct HTTPS MP4 input shares Android's `FFMpegMobileInput.h` policy. It sets
 `interleaved_read=0` to avoid repeated Range requests between distant tracks.
