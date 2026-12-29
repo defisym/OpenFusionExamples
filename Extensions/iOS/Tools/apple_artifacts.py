@@ -10,6 +10,22 @@ import zipfile
 
 REPO=Path(__file__).resolve().parents[3]
 
+def shared_archive(common):
+    data = io.BytesIO()
+    capi = (REPO/'Extensions/_DeLib/Encryption/CAPI.h').read_text(encoding='utf-8-sig')
+    framework = common/'OFEEncryption.xcframework'
+    headers = list(framework.glob('*/OFEEncryption.framework/Headers/CAPI.h'))
+    if len(headers) != 2 or any(h.read_text(encoding='utf-8-sig') != capi for h in headers):
+        raise ValueError('The Apple framework and the client require the same Encryption ABI')
+    with zipfile.ZipFile(data, 'w', zipfile.ZIP_DEFLATED) as zipped:
+        for file in sorted(framework.rglob('*')):
+            if file.is_file():
+                zipped.write(file, file.relative_to(common))
+        zipped.write(common/'OpenSSL-LICENSE.txt', 'Licenses/OpenSSL-LICENSE.txt')
+    check_framework(data.getvalue(), 'OFEEncryption')
+    return data.getvalue()
+
+
 def source_bytes(path):
     data=path.read_bytes()
     if path.suffix in ('.h','.hpp','.c','.cpp','.m','.mm','.py','.txt','.json','.xcconfig'):

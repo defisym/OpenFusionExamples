@@ -2,6 +2,36 @@
   "repository": "defisym/OpenFusionExamples",
   "workflow": "native-artifacts.yml",
   "workflow_ref": "master",
+  "sourceDependencies": {
+    "Json": ["Extensions/_3rdLib/nlohmann"],
+    "Ini": ["Extensions/_3rdLib/simpleini"],
+    "Files": [],
+    "Encryption": [],
+    "SDL": ["Extensions/_3rdLib/SDL2", "Extensions/_3rdLib/SDL-Mixer-X"],
+    "SoundTouch": ["Extensions/_3rdLib/SoundTouch"],
+    "Fini": ["Ini", "Json", "Encryption", "Files"],
+    "FindTheWay": ["Files"],
+    "FFMpeg": ["Files"],
+    "FFMpeg.windows": ["SDL"],
+    "SDL_Mixer": ["Files"],
+    "SDL_Mixer.windows": ["SDL", "SoundTouch"],
+    "Func": [],
+    "NeoStr": ["Encryption", "Files"],
+    "NeoPic": ["Json", "Encryption", "Files"],
+    "StringSplitter": ["Encryption", "Files"],
+    "Encrypter": ["Encryption", "Files"],
+    "ftw": ["FindTheWay"],
+    "ffmpeg": ["FFMpeg"],
+    "ffmpeg-android": ["FFMpeg"],
+    "encryption-ios": ["Encryption"],
+    "encryption-android": ["Encryption"],
+    "fini-android": ["Fini"],
+    "func": ["Func"],
+    "mixer-ios": ["SDL_Mixer"],
+    "mixer-crypto": [],
+    "neostr-ios": ["NeoStr"],
+    "neopic-ios": ["NeoPic"]
+  },
   "components": {
     "ftw": {
       "inputs": [
@@ -121,8 +151,6 @@
         "Extensions/Fini/IniStorage.h",
         "Extensions/_Script/FiniNativeTools.py",
         "Extensions/_3rdLib/Base64.h",
-        "Extensions/_3rdLib/simpleini",
-        "Extensions/_3rdLib/nlohmann",
         "Extensions/_DeLib/*.h"
       ],
       "command": [
@@ -139,6 +167,31 @@
       ],
       "host": "linux",
       "label": "Fini Android API 26 NDK r28c four ABIs OFEEncryption 1"
+    },
+    "encryption-android": {
+      "host": "linux",
+      "inputs": [
+        "Extensions/Android_Gradle/app/src/main/cpp/Encryption",
+        "Extensions/Android_Gradle/cmake/Encryption/android_runtime.py",
+        "Extensions/Android_Gradle/cmake/Encryption/build_runtime.py",
+        "Extensions/_Script/FiniNativeTools.py",
+        "Extensions/_Script/Encryption/prepare_openssl.py",
+        "Extensions/_3rdLib/Encrypt-build/EncryptVersion.cmake",
+        "Extensions/_DeLib/Encryption",
+        "Extensions/_DeLib/FileAccess.h",
+        "Extensions/_DeLib/UnicodeConversion.h"
+      ],
+      "command": [
+        "{python}",
+        "Extensions/Android_Gradle/cmake/Encryption/build_runtime.py",
+        "{output}",
+        "28.2.13676358",
+        "26"
+      ],
+      "required": [
+        "OFEEncryption.zip"
+      ],
+      "label": "Shared Encryption Android API 26 NDK r28c OpenSSL 3.6.5 four ABIs ABI 1"
     }
   }
 }

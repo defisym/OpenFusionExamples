@@ -1,5 +1,6 @@
 """Exercise the Android ZIP that Fusion selects for Fini."""
 import io
+import hashlib
 import json
 import struct
 import sys
@@ -31,6 +32,31 @@ class PublisherTest(unittest.TestCase):
             (self.root/lib).write_bytes(elf())
         self.runtime = publisher.encryption_runtime.publish(
             self.stages, self.notices, self.root/'runtime.zip', include_sources=False)
+
+    def test_embedded_runtime_and_separate_distribution_must_agree(self):
+        shared = FiniRelease.prebuilt
+        runtime = publisher.encryption_runtime
+        source = runtime.runtime_files(self.runtime)
+        pin = self.root/'runtime.json'
+        pin.write_text(json.dumps({'sha256': {k: hashlib.sha256(v).hexdigest() for k,v in source.items()}}))
+        publisher.package(self.output, self.stages, include_sources=False, runtime=self.runtime)
+        (self.root/'libofe_encryption.so').write_bytes(elf()+b'new')
+        current = runtime.publish(self.stages, self.notices, self.root/'new.zip', include_sources=False)
+        distributed = self.root/'OFEEncryption.zip'
+        with patch.object(shared, 'PIN', pin):
+            chosen = shared.distribution(current, self.root, self.stages, 'NeoStr', self.root/'stage')
+            self.assertEqual(runtime.runtime_files(chosen), source)
+            distributed.write_bytes(current.read_bytes())
+            with self.assertRaisesRegex(ValueError, 'Conflicting'):
+                shared.select(current, self.root, self.stages, 'NeoPic')
+            self.assertEqual(distributed.read_bytes(), current.read_bytes())
+            distributed.write_bytes(self.runtime.read_bytes())
+            self.assertEqual(shared.distribution(current, self.root, self.stages, 'NeoPic',
+                                                 self.root/'stage'), distributed)
+            (self.root/'libc++_shared.so').write_bytes(elf()+b'other STL')
+            runtime.publish(self.stages, self.notices, current, include_sources=False)
+            with self.assertRaisesRegex(ValueError, 'Conflicting'):
+                shared.select(current, self.root, self.stages, 'StringSplitter')
 
     def test_self_contained_development_package(self):
         with patch.object(publisher, 'EXT', self.root), patch.object(

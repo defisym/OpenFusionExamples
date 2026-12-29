@@ -298,6 +298,7 @@
   <Import Project="..\_DeLib\Encryption.props" />
   <Import Project="..\_3rdLib\Zlib-build\Zlib.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Import Project="..\_Script\SourceDependencies.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
   <PropertyGroup Condition="'$(Configuration)'=='Run_Only Unicode'">
