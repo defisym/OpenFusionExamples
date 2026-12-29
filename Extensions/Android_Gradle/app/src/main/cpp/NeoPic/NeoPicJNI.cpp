@@ -1,5 +1,8 @@
 #include "NeoPicRuntime.h"
 #include <jni.h>
+#ifdef __ANDROID__
+#include <android/bitmap.h>
+#endif
 
 namespace {
 // Entry points synchronize on NeoPicNative.class. Only the preload reader
@@ -113,6 +116,31 @@ jstring Text(JNIEnv* e, const std::wstring& value) {
     return e->NewString(reinterpret_cast<const jchar*>(units.data()),jsize(units.size()));
 }
 
+#ifdef __ANDROID__
+// Pin for this conversion only. Published handles must survive Bitmap.recycle().
+std::shared_ptr<NeoPicPixels> ReadBitmap(JNIEnv* env, jobject bitmap, jint mode) {
+    AndroidBitmapInfo info{};
+    if (!mode || AndroidBitmap_getInfo(env,bitmap,&info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+        info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.stride % 4 ||
+        info.width > 32768 || info.height > 32768) return {};
+    const NeoPicTexture::Size size{int(info.width),int(info.height)};
+    if (!NeoPicPixels::Valid(size) || info.stride < info.width*4 || info.stride > INT32_MAX/info.height)
+        return {};
+    auto result = std::make_shared<NeoPicPixels>(size);
+    void* data = nullptr;
+    if (AndroidBitmap_lockPixels(env,bitmap,&data) != ANDROID_BITMAP_RESULT_SUCCESS) return {};
+    struct Unlock {
+        JNIEnv* env;
+        jobject bitmap;
+        ~Unlock() { AndroidBitmap_unlockPixels(env,bitmap); }
+    } unlock{env,bitmap};
+    if (!data || reinterpret_cast<std::uintptr_t>(data) % alignof(std::uint32_t)) return {};
+    ofe::graphics::PixelView rgba(static_cast<const std::uint32_t*>(data),size,info.stride);
+    if (!ofe::graphics::Raster::ImportRgba(rgba,*result,mode == 2,mode == 1)) return {};
+    return result;
+}
+#endif
+
 struct Files final : neopic::Assets {
     JNIEnv* env;
     jobject storage;
@@ -195,9 +223,29 @@ struct Files final : neopic::Assets {
         return paths;
     }
     NeoPicTextureHandle Image(const std::wstring& name,const std::string* bytes) override {
+#ifdef __ANDROID__
+        auto bitmap = bytes ? Fetch(name,"decodeBitmap","(Ljava/lang/String;[B)Landroid/graphics/Bitmap;",bytes)
+                            : Fetch(name,"decodeBitmap","(Ljava/lang/String;)Landroid/graphics/Bitmap;");
+        auto drop = [&](jobject obj) { env->DeleteLocalRef(obj); };
+        std::unique_ptr<_jobject,decltype(drop)> ref(bitmap,drop);
+        auto modeFn = Method("bitmapMode","(Landroid/graphics/Bitmap;)I");
+        jint mode = env->CallIntMethod(storage,modeFn,bitmap); Checked();
+        auto result = ReadBitmap(env,bitmap,mode); Checked();
+        jintArray array = nullptr;
+        if (!result) {
+            auto pixels = Method("bitmapPixels","(Landroid/graphics/Bitmap;)[I");
+            array = static_cast<jintArray>(env->CallObjectMethod(storage,pixels,bitmap)); Checked();
+        }
+        auto cls = env->GetObjectClass(bitmap); Checked();
+        auto recycle = env->GetMethodID(cls,"recycle","()V");
+        env->DeleteLocalRef(cls); Checked();
+        env->CallVoidMethod(bitmap,recycle); Checked();
+        if (result) return result;
+#else
         auto array = static_cast<jintArray>(bytes
             ? Fetch(name,"decode","(Ljava/lang/String;[B)[I",bytes)
             : Fetch(name,"decode","(Ljava/lang/String;)[I"));
+#endif
         jint dims[2];
         env->GetIntArrayRegion(array,0,2,dims); Checked();
         NeoPicTexture::Size size{dims[0],dims[1]};
@@ -318,6 +366,15 @@ NATIVE jobject EXPORT(snapshot)(JNIEnv* e,jclass,jlong app,jlong id,jlong token)
 NATIVE void EXPORT(preserveCaptures)(JNIEnv* e,jclass,jlong app) {
     Guard(e,false,[&] { apps.at(app).ReadAll(e); return true; });
 }
+#ifdef __ANDROID__
+NATIVE jint EXPORT(publishBitmap)(JNIEnv* e,jclass,jlong app,jobject bitmap,jint mode) {
+    return Guard<jint>(e,0,[&] {
+        auto image = ReadBitmap(e,bitmap,mode);
+        Check(e);
+        return image ? apps.at(app).Publish(image,true) : 0;
+    });
+}
+#endif
 NATIVE jint EXPORT(publishImage)(JNIEnv* e,jclass,jlong app,jint w,jint h,jintArray data) {
     return Guard<jint>(e,0,[&] {
         if (!data || !NeoPicPixels::Valid({w,h}) || e->GetArrayLength(data) != w*h) return 0;

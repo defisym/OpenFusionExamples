@@ -53,9 +53,20 @@ public final class NeoPicStorage extends FusionStorage {
             throw new IllegalArgumentException("Invalid NeoPic list item");
         return live() ? NeoPicNative.publishList(handle,String.join("|",names)) : 0;
     }
+    // Only sRGB software bitmaps have the channel semantics used by the raster.
+    private int bitmapMode(Bitmap image) {
+        if (image.getConfig() != Bitmap.Config.ARGB_8888 ||
+            image.getColorSpace() == null || !image.getColorSpace().isSrgb()) return 0;
+        return !image.hasAlpha() ? 1 : image.isPremultiplied() ? 2 : 3;
+    }
     public int publishImage(Bitmap source) {
         int w = source.getWidth(), h = source.getHeight();
         if (!live() || !validSize(w,h)) return 0;
+        int mode = bitmapMode(source);
+        if (mode != 0) {
+            int result = NeoPicNative.publishBitmap(handle,source,mode);
+            if (result != 0) return result;
+        }
         int[] pixels = new int[w*h];
         source.getPixels(pixels,0,w,0,0,w,h);
         return NeoPicNative.publishImage(handle,w,h,pixels);
@@ -247,24 +258,34 @@ public final class NeoPicStorage extends FusionStorage {
         }
         return out.toArray(new String[0]);
     }
-    private int[] decode(String path) throws IOException { return decode(path, null); }
-    private int[] decode(String path, byte[] decrypted) throws IOException {
+    private Bitmap decodeBitmap(String path) throws IOException { return decodeBitmap(path,null); }
+    private Bitmap decodeBitmap(String path, byte[] decrypted) throws IOException {
         try (InputStream stream = decrypted == null ? input(path) : new ByteArrayInputStream(decrypted)) {
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inScaled = false;
             options.inPreferredConfig = Bitmap.Config.ARGB_8888;
             Bitmap image = BitmapFactory.decodeStream(stream, null, options);
             if (image == null) throw new IOException("Cannot decode " + path);
-            try {
-                int w = image.getWidth(), h = image.getHeight();
-                if (!validSize(w,h))
-                    throw new IOException("Oversize NeoPic bitmap");
-                int[] data = new int[2 + w * h];
-                data[0] = w; data[1] = h;
-                image.getPixels(data, 2, w, 0, 0, w, h);
-                return data;
-            } finally { image.recycle(); }
+            if (!validSize(image.getWidth(),image.getHeight())) {
+                image.recycle();
+                throw new IOException("Oversize NeoPic bitmap");
+            }
+            return image;
         }
+    }
+    private int[] bitmapPixels(Bitmap image) {
+        int w = image.getWidth(), h = image.getHeight();
+        int[] data = new int[2 + w*h];
+        data[0] = w; data[1] = h;
+        image.getPixels(data,2,w,0,0,w,h);
+        return data;
+    }
+    // Desktop JNI tests use the portable array ABI.
+    private int[] decode(String path) throws IOException { return decode(path,null); }
+    private int[] decode(String path, byte[] decrypted) throws IOException {
+        Bitmap image = decodeBitmap(path,decrypted);
+        try { return bitmapPixels(image); }
+        finally { image.recycle(); }
     }
     private byte[] read(String path) throws IOException {
         try (InputStream stream = input(path)) {

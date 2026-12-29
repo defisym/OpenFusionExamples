@@ -92,7 +92,7 @@ def publish(opts):
         run([cmake, "--build", build, "--parallel", "3"])
         so = build / "libneopic.so"
         libs = AndroidNative.check_elf(so, readelf, AndroidNative.ABIS[abi][1])
-        required = {"libofe_encryption.so", "libc++_shared.so"}
+        required = {"libofe_encryption.so", "libc++_shared.so", "libjnigraphics.so"}
         if not required.issubset(libs) or set(libs) - required - {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so"}:
             raise ValueError(f"Unpackaged dependencies for {abi}: {libs}")
         builds[abi] = so
@@ -114,7 +114,7 @@ def publish(opts):
                 if not any(" UND " in line and entry in line for line in symbols.splitlines()):
                     raise ValueError(f"Missing shared encryption import {entry} on {abi}")
             for name in ("open", "create", "close", "action", "eventStep", "coordinate", "imageHandle",
-                         "capture", "snapshot", "preserveCaptures", "publishList", "publishImage", "releaseHandle", "bitmap", "effectImage", "clearEffectImage", "tick", "frame", "upload", "condition", "number", "text"):
+                         "capture", "snapshot", "preserveCaptures", "publishList", "publishImage", "publishBitmap", "releaseHandle", "bitmap", "effectImage", "clearEffectImage", "tick", "frame", "upload", "condition", "number", "text"):
                 if "Java__1DeLib_NeoPicNative_" + name not in symbols:
                     raise ValueError(f"Missing NeoPic JNI export for {abi}: {name}")
         rules = stage / "app/libs/NeoPic-JNI-rules.jar"

@@ -15,8 +15,9 @@ The Windows surface callback and the unused size threshold are reserved.
   and NeoPicNineSlice. Each display has its own transform. Rematerializing a
   named Lib can reuse entries across frames. Slots retain live references.
 * AndroidFiles and FusionInput open files, content URIs, assets
-  and embedded sources. BitmapFactory supplies straight ARGB pixels through
-  getPixels. JSONC passes as bounded UTF-8 to the original C++ models.
+  and embedded sources. For sRGB ARGB_8888 bitmaps, the NDK locks the native
+  rows and converts RGBA directly into the retained straight ARGB image.
+  Other software formats and unavailable locks use getPixels. JSONC passes as bounded UTF-8 to the original C++ models.
 * NeoPicRaster implements the shared renderer's software operations.
   Use 14 geometry fields for native draw flips. The optional last field is a
   bitmask (1 horizontal, 2 vertical). Older renderers and 13-field clients

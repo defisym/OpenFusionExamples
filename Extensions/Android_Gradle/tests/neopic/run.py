@@ -149,6 +149,10 @@ fixtures.update({
             return new Bitmap(javax.imageio.ImageIO.read(input));} }""",
     "android/graphics/Bitmap": """public class Bitmap {
         public enum Config { ARGB_8888 }
+        public Config getConfig(){return null;}
+        public android.graphics.ColorSpace getColorSpace(){return null;}
+        public boolean hasAlpha(){return true;}
+        public boolean isPremultiplied(){return false;}
         public enum CompressFormat { PNG, JPEG }
         public static Bitmap createBitmap(int[] p,int off,int stride,int w,int h,Config config){
             java.awt.image.BufferedImage b = new java.awt.image.BufferedImage(w,h,2);
