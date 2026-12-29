@@ -105,19 +105,16 @@ struct AppleAssets final : neopic::Assets {
         auto pixels = std::make_shared<NeoPicPixels>(NeoPicTexture::Size{int(w),int(h)});
         CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
         CGContextRef ctx = CGBitmapContextCreate(pixels->Data(),w,h,8,w*4,space,
-            kCGBitmapByteOrder32Little | static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedFirst));
+            kCGBitmapByteOrder32Big | static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast));
         CGColorSpaceRelease(space);
         if (!ctx) throw std::runtime_error("NeoPic bitmap allocation failed");
         CGContextDrawImage(ctx,CGRectMake(0,0,w,h),cg);
+        const auto pitch = CGBitmapContextGetBytesPerRow(ctx);
         CGContextRelease(ctx);
-        // Convert Core Graphics premultiplied BGRA to the common straight ARGB words.
-        for (size_t i = 0; i < w*h; ++i) {
-            auto& p = pixels->Data()[i];
-            auto a = p >> 24;
-            if (!a || a == 255) continue;
-            auto channel = [=](int shift) { return std::min(255u,(((p >> shift)&255)*255+a/2)/a); };
-            p = a<<24 | channel(16)<<16 | channel(8)<<8 | channel(0);
-        }
+        // The context writes into our own storage. Normalize in place after flushing it.
+        ofe::graphics::PixelView rgba(pixels->Data(),pixels->GetSize(),pitch);
+        if (!ofe::graphics::Raster::ImportRgba(rgba,*pixels,true,false))
+            throw std::runtime_error("Invalid Core Graphics bitmap");
         return pixels;
     }
     NeoPicTextureHandle Image(const std::wstring& path,const std::string* bytes) override {

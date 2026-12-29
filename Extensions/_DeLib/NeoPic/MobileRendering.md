@@ -22,14 +22,25 @@ The shared _DeLib/Graphics/Raster.cpp defaults to scalar kernels. Android, iOS a
 the optional Win32 clang-cl raster set OFE_RASTER_ENABLE_SIMD=1. This enables 128-bit
 vectors on supported NEON and SSE2 targets with Clang or GCC 12+. Defining
 OFE_RASTER_FORCE_SCALAR=1 overrides the opt-in. Windows retains cSurface for
-resource ownership and passes locked planes to the bitmap kernels. Host tests explicitly opt in for comparison.
+resource ownership and passes locked planes to the shared raster kernels. Host tests explicitly opt in for comparison.
 Operations cover ARGB to RGBA conversion, optional premultiplication,
 alpha replacement, transparency scanning, horizontal mirroring and the four
 StackBlur channel sums. Vertical mirrors copy rows. CTest builds both modes.
 
 Raster accepts a PixelView over straight ARGB with a signed byte pitch.
-Keep the backing memory alive and point to the first logical row. A surface
-with separate alpha or premultiplied color needs conversion first. StackBlur
+Keep the backing memory alive and point to the first logical row. PixelView::Bgrx borrows writable 32-bit rows
+with separate alpha or opaque pixels. Its color stride is in pixels and its
+alpha stride is in bytes. The packed constructor accepts a byte pitch. Both layouts share projection, color keying
+and StackBlur. FusionPixelView owns the SDK locks until the operation finishes.
+The Fusion surface must outlive that view. Premultiplied keying uses the Fusion
+channel lookup table and rescales RGB only for pixels whose alpha changes.
+
+ImportRgba consumes native RGBA bytes on little-endian targets. On Android the
+NDK lock is scoped to the import. The retained pixel buffer outlives the Java
+bitmap. On iOS Core Graphics writes into the retained buffer and the import
+normalizes its channels in place. Neither path borrows a GPU texture as CPU memory.
+
+StackBlur
 can reuse caller-provided scratch storage. Its vertical pass works on 64
 adjacent columns per block. The upload kernel uses eight 16-bit products.
 
