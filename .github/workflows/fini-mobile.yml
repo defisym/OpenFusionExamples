@@ -2,18 +2,20 @@ name: Fini core and RunOnly
 on:
   pull_request:
     paths:
+      - '.gitmodules'
+      - 'Extensions/_3rdLib/*'
+      - 'Extensions/_Script/SourceDependencies.*'
       - '.github/workflows/fini-mobile.yml'
       - 'Extensions/Fini/Ini*.h'
       - 'Extensions/_DeLib/**'
       - 'Extensions/_3rdLib/Base64.h'
-      - 'Extensions/_3rdLib/simpleini'
       - 'Extensions/_Script/Fini.py'
       - 'Extensions/_Script/FiniRelease.py'
       - 'Extensions/_Script/PackageExtension.py'
       - 'Extensions/_Script/NativeArtifacts.*'
       - 'Extensions/Fini/**'
+      - 'Extensions/_Script/tests/**'
       - 'Extensions/_Script/Fini.bat'
-      - 'Extensions/_3rdLib/nlohmann'
       - 'Extensions/Android_Gradle/app/src/main/cpp/Fini/CMakeLists.txt'
       - 'Extensions/Android_Gradle/app/src/main/cpp/Encryption/CMakeLists.txt'
       - 'Extensions/NeoPic/ToInstall/Files/Examples/NeoPic/Test_*'
@@ -34,9 +36,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: python3 -B Extensions/_Script/SourceDependencies.py Fini
       - name: Build shared C++ tests without JNI
         run: |
-          git submodule update --init --depth 1 Extensions/_3rdLib/simpleini
           cmake -S Extensions/Android_Gradle/app/src/main/cpp/Fini -B work/fini-core -DFINI_BUILD_TESTS=ON
           cmake --build work/fini-core --parallel 2
       - run: ctest --test-dir work/fini-core --output-on-failure
@@ -46,7 +48,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: python3 -B Extensions/_Script/SourceDependencies.py Fini
       - name: Check Windows build targets, source inventory and release staging
         run: |
-          git submodule update --init --depth 1 Extensions/_3rdLib/simpleini Extensions/_3rdLib/nlohmann
+          python3 -m unittest discover -s Extensions/_Script/tests -v
           python3 -m unittest discover -s Extensions/Fini/tests -v
