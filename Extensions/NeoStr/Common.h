@@ -40,6 +40,7 @@
 #include	"FormatByVector.h"
 
 class NeoStr;
+class NeoStrFormatDefinitions;
 #include "NeoStrLayout.h"
 
 enum class HotSpotPos;

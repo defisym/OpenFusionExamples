@@ -11,11 +11,51 @@ String that based on GDI Plus, with scaling, rotating & format control support
 
 ## Format Control
 
+### Character positions
+
+NeoStr counts Unicode code points for layout, visible ratio and remark lengths.
+A supplementary character such as 😀 counts once. Combining marks and joined
+emoji sequences can still contain multiple code points.
+
+In Fusion for Windows, character positions and filtered string lengths use
+UTF-16 units. For `A😀B`, positions 1 and 2 both select the emoji and position
+3 selects `B`. A prefix of length 2 returns `A😀` so the pair stays intact.
+Tag callback indices refer to the original UTF-16 string including commands.
+
 ### Escape
 
 `\[` -> `[`
 
 `[Command]` if not match follows, will be displayed as untouched depend on your flag settings
+
+### Named formats
+
+In the Event Editor, choose **Format → Define Format** and pass one string.
+
+```text
+Title=[Font=Arial][Size=24][B][Color=#FFFF8000]
+```
+
+Use the name in the display string. In this example, both "Before" and "after"
+are green. Only "Heading" is bold and orange.
+
+```text
+[Color=#FF00FF00]Before [Title]Heading[/Title] after[/Color]
+```
+
+- Each action defines one name on the current object. Names are case insensitive.
+  Redefine a name to refresh existing text, or pass `Title=` to remove it.
+- Use opening style tags only. For example, `Note=[Size=-2][I][C=#FF808080]`
+  makes the text two points smaller than its surrounding text.
+- Named formats can nest in display text. Close the innermost one first.
+  Its closing tag restores the styles in effect when it opened.
+  `[!]` closes all active named formats and resets the usual styles.
+- A definition cannot replace a built-in command or alias, refer to another
+  named format, insert text or icons, or run control commands such as `Tag`,
+  `Trigger` or `Remark`. An invalid command sequence leaves the previous
+  definition intact. Style arguments follow the usual built-in parsing rules.
+- Ignore lists match the name as written in the display text. For example,
+  `[^=Title]` lets `Title` through as a group.
 
 ### Ignore
 
@@ -163,6 +203,13 @@ if RGB param is less than four, then it's referred in the following order:
 
 See `Values General`
 
+#### Weight
+
+`[Weight=600][/Weight]` or `[W=600][/W]`
+
+Use `+100` or `-100` for a relative change and `!` for the base weight.
+The Windows GDI+ renderer uses bold for weights of 600 and above.
+
 #### Bold
 
 `[Bold][/Bold]`&`[B][/B]`
@@ -189,7 +236,7 @@ set to non-underline
 
 #### Strike Out
 
-`[StrikeOut][/StrikeOut]`&`[S][/S]`
+`[StrikeOut][/StrikeOut]` (the short form `S` selects size)
 
 `[!StrikeOut][/!StrikeOut]`&`[!S][/!S]`
 
@@ -324,6 +371,8 @@ set to non-strike out
   - Set ICon Key Value
     - *return the surface pointer here*
 
+  - Define Format
+    - Register one named style sequence on this object. See [Named formats](#named-formats).
   - Set Filter Flag
 
   - Set ICon Offset

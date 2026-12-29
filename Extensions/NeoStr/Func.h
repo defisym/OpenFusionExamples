@@ -9,8 +9,6 @@ constexpr auto ONTAGCBF = 2;
 
 #define GIPP(p) (*(NeoStr::IConParamParser*)(p))
 
-void WINAPI SetRunObjectFont(LPRDATA rdPtr, LOGFONT* pLf, RECT* pRc);
-
 inline void NoClip(LPRDATA rdPtr) {
 	if (rdPtr->hotSpotPos != HotSpotPos::LT && rdPtr->hotSpotPos != HotSpotPos::CUSTOM
 		|| rdPtr->hotSpotPos == HotSpotPos::CUSTOM && (rdPtr->hotSpotX != 0 || rdPtr->hotSpotY != 0)
@@ -59,12 +57,7 @@ inline void HandleUpdate(LPRDATA rdPtr, RECT rc) {
         rdPtr->pNeoStr = new NeoStr(rdPtr->logFont, rdPtr->dwColor, rdPtr->dwAlignFlags,
             &rdPtr->pData->ctx,
             &rdPtr->pData->fontCache,
-            GetIConData(rdPtr));
-
-		LPSURFACE wSurf = WinGetSurface((int)rdPtr->rHo.hoAdRunHeader->rhIdEditWin);
-		int sfDrv = wSurf->GetDriver();
-
-		rdPtr->pNeoStr->SetHWA(sfDrv, PreMulAlpha(rdPtr));
+            GetIConData(rdPtr), rdPtr->pFormats);
 
 		rdPtr->reRender = true;
 	}
@@ -115,6 +108,9 @@ inline void HandleUpdate(LPRDATA rdPtr, RECT rc) {
 	}
 
 	if (rdPtr->reRender) {
+		const auto screen = WinGetSurface((int)rdPtr->rHo.hoAdRunHeader->rhIdEditWin);
+		if (!screen) return;
+		rdPtr->pNeoStr->SetHWA(screen->GetDriver(), PreMulAlpha(rdPtr), screen);
 		rdPtr->reRender = false;
 
 		////App Size

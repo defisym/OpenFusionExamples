@@ -537,7 +537,8 @@ int WINAPI DLLExport CreateObject(mv _far *mV, fpLevObj loPtr, LPEDATA edPtr)
 
 		// Default font
 		if (mV->mvGetDefaultFont != NULL) {
-			mV->mvGetDefaultFont(&edPtr->logFont, NULL, 0);		// Get default font from frame editor preferences
+			mV->mvGetDefaultFont(&edPtr->logFont, NULL, 0);
+			edPtr->logFont = NeoStrRendererGDIPlus::FromFusion(edPtr->logFont);
 		}
 		else {
 			edPtr->logFont.lfWidth = 0;
@@ -1294,8 +1295,7 @@ DWORD WINAPI DLLExport GetTextCaps(mv _far *mV, LPEDATA edPtr)
 BOOL WINAPI DLLExport GetTextFont(mv _far *mV, LPEDATA edPtr, LPLOGFONT plf, LPTSTR pStyle, UINT cbSize)
 {
 #if !defined(RUN_ONLY)
-	// Example: copy LOGFONT structure from EDITDATA
-	memcpy(plf, &edPtr->logFont, sizeof(LOGFONT));
+	*plf = NeoStrRendererGDIPlus::ToFusion(edPtr->logFont);
 #endif // !defined(RUN_ONLY)
 
 	return TRUE;
@@ -1310,8 +1310,7 @@ BOOL WINAPI DLLExport GetTextFont(mv _far *mV, LPEDATA edPtr, LPLOGFONT plf, LPT
 BOOL WINAPI DLLExport SetTextFont(mv _far *mV, LPEDATA edPtr, LPLOGFONT plf, LPCTSTR pStyle)
 {
 #if !defined(RUN_ONLY)
-	// Example: copy LOGFONT structure to EDITDATA
-	memcpy(&edPtr->logFont, plf, sizeof(LOGFONT));
+	edPtr->logFont = NeoStrRendererGDIPlus::FromFusion(*plf);
 #endif // !defined(RUN_ONLY)
 
 	return TRUE;

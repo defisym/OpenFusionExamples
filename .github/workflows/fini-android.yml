@@ -11,6 +11,10 @@ on:
       - 'Extensions/_3rdLib/Base64.h'
       - 'Extensions/_Script/Fini.py'
       - 'Extensions/_Script/FiniRelease.py'
+      - 'Extensions/_Script/NeoStr.*'
+      - 'Extensions/Android_Gradle/tests/neostr/test_mobile.py'
+      - 'Extensions/iOS/NeoStr/**'
+      - 'Extensions/iOS/Tools/**'
       - 'Extensions/_Script/PackageExtension.py'
       - 'Extensions/_Script/NativeArtifacts.*'
       - '.github/workflows/native-artifacts.yml'
@@ -36,11 +40,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: python3 -B Extensions/_Script/SourceDependencies.py Fini
+      - run: python3 -B Extensions/_Script/SourceDependencies.py Fini NeoStr
       - name: Check Android toolchain and standalone packaging
         run: |
           unset ANDROID_NDK_HOME
           python3 -m unittest discover -s Extensions/Android_Gradle/tests/fini -v
+          python3 -m unittest discover -s Extensions/Android_Gradle/tests/neostr -v
   jni:
     runs-on: ubuntu-24.04
     steps:
