@@ -241,6 +241,45 @@
         "HarfBuzz-COPYING.txt"
       ],
       "label": "NeoStr HarfBuzz GPU 15.2.0 iOS 17 arm64 device simulator"
+    },
+    "neopic-ios": {
+      "host": "macos",
+      "inputs": [
+        "Extensions/iOS/NeoPic/build.py",
+        "Extensions/iOS/NeoPic/OFENeoPic.mm",
+        "Extensions/iOS/NeoPic/Runtime/OFENeoPic.h",
+        "Extensions/_DeLib/Graphics",
+        "Extensions/_DeLib/NeoPic",
+        "Extensions/_DeLib/NeoPic*.h",
+        "Extensions/_DeLib/Encryption/CAPI.h",
+        "Extensions/_DeLib/Animation.h",
+        "Extensions/_DeLib/ArithmeticTraits.h",
+        "Extensions/_DeLib/ArithmeticUtilities.h",
+        "Extensions/_DeLib/StringTraits.h",
+        "Extensions/_DeLib/StringUtilities.h",
+        "Extensions/_DeLib/NineSlice.h",
+        "Extensions/_DeLib/HotSpot.h",
+        "Extensions/_DeLib/RGB.h",
+        "Extensions/_DeLib/MemoryConstants.h",
+        "Extensions/_DeLib/UnicodeConversion.h",
+        "Extensions/_3rdLib/Json*.h",
+        "Extensions/_3rdLib/EasingFunctions.h"
+      ],
+      "command": [
+        "{python}",
+        "Extensions/iOS/NeoPic/build.py",
+        "--work",
+        "{work}",
+        "--output",
+        "{output}"
+      ],
+      "required": [
+        "libNeoPic_iphoneos.a",
+        "libNeoPic_iphonesimulator.a",
+        "OFENeoPic.h",
+        "nlohmann-LICENSE.txt"
+      ],
+      "label": "NeoPic iOS 17.0 arm64 device and arm64 x86_64 simulator"
     }
   }
 }

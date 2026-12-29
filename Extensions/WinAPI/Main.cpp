@@ -798,7 +798,7 @@ short WINAPI DLLExport BitBltFrameArea(LPRDATA rdPtr, long param1, long param2) 
 
 	//Surface Prototype
 	LPSURFACE proto = nullptr;
-	GetSurfacePrototype(&proto, 24, ST_MEMORYWITHDC, SD_DIB);
+	GetSurfacePrototype(&proto, FusionBitmapDepth, ST_MEMORYWITHDC, SD_DIB);
 
 	HDC hdcWindow = GetDC(rdPtr->FrameWindowHandle);
 

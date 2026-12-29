@@ -6,7 +6,31 @@ Enable the power to load [encrypted](https://github.com/defisym/OpenFusionExampl
 
 Special thanks to @PiKeyAr (From Github) and @Senda (From Discord), who help a lot to polishing this extension.
 
-**Note** only one lib is maintained, so create multiple lib objects has no effect.
+## Named libraries
+
+NeoPic uses the Fusion object name as the library key. Instances with exactly the same name share one library across frames in the same application. Names are case-sensitive and spaces are significant. Each library keeps its own images, reference counts, preload queue, keep list and cleanup settings. The first Lib instance of each name supplies those settings.
+
+For example, a Lib named `UI` in frame 2 can reuse images loaded by `UI` in frame 1. A Lib named `World` can store a different image under the same file path. Resetting `World` leaves `UI` intact. Display objects use the Lib object selected in the action, regardless of the display object's name.
+
+**Upgrading older projects** — Earlier versions used a single library for all Lib objects. Give Lib objects the same Fusion name wherever they need to keep sharing images.
+
+## Mobile resource loading
+
+Use the same key used to encrypt the image or JSON file. Leave the key empty
+for an ordinary file. For animation or nine-slice, set the library, source
+folder and image key separately from the JSON path and key. Prefer forward
+slashes. A library lookup reuses an existing image under the same path.
+
+Use the folder preload action or a list such as frame1.png|frame2.png.
+Wait for **On preload complete** before querying the library. Unreadable
+images are skipped. The first Lib instance with a given name supplies its
+memory limit and automatic cleanup settings. Displayed images, live tiles
+and names on the keep list survive cleanup. Use an empty keep list to
+clear protection. Raw Windows pointers are unavailable on mobile.
+
+Android exports require one copy of the OFEEncryption runtime per ABI.
+On iOS, link and embed the shared OFEEncryption framework once. See the
+platform build notes for the export configuration commands.
 
 ## Known issue
 
@@ -58,7 +82,7 @@ Special thanks to @PiKeyAr (From Github) and @Senda (From Discord), who help a l
 - Preload
   - Set Preload Path
     - *preload all files in given path in background, `On Preload Complete` is triggered when background loading completed*
-    - *if the lib object triggered loading is destroyed, then the loading will be paused, until another valid lib object is created*
+    - *If the initiating object is destroyed, another instance of the same name takes over the preload and completion event. With no such instance, loading pauses until one is created.*
     - *images loaded in background is bitmap due to fusion's limitation*
     - *preload will only use half of the memory limit to reserve enough memory for other objects, as they may also allocate memory before preload finishes and auto clean triggers, which may causes random crash*
 

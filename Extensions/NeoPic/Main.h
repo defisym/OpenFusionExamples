@@ -236,7 +236,7 @@ typedef struct tagRDATA
 	//------------
 
 	bool isLib = false;
-	SurfaceLib* pLib = nullptr;							// kept over frames
+	NeoPicFusionLibrary* pLib = nullptr;	// Owned by the application registry
 	
 	bool bLoadCallback = false;
 	LoadCallbackInfo* pLoadCallbackInfo = nullptr;
@@ -256,26 +256,13 @@ typedef struct tagRDATA
 	volatile bool stretchQuality = false;
 
 	// Source
-	bool fromLib = false;
-	SurfaceLibValue* pLibValue = nullptr;
+	NeoPicPicture* pPicture = nullptr;
 
 	std::wstring* FileName = nullptr;
 	std::wstring* FilePath = nullptr;
 	std::wstring* RelativeFilePath = nullptr;
 	std::wstring* Key = nullptr;
 		
-	// src->display
-	LPSURFACE src = nullptr;
-
-	// flip cache
-	LPSURFACE pSf_Nor = nullptr;
-	LPSURFACE pSf_HF = nullptr;
-	LPSURFACE pSf_VF = nullptr;
-	LPSURFACE pSf_VHF = nullptr;
-
-	BOOL isTransparent = -1;
-	bool bCurrentDisplayTransparent = false;
-
 	float angle = 0;
 	HotSpotPos hotSpotPos;
 	POINT hotSpot = { 0,0 };
@@ -290,6 +277,7 @@ typedef struct tagRDATA
 	AnimationInterface* pAI = nullptr;
 	// nine slice
 	NineSliceInterface* pNS = nullptr;
+	NeoPicRenderer* pRenderer = nullptr;
 } RUNDATA;
 typedef	RUNDATA	*			LPRDATA;
 
