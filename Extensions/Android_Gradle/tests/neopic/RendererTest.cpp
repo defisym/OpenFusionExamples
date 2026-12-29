@@ -1,6 +1,16 @@
 #include "NeoPicRaster.h"
+#include "Graphics/BlurWorkers.h"
 #include <cstdio>
 #include <cstdlib>
+
+using ofe::graphics::BlurWorkers;
+static_assert(BlurWorkers(-1,512,256,16) == 1);
+static_assert(BlurWorkers(-1,513,256,16) == 4);
+static_assert(BlurWorkers(-1,1920,1080,2) == 2);
+static_assert(BlurWorkers(-1,1920,1080,0) == 1);
+static_assert(BlurWorkers(8,256,256,16) == 8);
+static_assert(BlurWorkers(12,1920,1080,8) == 8);
+static_assert(BlurWorkers(0,1920,1080,8) == 1);
 
 using Image = NeoPicPixels;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { std::fprintf(stderr,"Failure at %d\n",__LINE__); std::abort(); } } while (false)

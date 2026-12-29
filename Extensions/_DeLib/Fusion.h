@@ -19,6 +19,8 @@
 #include	<thread>
 #include	<functional>
 
+#include "Graphics/BlurWorkers.h"
+
 // ------------------------------------------------
 // Forward declaration
 // ------------------------------------------------
@@ -1394,13 +1396,13 @@ inline void StackBlur(LPSURFACE& pSrc, int radius, float scale, int divide) {
 	radius = (std::min)(SB_MAX_RADIUS, (std::max)(SB_MIN_RADIUS, radius));
 
 	GetValidScale(&scale);
-	GetMaximumDivide(&divide);
 
 	//Dimensions
 	int owidth = pSrc->GetWidth(), oheight = pSrc->GetHeight();
 	int depth = pSrc->GetDepth();
 	int width = (int)(owidth / scale);
 	int height = (int)(oheight / scale);
+	divide = ofe::graphics::BlurWorkers(divide, width, height);
 
 	// 降采样
 	LPSURFACE img = pSrc;

@@ -1,4 +1,5 @@
 #include "Raster.h"
+#include "BlurWorkers.h"
 #include <cmath>
 #include <bit>
 #include <sstream>
@@ -297,10 +298,9 @@ std::shared_ptr<Image> Raster::StackBlur(const PixelView& src, int radius, float
                                          std::span<std::uint32_t> scratch) {
     scale = std::max(1.f,scale);
     radius = std::clamp(radius,0,254);
-    int cores = std::max(1,int(std::thread::hardware_concurrency()));
-    int workers = divide == -1 ? cores : std::clamp(divide,1,cores);
     const auto [w,h] = src.GetSize();
     Size size{std::max(1,int(w/scale)),std::max(1,int(h/scale))};
+    const int workers = BlurWorkers(divide,size.width,size.height);
     auto reduced = scale == 1 ? nullptr : Resize(src,size);
     const auto count = std::size_t(size.width)*size.height;
     std::unique_ptr<std::uint32_t[]> local;
