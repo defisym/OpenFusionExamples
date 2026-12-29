@@ -20,6 +20,14 @@ static void CheckKernels() {
     NeoPicRaster renderer;
     using namespace ofe::graphics;
     std::uint32_t rows[] = {4,5,6,0xdeadbeef,1,2,3,0xdeadbeef};
+    std::uint32_t rgba[] = {0x80321964,0x00112233,0,0xff332211,0x80000000,0};
+    PixelView native(rgba,{2,2},12);
+    Image imported({2,2});
+    CHECK(Raster::ImportRgba(native,imported,true,false));
+    CHECK(imported.Data()[0] == 0x80c73264 && imported.Data()[1] == 0 && imported.Data()[2] == 0xff112233);
+    CHECK(Raster::ImportRgba(native,imported,false,true) && imported.Data()[1] == 0xff332211);
+    CHECK(Raster::ImportRgba(native,imported,false,false) && imported.Data()[1] == 0x00332211);
+    CHECK(Raster::ImportRgba(imported,imported,false,false) && imported.Data()[0] == rgba[0]);
     PixelView flipped(rows+4,{3,2},-16);
     auto copy = Raster::Mirror(flipped,false);
     CHECK(copy->Data()[0]==4 && copy->Data()[5]==3);
@@ -100,9 +108,66 @@ static void CheckRaster() {
         CHECK(result->Data()[y*w+x]==sample([&](int j){ return tmp[std::clamp(y+j,0,h-1)*w+x]; }));
 }
 
+// The same pixels in a packed image and a bottom-up BGRX plane.
+// The odd row length exercises vector tails. X must survive all writes.
+static void CheckLayouts() {
+    using namespace ofe::graphics;
+    constexpr int w=13, h=4;
+    Image packed({w,h});
+    std::uint32_t color[h*w]{};
+    std::uint8_t alpha[h*w]{};
+    auto split = PixelView::Bgrx({color+(h-1)*w,-w},{alpha,w},{w,h});
+    CHECK(split.Mode() == AlphaMode::Separate);
+    for (int y=0; y<h; ++y) for (int x=0; x<w; ++x) {
+        auto value = 0x89abcdefu * (1+x+w*y);
+        packed.Data()[y*w+x] = value;
+        color[(h-1-y)*w+x] = 0x76000000u | (value & 0xffffffu);
+        alpha[y*w+x] = std::uint8_t(value>>24);
+    }
+    auto compare = [](const PixelView& view, const Image& image, unsigned reserved) {
+        const auto [width,height] = view.GetSize();
+        CHECK(image.GetSize() == view.GetSize());
+        for (int y=0; y<height; ++y) for (int x=0; x<width; ++x) {
+            auto value = image.Data()[y*width+x];
+            CHECK(view.Row(y)[x] == ((reserved<<24) | (value & 0xffffffu)));
+            CHECK(view.AlphaRow(y)[x] == value>>24);
+        }
+    };
+    auto same = [](auto a, auto b) {
+        CHECK(a && b && a->GetSize() == b->GetSize());
+        const auto [width,height] = a->GetSize();
+        CHECK(std::equal(a->Data(),a->Data()+width*height,b->Data()));
+    };
+    same(Raster::Mirror(split,true), Raster::Mirror(packed,true));
+    same(Raster::Resize(split,{7,5}), Raster::Resize(packed,{7,5}));
+    same(Raster::OffsetImage(split,2,-1,true), Raster::OffsetImage(packed,2,-1,true));
+    same(Raster::ChangeAlpha(split,-1,137), Raster::ChangeAlpha(packed,-1,137));
+    same(Raster::StackBlur(split,5,1.f,2), Raster::StackBlur(packed,5,1.f,2));
+    std::uint8_t a[w*h*4], b[w*h*4];
+    split.Upload(a,sizeof a,true);
+    packed.Upload(b,sizeof b,true);
+    CHECK(std::equal(a,a+sizeof a,b));
+    constexpr int outWidth=w+h;
+    std::uint32_t output[outWidth*h]{};
+    std::uint8_t opacity[outWidth*h]{};
+    auto target = PixelView::Bgrx({output,outWidth},{opacity,outWidth},{outWidth,h});
+    const double inverse[3][3] = {{1,-1,0},{0,1,0},{0,0,1}};
+    int hx=0, hy=0;
+    auto warped = Raster::Perspective(packed,L"{{1,1,0},{0,1,0},{0,0,1}}",hx,hy);
+    CHECK(warped && Raster::Project(split,target,inverse,0,0));
+    compare(target,*warped,0);
+    auto keyed = Raster::ChangeAlpha(packed,-1,137);
+    CHECK(Raster::ChangeAlpha(split,-1,137,false));
+    compare(split,*keyed,0x76);
+    auto blurred = Raster::StackBlur(*keyed,15,1.f,2);
+    CHECK(Raster::StackBlur(split,15,2));
+    compare(split,*blurred,0x76);
+}
+
 int main() {
     CheckRaster();
     CheckKernels();
+    CheckLayouts();
     NeoPicRaster renderer;
     Image input({2,1});
     input.Data()[0] = 0xffff0000;

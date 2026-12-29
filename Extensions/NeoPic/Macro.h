@@ -7,6 +7,7 @@
 // Macro that used in resource file should be defined here
 
 // only enable when needed to speed up build
+#define OFE_BITMAP_RASTER 1
 #define PERSPECTIVE_TRANSFORMATION
 
 // if you need to compatible with windows 7 (which doesn't support DX12)

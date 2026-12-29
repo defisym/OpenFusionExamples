@@ -80,6 +80,13 @@ static void CheckBitmapDepth() {
     CreateSurface(&scaled, 32, 4, 4);
     scaled.Clone(input, 3, 2);
     Check(scaled.GetDepth() == 24 && scaled.HasAlpha());
+#ifdef OFE_BITMAP_RASTER
+    {
+        auto lock = GetSfCoef(&scaled);
+        Check(lock.pData && !FusionPixelView(std::move(lock)).Valid());
+        Check(!lock.Surface() && !lock.pData && !lock.pAlphaData);
+    }
+#endif
 
     auto handle = NeoPicImageIOFusion::Clone(nullptr, &input);
     auto copy = NeoPicTextureFusion::Native(handle);
@@ -89,8 +96,49 @@ static void CheckBitmapDepth() {
     {
         auto lock = GetSfCoef(copy);
         Check(lock.byte == 4 && lock.pAlphaData && lock.pAlphaData[0] == 123);
+#ifdef OFE_BITMAP_RASTER
+        static_assert(!std::is_copy_constructible_v<FusionPixelView>);
+        static_assert(!std::is_constructible_v<ofe::graphics::PixelView,FusionPixelView&&>);
+        FusionPixelView first(std::move(lock));
+        FusionPixelView moved(std::move(first));
+        FusionPixelView view(nullptr);
+        view = std::move(moved);
+        Check(!first.Valid() && !moved.Valid() && !lock.Surface());
+        Check(view.Valid() && view.Mode() == ofe::graphics::AlphaMode::Separate);
+        Check(view.AlphaRow(0)[0] == 123 && view.AlphaRow(2)[0] == 123);
+#endif
     }
-    StackBlur(copy, 1, 2.0f, 1);
+    Check(StackBlur(copy, 1, 2.0f, 1));
+    cSurface opaque;
+    CreateSurface(&opaque, 32, 7, 3);
+    opaque.SetPixel(0,0,RGB(21,99,232));
+    ofe::graphics::Projection projection;
+    Check(ofe::graphics::PrepareProjection({7,3}, L"{{2,0,0},{0,1,0},{0,0,1}}", 2,1,projection));
+    Check(projection.hotX == 4 && projection.hotY == 1);
+    for (auto matrix : {L"1 0 0 0 0 0 0 0 1", L"1 0 0 0 1 0 -1 0 1", L"1e100 0 0 0 1 0 0 0 1",
+                        L"1 0 0 0 1 0 1 0 1", L"1 0 0 0 1 0 0 nan 1", L"2 0 0 0 1 0 0 0 1 extra"}) {
+        ofe::graphics::Projection invalid;
+        Check(!ofe::graphics::PrepareProjection({7,3}, matrix, -1,0,invalid));
+    }
+    {
+        auto lock = GetSfCoef(copy);
+        ReleaseSfCoef(copy,lock);
+        Check(!lock.pData && !lock.pAlphaData && !lock.Surface());
+    }
+    auto projected = PerspectiveTransformation(&opaque,projection);
+    Check(projected && projected->GetWidth()==14 && IsOpaque(projected.get()));
+    Check(projected->GetPixel(0,0,pixel) && pixel == RGB(21,99,232));
+    Check(_AddAlpha(&opaque));
+    {
+        auto coef = GetSfAlphaCoef(&opaque);
+        if (coef.alphaPitch > 7) coef.pAlphaData[7] = 0;
+    }
+    Check(IsOpaque(&opaque));
+    {
+        auto coef = GetSfAlphaCoef(&opaque);
+        coef.pAlphaData[0] = 0;
+    }
+    Check(!IsOpaque(&opaque));
     Check(copy->GetWidth() == 7 && copy->GetHeight() == 3 && copy->GetDepth() == 32);
     auto lock = GetSfCoef(copy);
     Check(lock.pAlphaData && lock.pAlphaData[0] == 123);

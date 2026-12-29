@@ -618,70 +618,17 @@ short WINAPI DLLExport Action_PerspectiveTrans(LPRDATA rdPtr, long param1, long 
 	rdPtr->pNS->ResetNineSlice();
 
 	if (CanDisplay(rdPtr)) {
-		constexpr double doNothing[3][3] = { {1,0,0}, {0,1,0}, {0,0,1} };
-		constexpr double doScale[3][3] = { {2,0,0}, {0,2,0}, {0,0,1} };
-		constexpr double doRotate[3][3] = { {1.732 / 2,-0.5,0}, {0.5,1.732 / 2,0}, {0,0,1} };
-		constexpr double doShear[3][3] = { {1,0.5,0}, {0.5,1,0}, {0,0,1} };
-
-		double matrix[3][3] = { 0.0 };
-		std::copy_n(&doNothing[0][0], 9, &matrix[0][0]);
-
-		try {
-			const std::vector<wchar_t> frontChars = { L' ',L'{',L',' };
-			const std::vector<wchar_t> backChars = { L' ',L'}',L',' };
-
-			TrimStr(arr, frontChars, backChars);
-
-			const List rows = SplitString(arr, L'}');
-
-			if (rows.size() < 3) {
-				throw std::exception();
-			}
-
-			for (int y = 0; y < 3; y++) {
-				constexpr auto arrayDelimiter = L',';
-				auto row = rows[y];
-				TrimStr(row, frontChars, backChars);
-
-				const List elements = SplitString(row, arrayDelimiter);
-
-				if (elements.size() < 3) {
-					throw std::exception();
-				}
-
-				for (int x = 0; x < 3; x++) {
-					auto element = elements[x];
-					TrimStr(element, frontChars, backChars);
-
-					matrix[y][x] = _stod(element);
-				}
-			}
-		} catch (...) {
-#if !defined(RUN_ONLY)
-			MSGBOX(L"Invalid transform matrix");
-#endif
-			std::copy_n(&doNothing[0][0], 9, &matrix[0][0]);
-		}
-
-		const auto bEqual = memcmp(&doNothing[0][0], &matrix[0][0], 9 * sizeof(double)) == 0;
-
-		if (bEqual) {
-			return 0;
-		}
-
-		LPSURFACE pSf = nullptr;
-		ProcessBitmap(NeoPicTextureFusion::Native(rdPtr->pPicture->Source()), [&] (const LPSURFACE pBitmap) {
-			const auto pResultSf = PerspectiveTransformation(pBitmap, matrix);			
-			if(pResultSf == nullptr){ return; }
-
-			pSf = pResultSf;
-
-			const auto newHotSpot = PerspectiveTransformationPoint(rdPtr->hotSpot.x, rdPtr->hotSpot.y, matrix);
-			rdPtr->hotSpot.x = static_cast<LONG>(std::get<0>(newHotSpot));
-			rdPtr->hotSpot.y = static_cast<LONG>(std::get<1>(newHotSpot));
+		auto* source = NeoPicTextureFusion::Native(rdPtr->pPicture->Source());
+		ofe::graphics::Projection projection;
+		if (!source || !ofe::graphics::PrepareProjection({source->GetWidth(), source->GetHeight()},
+			arr, rdPtr->hotSpot.x, rdPtr->hotSpot.y, projection)) return 0;
+		std::unique_ptr<cSurface> result;
+		ProcessBitmap(source, [&](LPSURFACE bitmap) {
+			result = PerspectiveTransformation(bitmap, projection);
 		});
-
-		if (!SetLocalPicture(rdPtr, NeoPicTextureFusion::Adopt(pSf))) return 0;
+		if (!result || !SetLocalPicture(rdPtr, NeoPicTextureFusion::Adopt(std::move(result)))) return 0;
+		rdPtr->hotSpot.x = projection.hotX;
+		rdPtr->hotSpot.y = projection.hotY;
 		ReDisplay(rdPtr);
 	}
 
@@ -697,17 +644,11 @@ short WINAPI DLLExport Action_StackBlur(LPRDATA rdPtr, long param1, long param2)
 	rdPtr->pNS->ResetNineSlice();
 
 	if (CanDisplay(rdPtr)) {
-		const auto pSf = new cSurface;
-		ProcessBitmap(NeoPicTextureFusion::Native(rdPtr->pPicture->Source()), [&] (const LPSURFACE pBitmap) {
-			pSf->Clone(*pBitmap);
-#ifdef OFE_BITMAP_RASTER
-			StackBlur(pSf, radius, scale, divide, &rdPtr->pData->blurScratch);
-#else
-			StackBlur(pSf, radius, scale, divide);
-#endif
-		});
-
-		if (!SetLocalPicture(rdPtr, NeoPicTextureFusion::Adopt(pSf))) return 0;
+		const auto source = NeoPicTextureFusion::Native(rdPtr->pPicture->Source());
+		auto image = NeoPicImageIOFusion::EditableBitmap(rdPtr, source);
+		if (!StackBlur(NeoPicTextureFusion::Native(image), radius, scale, divide,
+			&rdPtr->pData->blurScratch)) return 0;
+		if (!SetLocalPicture(rdPtr, std::move(image))) return 0;
 		ReDisplay(rdPtr);
 	}
 
@@ -846,48 +787,15 @@ short WINAPI DLLExport Action_ChangeTransparentByColor(LPRDATA rdPtr, long param
 
 	if (CanDisplay(rdPtr)) {
 		const auto source = NeoPicTextureFusion::Native(rdPtr->pPicture->Source());
-		const auto pSf = IsHWA(source) ? ConvertBitmap(source) : CreateCloneSurface(source);
-		// reset to 255
-		//_ForceAddAlpha(pSf);
-
-		ProcessBitmap(rdPtr, pSf, [&] (const LPSURFACE pBitmap) {
-#ifdef OFE_BITMAP_RASTER
-			{
-				const auto pixels = GetSfCoef(pBitmap);
-				if (ofe::graphics::KeyBitmap(BitmapView(pixels, pBitmap->GetWidth(), pBitmap->GetHeight()),
-					color, alpha, rdPtr->pData->bPreMulAlpha)) return;
-			}
-#endif
-			IteratePixel(pSf,[&](const int x,const int y, const SfCoef& sfCoef,
-			const BYTE* pSrcPixel, BYTE* pAlphaPixel) {
-				const auto mul = rdPtr->pData->bPreMulAlpha
-					? pAlphaPixel[0] / 255.0
-					: 1;
-
-				const auto r = static_cast<BYTE>(pSrcPixel[2] / mul);
-				const auto g = static_cast<BYTE>(pSrcPixel[1] / mul);
-				const auto b = static_cast<BYTE>(pSrcPixel[0] / mul);
-
-				const auto curColor = RGB(r, g, b);
-
-				if (color == -1) {
-					color = static_cast<int>(curColor);
-				}
-
-				if (color == static_cast<int>(curColor)) {
-					pAlphaPixel[0] = 0;
-				}
-				else if (alpha != -1) {
-					pAlphaPixel[0] = static_cast<BYTE>(alpha);
-				}
-			});
-		});
-
-		if (rdPtr->pData->bPreMulAlpha) {
-			pSf->PremultiplyAlpha();
+		auto image = NeoPicImageIOFusion::EditableBitmap(rdPtr, source);
+		auto* bitmap = NeoPicTextureFusion::Native(image);
+		if (!_AddAlpha(bitmap)) return 0;
+		{
+			FusionPixelView pixels(bitmap);
+			if (!ofe::graphics::Raster::ChangeAlpha(pixels, color, alpha, rdPtr->pData->bPreMulAlpha))
+				return 0;
 		}
-
-		if (!SetLocalPicture(rdPtr, NeoPicTextureFusion::Adopt(pSf))) return 0;
+		if (!SetLocalPicture(rdPtr, std::move(image))) return 0;
 		NewPic(rdPtr);
 	}
 

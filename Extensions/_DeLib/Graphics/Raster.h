@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PixelBuffer.h"
+#include "PixelView.h"
 #include <algorithm>
 #include <string>
 #include <span>
@@ -15,24 +15,26 @@ struct Raster {
     }
 
     static void Blit(const PixelView& src, Image& dst, Rect r, bool stretch) {
+        src.RequireValid();
         const auto [sw, sh] = src.GetSize();
         const auto [dw, dh] = dst.GetSize();
-        const int w = std::min({r.width, dw - r.x, stretch ? r.width : sw});
-        const int h = std::min({r.height, dh - r.y, stretch ? r.height : sh});
-        const int left = std::max(0, -r.x);
+        const int w = (std::min)({r.width, dw - r.x, stretch ? r.width : sw});
+        const int h = (std::min)({r.height, dh - r.y, stretch ? r.height : sh});
+        const int left = (std::max)(0, -r.x);
         if (w <= left) return;
-        for (int y = std::max(0, -r.y); y < h; ++y) {
-            const int sy = stretch ? y * sh / r.height : y;
+        for (int y = (std::max)(0, -r.y); y < h; ++y) {
+            const int sy = stretch ? int(std::int64_t(y)*sh/r.height) : y;
             const auto* row = src.Row(sy);
             auto* out = dst.Data() + (r.y + y) * dw + (r.x + left);
-            if (!stretch || sw == r.width) std::copy(row + left, row + w, out);
-            else for (int x = left; x < w; ++x) *out++ = row[x * sw / r.width];
+            if (src.Mode() == AlphaMode::Embedded && (!stretch || sw == r.width)) std::copy(row + left, row + w, out);
+            else for (int x = left; x < w; ++x) *out++ = src.Read(stretch ? int(std::int64_t(x)*sw/r.width) : x,sy);
         }
     }
 
     static std::shared_ptr<Image> OffsetImage(const PixelView& src, int x, int y, bool wrap) {
         const auto [w, h] = src.GetSize();
         auto dst = Allocate(src.GetSize());
+        src.RequireValid();
         if (wrap) { x %= w; y %= h; }
         if (x <= -w || y <= -h || x >= w || y >= h) return dst;
         Blit(src, *dst, {x,y,w,h}, false);
@@ -46,6 +48,7 @@ struct Raster {
     }
 
     static std::shared_ptr<Image> Mosaic(const PixelView& src, Size size) {
+        src.RequireValid();
         auto dst = Allocate(size);
         if (!dst) return {};
         const auto [w, h] = src.GetSize();
@@ -55,6 +58,15 @@ struct Raster {
         return dst;
     }
 
+    // Fusion owns the BGRX and optional alpha planes. Scratch capacity is in pixels.
+    static bool Project(const PixelView& src, PixelView& dst, const double inverse[3][3], int x0, int y0) noexcept;
+    static bool ChangeAlpha(PixelView& image, int color, int alpha, bool premultiplied) noexcept;
+    static std::size_t BlurScratchSize(const PixelView& image, int workers) noexcept;
+    static bool StackBlur(PixelView& image, int radius, int workers, std::span<std::uint32_t> scratch = {}) noexcept;
+
+    // Native RGBA bytes on little-endian platforms. The destination can be
+    // the same buffer when the strides match (Core Graphics).
+    static bool ImportRgba(const PixelView& source, Image& dst, bool premultiplied, bool opaque);
     static std::uint32_t Filter(const PixelView& src, double x, double y);
     static std::shared_ptr<Image> Mirror(const PixelView& src, bool horizontal);
     static std::shared_ptr<Image> Resize(const PixelView& image, Size size);

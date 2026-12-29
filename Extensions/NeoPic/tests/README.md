@@ -24,11 +24,12 @@ handoff to a surviving or recreated same-name instance.
 ## Win32 bitmap kernels
 
 Fusion, cSurface locks, scaling, shader handling and callbacks remain in
-MSVC. The Win32 build compiles only Graphics/Bitmap.cpp and Raster.cpp with
-clang-cl. The two sides exchange a borrowed BGR view with separate alpha.
-Projection keeps the SDK matrix inverse and truncation. Color keying resolves
+MSVC. The Win32 build compiles only Graphics/Raster.cpp with
+clang-cl when available. FusionPixelView holds the SDK locks and exposes a
+borrowed BGRX view with optional separate alpha. Moving it transfers the locks.
+Projection shares matrix validation, inversion and truncation with mobile. Color keying resolves
 the first pixel before parallel work. For premultiplied input, a zero-alpha
-pixel is treated as black. StackBlur packs one row per horizontal worker and writes the vertical result
+pixel is treated as black. Only changed opacity rescales premultiplied RGB. StackBlur packs one row per horizontal worker and writes the vertical result
 directly into the locked BGR and alpha planes. The runtime thread reuses one
 workspace per application, sized for the largest request until app teardown.
 For W by H pixels and T horizontal workers this takes 4 * W * (H + T) bytes.
@@ -38,15 +39,15 @@ scaling and at most four above that limit. Explicit counts retain the existing
 hardware limit and may exceed four. The calling thread participates in SIMD
 passes. A pass can use fewer workers when it has fewer rows or column blocks.
 
-BitmapRaster.targets checks LLVMInstallDir, VS LLVM, standalone LLVM and the
+Raster.targets checks LLVMInstallDir, VS LLVM, standalone LLVM and the
 Android r28c NDK. Set OfeRasterClang to an explicit clang-cl.exe path when
 needed. Use /p:OfeRasterSimd=true to require this backend and fail on a
-missing compiler, or /p:OfeRasterSimd=false for the legacy software path.
-The default uses the legacy path if no compiler was found. Neither build
+missing compiler, or /p:OfeRasterSimd=false to compile the same kernels with MSVC.
+MSVC scalar is the default when clang-cl is unavailable. Neither build
 uses OpenMP. The Win32 SIMD variant requires SSE2.
 
-BitmapRasterTest.cpp links the MSVC test driver with both Win32 clang-cl
-objects. It checks odd widths, padded rows, reverse alpha pitch, 24/32-bit
+BitmapRasterTest.cpp links the MSVC test driver with the Win32 clang-cl
+raster. It checks odd widths, padded rows, reverse alpha pitch, 32-bit BGRX
 color, keying, projection and blur against independent calculations.
 For Fusion acceptance, exercise the same actions with a bitmap and a texture,
 including a scaled blur, a custom hotspot and a transparent first pixel.
@@ -106,7 +107,7 @@ cl /std:c++20 /O2 /EHsc /W4 /WX /utf-8 /I..\..\_DeLib /I..\..\_3rdLib AnimationN
 Obj\animation.exe
 cl /std:c++20 /EHsc /O2 /Gy /Zc:wchar_t- /MD /DNDEBUG /DWIN32 /D_WINDOWS /DSTRICT /DUNICODE /D_UNICODE /DHWABETA /DRUN_ONLY /utf-8 ^
     /I.. /I..\..\_3rdLib /I..\..\_DeLib /I..\..\..\Inc /I..\..\_3rdLib\Boost /I..\..\_3rdLib\Encrypt-sdk\x86\include ^
-    /FoObj\fusion.obj /FeObj\fusion.exe RendererFusionTest.cpp ^
+    /FoObj\ /FeObj\fusion.exe RendererFusionTest.cpp ..\..\_DeLib\Graphics\Raster.cpp ^
     /link /OPT:REF /LIBPATH:..\..\Lib mmfs2.lib user32.lib gdi32.lib shell32.lib advapi32.lib comdlg32.lib ole32.lib
 Obj\fusion.exe
 ~~~

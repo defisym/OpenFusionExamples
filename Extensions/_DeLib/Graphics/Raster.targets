@@ -1,5 +1,5 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
-  <!-- Only POD bitmap views cross the MSVC / clang-cl boundary. -->
+  <!-- Only borrowed pixel planes cross the MSVC / clang-cl boundary. -->
   <PropertyGroup Condition="'$(Platform)'=='Win32'">
     <_RasterDir>$(MSBuildThisFileDirectory)</_RasterDir>
     <_RasterSdk Condition="'$(ANDROID_HOME)'!=''">$(ANDROID_HOME)</_RasterSdk>
@@ -13,20 +13,23 @@
     <_RasterFlags Condition="'$(Configuration)'=='Debug Unicode'">/MDd /Od /Z7 /D_DEBUG</_RasterFlags>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(OfeRasterSimd)'=='true'">
-    <ClCompile>
-      <PreprocessorDefinitions>OFE_BITMAP_RASTER=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-    </ClCompile>
     <Link>
-      <AdditionalDependencies>$(IntDir)Bitmap.obj;$(IntDir)Raster.obj;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(IntDir)Raster.obj;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
+  <ItemGroup Condition="'$(OfeRasterSimd)'!='true'">
+    <ClCompile Include="$(MSBuildThisFileDirectory)Raster.cpp">
+      <ObjectFileName>$(IntDir)RasterScalar.obj</ObjectFileName>
+      <PreprocessorDefinitions>OFE_RASTER_FORCE_SCALAR=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemGroup>
   <ItemGroup Condition="'$(OfeRasterSimd)'=='true'">
-    <_RasterInputs Include="$(_RasterDir)*.h;$(_RasterDir)Bitmap.cpp;$(_RasterDir)Raster.cpp;$(MSBuildThisFileFullPath);$(OfeRasterClang)" />
+    <_RasterInputs Include="$(_RasterDir)*.h;$(_RasterDir)Raster.cpp;$(MSBuildThisFileFullPath);$(OfeRasterClang)" />
   </ItemGroup>
   <Target Name="OfeCompileRaster" BeforeTargets="Link" Condition="'$(OfeRasterSimd)'=='true'"
-          Inputs="@(_RasterInputs)" Outputs="$(IntDir)Bitmap.obj;$(IntDir)Raster.obj">
+          Inputs="@(_RasterInputs)" Outputs="$(IntDir)Raster.obj">
     <Error Condition="!Exists('$(OfeRasterClang)')" Text="Set OfeRasterClang to clang-cl.exe or disable OfeRasterSimd." />
     <Message Importance="high" Text="Win32 SIMD raster: $(OfeRasterClang)" />
-    <Exec WorkingDirectory="$(IntDir)" Command="&quot;$(OfeRasterClang)&quot; --target=i686-pc-windows-msvc -fms-compatibility-version=19.44 /nologo /c /std:c++20 /EHsc /fp:precise /clang:-ffp-contract=off $(_RasterFlags) /DOFE_RASTER_ENABLE_SIMD=1 /DOFE_BITMAP_REQUIRE_SIMD=1 &quot;$(_RasterDir)Bitmap.cpp&quot; &quot;$(_RasterDir)Raster.cpp&quot;" />
+    <Exec WorkingDirectory="$(IntDir)" Command="&quot;$(OfeRasterClang)&quot; --target=i686-pc-windows-msvc -fms-compatibility-version=19.44 /nologo /c /std:c++20 /EHsc /fp:precise /clang:-ffp-contract=off $(_RasterFlags) /DOFE_RASTER_ENABLE_SIMD=1 /DOFE_BITMAP_REQUIRE_SIMD=1 &quot;$(_RasterDir)Raster.cpp&quot;" />
   </Target>
 </Project>

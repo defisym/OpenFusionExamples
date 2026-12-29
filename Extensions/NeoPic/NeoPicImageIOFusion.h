@@ -27,7 +27,7 @@ namespace NeoPicImageIOFusion {
                 encryption.GetOutputDataLength(), rdPtr, -1, -1, true, rdPtr->stretchQuality);
         }
         if (!loaded || !bitmap->IsValid()) return {};
-        _AddAlpha(bitmap.get());
+        if (!_AddAlpha(bitmap.get())) return {};
         auto image = NeoPicTextureFusion::Adopt(std::move(bitmap));
         return hardware ? Promote(rdPtr, std::move(image)) : image;
     }
@@ -39,13 +39,21 @@ namespace NeoPicImageIOFusion {
         if (!IsHWA(source) && source->GetDepth() != FusionBitmapDepth) {
             std::unique_ptr<cSurface> copy(CreateSurface(FusionBitmapDepth, source->GetWidth(), source->GetHeight()));
             if (!copy || !copy->IsValid()) return {};
-            if (source->HasAlpha()) copy->CreateAlpha();
+            if (source->HasAlpha()) {
+                copy->CreateAlpha();
+                if (!copy->HasAlpha()) return {};
+            }
             if (!source->Blit(*copy, 0, 0, BMODE_OPAQUE, BOP_COPY, 0,
                               source->HasAlpha() ? BLTF_COPYALPHA : 0)) return {};
             copy->SetTransparentColor(source->GetTransparentColor());
             return NeoPicTextureFusion::Adopt(std::move(copy));
         }
         return NeoPicTextureFusion::Adopt(CreateCloneSurface(rdPtr, source));
+    }
+
+    inline NeoPicTextureHandle EditableBitmap(LPRDATA rdPtr, LPSURFACE source) {
+        if (!source || !source->IsValid()) return {};
+        return IsHWA(source) ? NeoPicTextureFusion::Adopt(ConvertBitmap(source)) : Clone(rdPtr, source);
     }
 
     inline NeoPicTextureHandle Clone(LPRDATA rdPtr, const NeoPicTextureHandle& source) {

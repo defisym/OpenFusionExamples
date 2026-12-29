@@ -2,9 +2,6 @@
 
 #include "ccxhdr.h"
 #include "Surface.h"
-#ifdef OFE_BITMAP_RASTER
-#include "../Graphics/Bitmap.h"
-#endif
 #include <utility>
 #include <climits>
 
@@ -68,14 +65,6 @@ private:
 	friend SfCoef GetSfAlphaCoef(LPSURFACE);
 	friend void ReleaseSfCoef(LPSURFACE, const SfCoef&);
 };
-
-#ifdef OFE_BITMAP_RASTER
-// Fusion locks BGR and alpha in opposite row orders.
-inline ofe::graphics::Bitmap BitmapView(const SfCoef& c, int width, int height) {
-	return {c.pData, c.pAlphaData ? c.pAlphaData + (height-1)*c.alphaPitch : nullptr,
-		width, height, c.pitch, -c.alphaPitch, c.byte};
-}
-#endif
 
 // ------------------------
 // Sf Coef

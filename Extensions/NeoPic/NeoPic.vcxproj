@@ -316,7 +316,7 @@
     <Image Include="EXTIMG.BMP" />
   </ItemGroup>
   <Import Project="..\_DeLib\Encryption.props" />
-  <Import Project="..\_DeLib\Graphics\BitmapRaster.targets" />
+  <Import Project="..\_DeLib\Graphics\Raster.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="..\_Script\SourceDependencies.targets" />
   <ImportGroup Label="ExtensionTargets">

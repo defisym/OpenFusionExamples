@@ -1,6 +1,6 @@
 #pragma once
 
-#include "SimdConfig.h"
+#include "Simd.h"
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -9,24 +9,17 @@
 #include <system_error>
 #include <thread>
 #include <vector>
+#include <memory>
+#include <span>
 
 namespace ofe::graphics::detail {
 #if OFE_RASTER_SIMD
-using U32x4 = std::uint32_t __attribute__((vector_size(16)));
-using U8x4 = std::uint8_t __attribute__((vector_size(4)));
-
-inline U32x4 Channels(unsigned pixel) {
-    U8x4 bytes;
-    std::memcpy(&bytes, &pixel, sizeof(bytes));
-    return __builtin_convertvector(bytes, U32x4);
-}
-
 // Keep the first difference instead of two running sums. Unsigned wrap
 // represents negative differences exactly modulo 2^32.
 struct BlurState {
     U32x4 sum{}, delta{};
     void Start(unsigned pixel, int j, int radius) {
-        auto v = Channels(pixel);
+        auto v = ExpandBytes(&pixel);
         sum += v * unsigned(radius + 1 - std::abs(j));
         delta += j <= 0 ? -v : v;
     }
@@ -34,7 +27,7 @@ struct BlurState {
                   unsigned multiplier, int shift) {
         auto packed = __builtin_convertvector((sum*multiplier) >> shift, U8x4);
         sum += delta;
-        delta += Channels(first) + Channels(last) - (Channels(mid) << 1);
+        delta += ExpandBytes(&first) + ExpandBytes(&last) - (ExpandBytes(&mid) << 1);
         return std::bit_cast<unsigned>(packed);
     }
 };
@@ -60,21 +53,21 @@ void BlurPass(int w, int h, int radius, int workers, Read read, Write write) {
 #else
     const int length = vertical ? h : w;
 #endif
-    workers = std::min(lines,workers);
+    workers = (std::min)(lines,workers);
     auto process = [&](int worker) {
         for (int row = worker; row < lines; row += workers) {
 #if OFE_RASTER_SIMD
             if constexpr (vertical) {
                 BlurState states[block]{};
-                const int start = row*block, count = std::min(w-start,block);
+                const int start = row*block, count = (std::min)(w-start,block);
                 for (int j = -radius; j <= radius+1; ++j) {
                     const int sy = std::clamp(j,0,h-1);
                     for (int i = 0; i < count; ++i) states[i].Start(read(start+i,sy),j,radius);
                 }
                 for (int y = 0; y < h; ++y) {
-                    const int first = std::max(y-radius,0);
-                    const int mid = std::min(y+1,h-1);
-                    const int last = std::min(y+radius+2,h-1);
+                    const int first = (std::max)(y-radius,0);
+                    const int mid = (std::min)(y+1,h-1);
+                    const int last = (std::min)(y+radius+2,h-1);
                     for (int i = 0; i < count; ++i) {
                         const int x = start+i;
                         write(x,y,states[i].Step(read(x,first),read(x,mid),read(x,last),multiplier,shift));
@@ -86,11 +79,11 @@ void BlurPass(int w, int h, int radius, int workers, Read read, Write write) {
                 for (int j = -radius; j <= radius+1; ++j)
                     state.Start(input[std::clamp(j,0,w-1)],j,radius);
                 auto edge = [&](int x) {
-                    write(x,row,state.Step(input[std::max(x-radius,0)],input[std::min(x+1,w-1)],
-                                           input[std::min(x+radius+2,w-1)],multiplier,shift));
+                    write(x,row,state.Step(input[(std::max)(x-radius,0)],input[(std::min)(x+1,w-1)],
+                                           input[(std::min)(x+radius+2,w-1)],multiplier,shift));
                 };
                 int x = 0;
-                for (; x < std::min(radius,w); ++x) edge(x);
+                for (; x < (std::min)(radius,w); ++x) edge(x);
                 for (; x < w-radius-2; ++x)
                     write(x,row,state.Step(input[x-radius],input[x+1],input[x+radius+2],multiplier,shift));
                 for (; x < w; ++x) edge(x);
@@ -133,7 +126,8 @@ void BlurPass(int w, int h, int radius, int workers, Read read, Write write) {
     int next = 1;
     try {
         for (; next < workers; ++next) threads.emplace_back(process,next);
-    } catch (const std::system_error&) {
+    } catch (...) {
+        // Complete unstarted bands here and join every live thread.
         for (; next < workers; ++next) process(next);
     }
     process(0);
@@ -142,8 +136,17 @@ void BlurPass(int w, int h, int radius, int workers, Read read, Write write) {
 
 // Finish all reads from the original before the first write back to it.
 template<class Read, class Write>
-void Blur(int w, int h, int radius, int workers, std::uint32_t* scratch, Read read, Write write) {
-    BlurPass<BlurDirection::Horizontal>(w,h,radius,workers,read,
+void Blur(int w, int h, int radius, int workers, std::span<std::uint32_t> storage,
+          int extraRows, Read read, Write write) {
+    const auto count = std::size_t(w)*(h+extraRows);
+    std::unique_ptr<std::uint32_t[]> local;
+    if (storage.size() < count) {
+        local.reset(new std::uint32_t[count]);
+        storage = {local.get(),count};
+    }
+    auto* scratch = storage.data();
+    BlurPass<BlurDirection::Horizontal>(w,h,radius,workers,
+        [&](int y,int worker) { return read(y,extraRows ? scratch+(h+worker)*w : nullptr); },
         [=](int x,int y,unsigned pixel) { scratch[y*w+x] = pixel; });
     BlurPass<BlurDirection::Vertical>(w,h,radius,workers,
         [=](int x,int y) { return scratch[y*w+x]; },write);
