@@ -194,3 +194,30 @@ This object has no properties.
     - *0-based*
 
   - Iterate: Get Current SubString
+
+## Android and iOS
+
+- Expression 8, `GetNthSplitStrInVec$`, returns a zero-based row. Missing rows
+  return an empty string. Character positions use Windows UTF-16 units.
+- Use `Load From File` with a blank key for plaintext. A nonempty key selects
+  the shared legacy Win32 encryption format. Select Unicode for UTF-8. A UTF-8
+  BOM overrides the ANSI switch. Mobile ANSI defaults to GBK for the Chinese
+  example. Windows uses its system code page.
+- Use the actual line ending of the file. The pattern `\r?\n` accepts both
+  LF and CRLF. Comment removal precedes line filters, trimming and keyword
+  indexing. A language exclusion is an empty-line filter, e.g.
+  `^\s*$|\s*Lang\[EN\].*`. No language or image extension is hard-coded.
+- Replace Each emits condition 5 synchronously. Action 19 sets the current
+  replacement. Empty matches are skipped in replacement loops. Collecting
+  matches advances after each empty match. Replace Each All requires a rule
+  that eventually stops changing the text.
+- Expression 20, `GetSubStringVecPointer`, remains a pointer on Windows.
+  Both mobile adapters return the owner's Fusion fixed value. A consumer must
+  resolve that live object in the current frame to obtain a snapshot. Discard
+  the reference when the object is destroyed. Older NeoPic builds need the
+  matching reference adapter. Actions 15/16 and expressions 4/5/6 also expose
+  the list directly.
+- After an iOS export, run `python3 configure_stringsplitter_export.py .`
+  in the exported directory to set the C++20 compilation flags and link,
+  embed and sign the common framework. Use `--dry-run` to inspect whether
+  changes are needed.

@@ -1,0 +1,106 @@
+name: StringSplitter mobile
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &inputs
+      - '.gitmodules'
+      - 'Extensions/_3rdLib/*'
+      - 'Extensions/_Script/SourceDependencies.*'
+      - '.github/workflows/stringsplitter-mobile.yml'
+      - '.github/workflows/native-artifacts.yml'
+      - 'Extensions/StringSplitter/**'
+      - 'Extensions/_DeLib/**'
+      - 'Extensions/_3rdLib/Boost/**'
+      - 'Extensions/_3rdLib/RegexHelper.h'
+      - 'Extensions/_3rdLib/iconv-android/**'
+      - 'Extensions/_3rdLib/Encrypt-build/**'
+      - 'Extensions/_Script/**'
+      - 'Extensions/Android_Gradle/app/src/main/cpp/StringSplitter/**'
+      - 'Extensions/Android_Gradle/app/src/main/cpp/Encryption/**'
+      - 'Extensions/Android_Gradle/app/src/main/java/Extensions/CRunStringSplitter.java'
+      - 'Extensions/Android_Gradle/app/src/main/java/_DeLib/**'
+      - 'Extensions/Android_Gradle/cmake/**'
+      - 'Extensions/Android_Gradle/tests/**'
+      - 'Extensions/iOS/StringSplitter/**'
+      - 'Extensions/iOS/Helpers/StringListRef.h'
+      - 'Extensions/iOS/Files/**'
+      - 'Extensions/iOS/Encryption/**'
+      - 'Extensions/iOS/Tools/**'
+      - 'Extensions/iOS/tests/**'
+  push:
+    paths: *inputs
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  core-and-jni:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B Extensions/_Script/SourceDependencies.py StringSplitter
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Exercise the example scripts and actual JNI events
+        run: |
+          cmake -S Extensions/StringSplitter/tests -B work/tests
+          cmake --build work/tests --parallel 2
+          ctest --test-dir work/tests --output-on-failure
+          cmake -S Extensions/Android_Gradle/app/src/main/cpp/StringSplitter -B work/jni
+          cmake --build work/jni --parallel 2
+          python3 Extensions/Android_Gradle/tests/stringsplitter/run.py work/jni work/jni/common/libofe_encryption.so
+          python3 Extensions/iOS/StringSplitter/tests/test_configure.py
+  encryption-android:
+    uses: ./.github/workflows/native-artifacts.yml
+    with:
+      component: encryption-android
+      host: linux
+      revision: ${{ github.sha }}
+  encryption-ios:
+    uses: ./.github/workflows/native-artifacts.yml
+    with:
+      component: encryption-ios
+      host: macos
+      revision: ${{ github.sha }}
+  packages:
+    needs: [encryption-android, encryption-ios]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B Extensions/_Script/SourceDependencies.py StringSplitter
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;28.2.13676358 cmake;3.22.1'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shared-encryption-android-*
+          path: work/cache/encryption-android
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shared-encryption-ios-*
+          path: work/cache/encryption-ios
+          merge-multiple: true
+      - name: Compile the JNI adapter and inspect both nested packages
+        run: |
+          export OFE_NATIVE_CACHE="$PWD/work/cache"
+          python3 Extensions/StringSplitter/tests/package.py --hosted
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StringSplitter-iOS
+          path: Extensions/StringSplitter/ToInstall/Files/Data/Runtime/iPhone/StringSplitter.ext
+          if-no-files-found: error
+  apple-adapter:
+    needs: packages
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B Extensions/_Script/SourceDependencies.py StringSplitter
+      - uses: actions/download-artifact@v4
+        with:
+          name: StringSplitter-iOS
+          path: work
+      - run: python3 Extensions/iOS/StringSplitter/tests/compile_export.py work/StringSplitter.ext

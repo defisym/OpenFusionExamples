@@ -325,91 +325,34 @@ short WINAPI DLLExport IterateMatchedSubString(LPRDATA rdPtr, long param1, long 
 	return 0;
 }
 
+static short ReplaceEachEvent(LPRDATA rdPtr, bool repeat) {
+    const std::wstring src = (LPCWSTR)CNC_GetStringParameter(rdPtr);
+    const auto regex = NewLineEscape((LPCWSTR)CNC_GetStringParameter(rdPtr));
+    const auto loop = (LPCWSTR)CNC_GetStringParameter(rdPtr);
+    NewStr(rdPtr->ReplaceEachLoopName, loop);
+
+    const auto result = splitter::replaceEach(src, regex, rdPtr->pSplitter->GetRegexFlag(), repeat,
+        [&](const std::wstring& match) -> std::optional<std::wstring> {
+            rdPtr->CurrentMatchString = match.c_str();
+            CallEvent(ONIT_RPE);
+            rdPtr->CurrentMatchString = nullptr;
+            if (!rdPtr->CurrentReplaceString) return std::nullopt;
+            std::wstring replacement(rdPtr->CurrentReplaceString);
+            delete[] rdPtr->CurrentReplaceString;
+            rdPtr->CurrentReplaceString = nullptr;
+            return replacement;
+        });
+
+    NewStr(rdPtr->ReplaceEachResult, result);
+    return 0;
+}
+
 short WINAPI DLLExport IterateReplaceEach(LPRDATA rdPtr, long param1, long param2) {
-	std::wstring Src= (LPCWSTR)CNC_GetStringParameter(rdPtr);
-	const auto Regex = NewLineEscape((LPCWSTR)CNC_GetStringParameter(rdPtr));
-	const auto LoopName = (LPCWSTR)CNC_GetStringParameter(rdPtr);
-	NewStr(rdPtr->ReplaceEachLoopName, LoopName);
-
-	const wregex SubString(Regex, rdPtr->pSplitter->GetRegexFlag());
-	wsmatch MatchedStr;
-
-	std::wstring::const_iterator StrBegin = Src.begin();
-	const std::wstring::const_iterator StrEnd = Src.end();
-
-	wregex Replace;
-	std::wstring Result = Src;	
-
-	for (; regex_search(StrBegin, StrEnd, MatchedStr, SubString); StrBegin = MatchedStr[0].second) {
-		//Get match result
-		std::wstring MatchResult= MatchedStr[0].str();
-		rdPtr->CurrentMatchString = MatchResult.c_str();
-		
-		//Call event, update replace string
-		CallEvent(ONIT_RPE);
-
-		//DO replace
-		if (rdPtr->CurrentReplaceString != nullptr) {
-			//replace current match
-			Replace.assign(MatchedStr[0].str());
-			Result = regex_replace(Result, Replace, rdPtr->CurrentReplaceString);
-		}
-
-		delete rdPtr->CurrentReplaceString;
-		rdPtr->CurrentReplaceString = nullptr;
-	}
-
-	NewStr(rdPtr->ReplaceEachResult, Result.c_str());
-
-	return 0;
+    return ReplaceEachEvent(rdPtr, false);
 }
 
 short WINAPI DLLExport IterateReplaceEachAll(LPRDATA rdPtr, long param1, long param2) {
-	std::wstring Src = (LPCWSTR)CNC_GetStringParameter(rdPtr);
-	const auto Regex = NewLineEscape((LPCWSTR)CNC_GetStringParameter(rdPtr));
-	const auto LoopName = (LPCWSTR)CNC_GetStringParameter(rdPtr);
-	NewStr(rdPtr->ReplaceEachLoopName, LoopName);
-
-	const wregex SubString(Regex, rdPtr->pSplitter->GetRegexFlag());
-	wsmatch MatchedStr;
-
-	do {
-		std::wstring::const_iterator StrBegin = Src.begin();
-		const std::wstring::const_iterator StrEnd = Src.end();
-
-		wregex Replace;
-		std::wstring Result = Src;
-
-		for (; regex_search(StrBegin, StrEnd, MatchedStr, SubString); StrBegin = MatchedStr[0].second) {
-			//Get match result
-			std::wstring MatchResult = MatchedStr[0].str().c_str();
-			rdPtr->CurrentMatchString = MatchResult.c_str();
-
-			//Call event, update replace string
-			CallEvent(ONIT_RPE);
-
-			//DO replace
-			if (rdPtr->CurrentReplaceString != nullptr) {
-				//replace current match
-				Replace.assign(MatchedStr[0].str());
-				Result = regex_replace(Result, Replace, rdPtr->CurrentReplaceString);
-			}
-
-			delete rdPtr->CurrentReplaceString;
-			rdPtr->CurrentReplaceString = nullptr;
-		}
-
-		//No replace -> all needed substring has been replaced
-		if (Src == Result) {
-			break;
-		}
-
-		Src = Result;		
-	} while (regex_search(Src, SubString));
-
-	NewStr(rdPtr->ReplaceEachResult, Src.c_str());
-
-	return 0;
+    return ReplaceEachEvent(rdPtr, true);
 }
 
 short WINAPI DLLExport IterateReplaceEachSetReplaceString(LPRDATA rdPtr, long param1, long param2) {

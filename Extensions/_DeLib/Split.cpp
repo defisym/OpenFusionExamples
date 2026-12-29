@@ -27,6 +27,7 @@ void Split::ResetSplit() {
     this->Flag = this->DefaultFlag;
 }
 
+#ifndef SPLIT_NO_FILE
 bool Split::LoadFile(const wchar_t* pFilePath, const wchar_t* pKey, bool bUnicode) {
     this->SetUnicode(bUnicode);
 
@@ -52,6 +53,8 @@ bool Split::LoadFile(const wchar_t* pFilePath, const wchar_t* pKey, bool bUnicod
 bool Split::LoadFile(const std::wstring& FilePath, const std::wstring& Key, bool bUnicode) {
     return LoadFile(FilePath.c_str(), Key.c_str(), bUnicode);
 }
+
+#endif
 
 // multibyte, do conversion
 bool Split::LoadData(const std::string& Src) {
@@ -243,13 +246,8 @@ int Split::GetSubStringPos(const std::wstring& Src, const wchar_t* SubStr, size_
     const std::wstring::const_iterator StrEnd = Src.end();
 
     size_t CurPos = 0;
-    size_t PrePos = 0;
-    for (size_t i = 0;
-        regex_search(StrBegin, StrEnd, matches, SubString) && (i <= Sub);
-        i++,
-        PrePos = Src.length() - matches.suffix().length(),
-        StrBegin = matches[0].second) {
-        CurPos = PrePos + matches.position(0u);
+    for (size_t i = 0; i <= Sub && regex_search(StrBegin, StrEnd, matches, SubString); ++i) {
+        CurPos = static_cast<size_t>(matches[0].first - Src.begin());
 
         if (SaveAll) {
             this->SubStringVec.emplace_back(matches[0]);
@@ -261,6 +259,13 @@ int Split::GetSubStringPos(const std::wstring& Src, const wchar_t* SubStr, size_
             this->MatchedStr = matches[0];
 
             return static_cast<int>(CurPos);
+        }
+
+        StrBegin = matches[0].second;
+        // An empty match would search the same suffix indefinitely (notably for Sub == -1).
+        if (matches[0].first == StrBegin) {
+            if (StrBegin == StrEnd) break;
+            ++StrBegin;
         }
     }
 
