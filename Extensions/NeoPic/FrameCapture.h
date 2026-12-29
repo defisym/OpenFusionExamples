@@ -55,7 +55,7 @@ struct FrameCapture {
 			|| pCaptureSf->GetHeight() != frameHeight) {
 			ReleaseSurface();
 			
-			pCaptureSf = CreateSurface(24, frameWidth, frameHeight);
+			pCaptureSf = CreateSurface(FusionBitmapDepth, frameWidth, frameHeight);
 			_AddAlpha(pCaptureSf);
 
 			pCaptureDC = pCaptureSf->GetDC();

@@ -111,6 +111,14 @@ cl /std:c++20 /EHsc /O2 /Gy /Zc:wchar_t- /MD /DNDEBUG /DWIN32 /D_WINDOWS /DSTRIC
 Obj\fusion.exe
 ~~~
 
+To exercise both filter entry points, pass the directory containing the
+Fusion .ift files (with a trailing backslash) followed by sample image paths.
+For example, run `Obj\fusion.exe C:\Fusion\Filters\ rgb.png alpha.png test.jpg test.bmp`.
+Use RGB and RGBA PNGs, an RGB JPEG and a 24-bit BMP. The test reports the
+default import depth and verifies 32-bit file and memory imports at original
+and scaled sizes. It checks the independent alpha plane against the default
+decode at original size. With no arguments the test skips filter loading.
+
 The Fusion test checks RGB and alpha values on real software surfaces, shared
 flips in both clone paths, pointer import, detachment and size refresh on reload.
 For GPU validation, run the NeoPic, animation and nine-slice MFAs in Fusion

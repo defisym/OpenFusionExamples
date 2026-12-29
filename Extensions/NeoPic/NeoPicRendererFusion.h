@@ -9,10 +9,10 @@ class NeoPicRendererFusion final : public NeoPicRenderer {
     LPRDATA rdPtr;
     std::unique_ptr<cSurface> target;
 
-    std::unique_ptr<cSurface> NewTarget(cSurface& source, Size size) const {
+    std::unique_ptr<cSurface> NewTarget(Size size) const {
         std::unique_ptr<cSurface> result(rdPtr->HWA
-            ? CreateHWASurface(rdPtr, source.GetDepth(), size.width, size.height, ST_HWA_RTTEXTURE)
-            : CreateSurface(source.GetDepth(), size.width, size.height));
+            ? CreateHWASurface(rdPtr, FusionBitmapDepth, size.width, size.height, ST_HWA_RTTEXTURE)
+            : CreateSurface(FusionBitmapDepth, size.width, size.height));
         if (!result || !result->IsValid()) return {};
         result->CreateAlpha();
         return result;
@@ -103,7 +103,7 @@ public:
         auto& source = *native;
         auto size = t.Scaled(input.GetSize());
         cSurface::GetSizeOfRotatedRect(&size.width, &size.height, t.angle);
-        auto bitmap = NewTarget(source, size);
+        auto bitmap = NewTarget(size);
         if (!bitmap) return;
         ProcessHWA(rdPtr, &source, [&](LPSURFACE texture) {
             bitmap->BeginRendering(TRUE, 0);
@@ -126,7 +126,7 @@ public:
         auto native = NeoPicTextureFusion::Native(input);
         if (!native) return {};
         auto& source = *native;
-        auto result = NewTarget(source, input.GetSize());
+        auto result = NewTarget(input.GetSize());
         if (!result) return {};
         ProcessHWA(rdPtr, &source, [&](LPSURFACE texture) {
             Offset(texture, result.get(), x, y, wrap);
@@ -143,7 +143,7 @@ public:
         auto native = NeoPicTextureFusion::Native(input);
         if (!native || size.width <= 0 || size.height <= 0) return {};
         auto& source = *native;
-        std::unique_ptr<cSurface> result(CreateSurface(source.GetDepth(), size.width, size.height));
+        std::unique_ptr<cSurface> result(CreateSurface(FusionBitmapDepth, size.width, size.height));
         if (!result || !result->IsValid()) return {};
         if (source.HasAlpha()) result->CreateAlpha();
         bool complete = false;

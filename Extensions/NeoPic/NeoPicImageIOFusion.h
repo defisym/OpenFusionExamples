@@ -13,7 +13,7 @@ namespace NeoPicImageIOFusion {
     }
 
     inline NeoPicTextureHandle Load(LPRDATA rdPtr, LPCWSTR path, LPCWSTR key, bool hardware) {
-        std::unique_ptr<cSurface> bitmap(CreateSurface(32, 4, 4));
+        std::unique_ptr<cSurface> bitmap(CreateSurface(FusionBitmapDepth, 4, 4));
         if (!bitmap) return {};
         bool loaded;
         if (StrEmpty(key)) {
@@ -34,6 +34,17 @@ namespace NeoPicImageIOFusion {
 
     inline NeoPicTextureHandle Clone(LPRDATA rdPtr, LPSURFACE source) {
         if (!source || !source->IsValid()) return {};
+        // Clone inherits the source depth, even on a pre-created destination.
+        // Normalize borrowed software images once before they enter the cache.
+        if (!IsHWA(source) && source->GetDepth() != FusionBitmapDepth) {
+            std::unique_ptr<cSurface> copy(CreateSurface(FusionBitmapDepth, source->GetWidth(), source->GetHeight()));
+            if (!copy || !copy->IsValid()) return {};
+            if (source->HasAlpha()) copy->CreateAlpha();
+            if (!source->Blit(*copy, 0, 0, BMODE_OPAQUE, BOP_COPY, 0,
+                              source->HasAlpha() ? BLTF_COPYALPHA : 0)) return {};
+            copy->SetTransparentColor(source->GetTransparentColor());
+            return NeoPicTextureFusion::Adopt(std::move(copy));
+        }
         return NeoPicTextureFusion::Adopt(CreateCloneSurface(rdPtr, source));
     }
 

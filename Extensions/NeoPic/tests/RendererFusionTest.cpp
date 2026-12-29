@@ -2,6 +2,8 @@
 #include "../Common.h"
 #include "../NeoPicRendererFusion.h"
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 
 static void Check(bool ok) {
@@ -67,6 +69,31 @@ static void CheckLibraryBindings() {
     first.rHo.hoOiList = nullptr;
     Check(NeoPicLibraryName(&first).empty());
     std::puts("PASS NeoPic Fusion object names, display-first creation, same-name handoff and cross-frame cache");
+}
+
+static void CheckBitmapDepth() {
+    cSurface input;
+    CreateSurface(&input, 24, 7, 3);
+    input.SetPixel(0, 0, RGB(21, 99, 232));
+    _AddAlpha(&input, 123);
+    cSurface scaled;
+    CreateSurface(&scaled, 32, 4, 4);
+    scaled.Clone(input, 3, 2);
+    Check(scaled.GetDepth() == 24 && scaled.HasAlpha());
+
+    auto handle = NeoPicImageIOFusion::Clone(nullptr, &input);
+    auto copy = NeoPicTextureFusion::Native(handle);
+    Check(copy && copy->GetDepth() == 32 && input.GetDepth() == 24);
+    COLORREF pixel{};
+    Check(copy->GetPixel(0, 0, pixel) && pixel == RGB(21, 99, 232));
+    {
+        auto lock = GetSfCoef(copy);
+        Check(lock.byte == 4 && lock.pAlphaData && lock.pAlphaData[0] == 123);
+    }
+    StackBlur(copy, 1, 2.0f, 1);
+    Check(copy->GetWidth() == 7 && copy->GetHeight() == 3 && copy->GetDepth() == 32);
+    auto lock = GetSfCoef(copy);
+    Check(lock.pAlphaData && lock.pAlphaData[0] == 123);
 }
 
 static void CheckPixels() {
@@ -169,10 +196,55 @@ static void CheckPixels() {
     Check(library.entries.empty());
 }
 
-int main() {
+static void CheckImport(const char* directory, const char* path) {
+    auto* filters = CImageFilterMgr::CreateInstance();
+    Check(filters != nullptr);
+    std::unique_ptr<CImageFilterMgr, void(*)(CImageFilterMgr*)> owner(filters,
+        [](CImageFilterMgr* mgr) { mgr->Delete(); });
+    filters->Initialize(directory, 0);
+    mv app{};
+    app.mvImgFilterMgr = filters;
+    RunHeader rh{};
+    rh.rh4.rh4Mv = &app;
+    RUNDATA rd{};
+    rd.rHo.hoAdRunHeader = &rh;
+
+    std::ifstream file(path, std::ios::binary);
+    std::vector<BYTE> bytes((std::istreambuf_iterator<char>(file)), {});
+    Check(!bytes.empty());
+    std::wstring name = std::filesystem::path(path).wstring();
+    cSurface reference;
+    CreateSurface(&reference, 32, 4, 4);
+    Check(ImportImage(filters, name.c_str(), &reference, nullptr, 0));
+    for (bool memory : {false, true}) for (bool original : {false, true}) {
+        cSurface image;
+        CreateSurface(&image, 24, 4, 4);
+        bool ok = memory
+            ? _LoadFromMemFile(&image, bytes.data(), DWORD(bytes.size()), &rd, 5, 3, original, false)
+            : _LoadFromFile(&image, name.c_str(), &rd, 5, 3, original, false);
+        Check(ok && image.GetDepth() == 32);
+        Check(image.GetWidth() == (original ? reference.GetWidth() : 5));
+        Check(image.GetHeight() == (original ? reference.GetHeight() : 3));
+        Check(bool(image.HasAlpha()) == bool(reference.HasAlpha()));
+        if (original && image.HasAlpha()) {
+            auto expected = GetSfAlphaCoef(&reference);
+            auto actual = GetSfAlphaCoef(&image);
+            Check(expected.pAlphaData && actual.pAlphaData);
+            for (int y = 0; y < image.GetHeight(); ++y)
+                Check(!std::memcmp(expected.pAlphaData+y*expected.alphaPitch,
+                                   actual.pAlphaData+y*actual.alphaPitch, image.GetWidth()));
+        }
+    }
+    std::printf("PASS %s (default %d-bit, owned 32-bit, file and memory, native and scaled)\n",
+                path, reference.GetDepth());
+}
+
+int main(int argc, char** argv) {
     cSurface::InitializeSurfaces();
     try {
+        for (int i = 2; i < argc; ++i) CheckImport(argv[1], argv[i]);
         CheckLibraryBindings();
+        CheckBitmapDepth();
         CheckPixels();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());
