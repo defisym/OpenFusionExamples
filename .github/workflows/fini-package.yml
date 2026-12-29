@@ -53,9 +53,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: git submodule update --init --depth 1 Extensions/_3rdLib/simpleini
-      - if: inputs.component == 'fini-android'
-        run: git submodule update --init --depth 1 Extensions/_3rdLib/nlohmann
+      - run: python3 -B Extensions/_Script/SourceDependencies.py Fini
       - name: Verify the native artifact and stage the Fusion runtime
         env:
           GH_TOKEN: ${{ github.token }}
