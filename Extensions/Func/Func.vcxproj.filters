@@ -136,6 +136,12 @@
     <ClInclude Include="Func.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="FuncIds.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="FuncWindows.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="..\_DeLib\StrNum.h">
       <Filter>Header Files</Filter>
     </ClInclude>
