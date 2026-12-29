@@ -1,30 +1,18 @@
 #include "Raster.h"
-#include "BlurWorkers.h"
 #include <cmath>
 #include <bit>
 #include <sstream>
 #include <thread>
 #include <cstring>
 
-// Only mobile builds and dedicated kernel tests opt in. Desktop builds
-// keep the software path even when the compiler supports vector extensions.
-#ifndef OFE_RASTER_ENABLE_SIMD
-#define OFE_RASTER_ENABLE_SIMD 0
-#endif
-#if OFE_RASTER_ENABLE_SIMD && !defined(OFE_RASTER_FORCE_SCALAR) && \
-    (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 12)) && \
-    (defined(__ARM_NEON) || defined(__SSE2__)) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-#define OFE_RASTER_SIMD 1
-#else
-#define OFE_RASTER_SIMD 0
-#endif
+#include "StackBlur.h"
+#include "BlurWorkers.h"
 
 namespace ofe::graphics {
 using Image = PixelBuffer;
 namespace {
 #if OFE_RASTER_SIMD
 using U32x4 = std::uint32_t __attribute__((vector_size(16)));
-using U8x4 = std::uint8_t __attribute__((vector_size(4)));
 
 U32x4 Load4(const void* p) {
     U32x4 v;
@@ -51,11 +39,6 @@ U32x4 Convert(U32x4 p) {
     return (rgba & 0xffffffu) | (p & 0xff000000u);
 }
 
-U32x4 Channels(unsigned pixel) {
-    U8x4 bytes;
-    std::memcpy(&bytes, &pixel, sizeof(bytes));
-    return __builtin_convertvector(bytes, U32x4);
-}
 #endif
 
 }
@@ -179,121 +162,6 @@ std::shared_ptr<Image> Raster::ChangeAlpha(const PixelView& src, int color, int 
     return dst;
 }
 
-namespace {
-#if OFE_RASTER_SIMD
-// Keep the first difference instead of two running sums. Unsigned wrap
-// represents negative differences exactly modulo 2^32.
-struct BlurState {
-    U32x4 sum{}, delta{};
-    void Start(unsigned pixel, int j, int radius) {
-        auto v = Channels(pixel);
-        sum += v * unsigned(radius + 1 - std::abs(j));
-        delta += j <= 0 ? -v : v;
-    }
-    void Step(unsigned* out, unsigned first, unsigned mid, unsigned last,
-              unsigned multiplier, int shift) {
-        auto packed = __builtin_convertvector((sum*multiplier) >> shift, U8x4);
-        std::memcpy(out, &packed, sizeof(packed));
-        sum += delta;
-        delta += Channels(first) + Channels(last) - (Channels(mid) << 1);
-    }
-};
-#endif
-
-// Fusion's separable StackBlur kernel on packed ARGB, including the alpha
-// channel. Running sums give constant work per pixel even at radius 254.
-void BlurPass(const PixelView& src, std::uint32_t* dst, int radius, bool vertical, int workers) {
-    auto [w,h] = src.GetSize();
-    int lines = vertical ? w : h;
-    const unsigned divisor = (radius+1)*(radius+1);
-    const int shift = int(std::bit_width(divisor))+8;
-    const unsigned multiplier = ((1u<<shift)+divisor-1)/divisor;
-#if OFE_RASTER_SIMD
-    // Keep adjacent columns together so each source cache line is used in full.
-    constexpr int block = 64;
-    if (vertical) lines = (w+block-1)/block;
-#else
-    const int length = vertical ? h : w;
-    const int stride = vertical ? w : 1;
-#endif
-    workers = std::min(lines,workers);
-    auto process = [&](int worker) {
-        for (int row = worker; row < lines; row += workers) {
-#if OFE_RASTER_SIMD
-            if (vertical) {
-                BlurState states[block]{};
-                const int start = row*block, count = std::min(w-start,block);
-                for (int j = -radius; j <= radius+1; ++j) {
-                    auto* input = src.Row(std::clamp(j,0,h-1))+start;
-                    for (int i = 0; i < count; ++i) states[i].Start(input[i],j,radius);
-                }
-                for (int y = 0; y < h; ++y) {
-                    auto* first = src.Row(std::max(y-radius,0))+start;
-                    auto* mid = src.Row(std::min(y+1,h-1))+start;
-                    auto* last = src.Row(std::min(y+radius+2,h-1))+start;
-                    auto* out = dst+y*w+start;
-                    for (int i = 0; i < count; ++i)
-                        states[i].Step(out+i,first[i],mid[i],last[i],multiplier,shift);
-                }
-                continue;
-            }
-            BlurState state;
-            auto* input = src.Row(row);
-            auto* out = dst+row*w;
-            for (int j = -radius; j <= radius+1; ++j)
-                state.Start(input[std::clamp(j,0,w-1)],j,radius);
-            auto edge = [&](int x) {
-                state.Step(out+x,input[std::max(x-radius,0)],input[std::min(x+1,w-1)],
-                           input[std::min(x+radius+2,w-1)],multiplier,shift);
-            };
-            int x = 0;
-            for (; x < std::min(radius,w); ++x) edge(x);
-            for (; x < w-radius-2; ++x)
-                state.Step(out+x,input[x-radius],input[x+1],input[x+radius+2],multiplier,shift);
-            for (; x < w; ++x) edge(x);
-#else
-            const int offset = vertical ? row : row*w;
-            auto sample = [&](int x) {
-                x = std::clamp(x,0,length-1);
-                return vertical ? src.Row(x)[row] : src.Row(row)[x];
-            };
-            int sum[4]{}, left[4]{}, right[4]{};
-            auto channel = [](unsigned p,int c) { return int((p >> (8*c)) & 255); };
-            for (int j = -radius; j <= radius+1; ++j) {
-                const auto p = sample(j);
-                for (int c = 0; c < 4; ++c) {
-                    const auto v = channel(p,c);
-                    sum[c] += (radius+1-std::abs(j))*v;
-                    (j <= 0 ? left : right)[c] += v;
-                }
-            }
-            for (int x = 0; x < length; ++x) {
-                unsigned result = 0;
-                const auto first = sample(x-radius), mid = sample(x+1), last = sample(x+radius+2);
-                for (int c = 0; c < 4; ++c) {
-                    result |= ((unsigned(sum[c])*multiplier)>>shift) << (8*c);
-                    sum[c] += right[c]-left[c];
-                    left[c] += channel(mid,c)-channel(first,c);
-                    right[c] += channel(last,c)-channel(mid,c);
-                }
-                dst[offset+x*stride] = result;
-            }
-#endif
-        }
-    };
-    std::vector<std::thread> threads;
-    threads.reserve(workers-1);
-    int next = 1;
-    try {
-        for (; next < workers; ++next) threads.emplace_back(process,next);
-    } catch (const std::system_error&) {
-        for (; next < workers; ++next) process(next);
-    }
-    process(0);
-    for (auto& thread : threads) thread.join();
-}
-}
-
 std::shared_ptr<Image> Raster::StackBlur(const PixelView& src, int radius, float scale, int divide,
                                          std::span<std::uint32_t> scratch) {
     scale = std::max(1.f,scale);
@@ -309,9 +177,11 @@ std::shared_ptr<Image> Raster::StackBlur(const PixelView& src, int radius, float
         local.reset(new std::uint32_t[count]);
         scratch = {local.get(),count};
     }
-    BlurPass(reduced ? PixelView(*reduced) : src,scratch.data(),radius,false,workers);
-    auto result = reduced ? std::move(reduced) : Allocate(size);
-    BlurPass({scratch.data(),size,size.width*4},result->Data(),radius,true,workers);
+    auto result = reduced ? reduced : Allocate(size);
+    const PixelView input = reduced ? PixelView(*reduced) : src;
+    detail::Blur(size.width,size.height,radius,workers,scratch.data(),
+        [&](int y,int) { return input.Row(y); },
+        [&](int x,int y,unsigned pixel) { result->Data()[y*size.width+x] = pixel; });
     local.reset();
     return scale == 1 ? result : Resize(*result,src.GetSize());
 }
