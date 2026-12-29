@@ -19,10 +19,6 @@
 #include	<thread>
 #include	<functional>
 
-#ifdef _OPENMP
-#include <omp.h>
-#endif
-
 // ------------------------------------------------
 // Forward declaration
 // ------------------------------------------------
@@ -1902,17 +1898,7 @@ inline void IteratePixel(LPSURFACE pSf, const std::function<void(int,int,const S
 		int alphaByte = coef.alphaByte;
 
 		//Loop through all pixels
-#ifdef _OPENMP 
-		omp_set_num_threads(std::thread::hardware_concurrency());
-
-#pragma omp parallel for  
-#endif
 		for (int y = 0; y < height; ++y) {
-#ifdef _OPENMP
-//#pragma omp parallel shared(y)
-			{
-//#pragma omp parallel for
-#endif
 			const auto yOffset = y * pitch;
 			const auto yAlphaOffset =  (height - 1 - y) * alphaPitch;
 
@@ -1926,9 +1912,6 @@ inline void IteratePixel(LPSURFACE pSf, const std::function<void(int,int,const S
 				process(x, y, coef
 					, srcPixel, alphaPixel);
 			}
-#ifdef _OPENMP
-		}
-#endif
 		}
 });
 }
