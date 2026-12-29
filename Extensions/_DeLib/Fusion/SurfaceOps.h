@@ -4,6 +4,7 @@
 #include "d3d11surfinfo.h"
 #include "D3dSurfInfo.h"
 #include <functional>
+#include <memory>
 #include <type_traits>
 #include <cstdint>
 
@@ -20,10 +21,6 @@ inline void ProcessBitmap(LPSURFACE pSf, const std::function<void(const LPSURFAC
 // ------------------------
 // Surface macro
 // ------------------------
-
-// Owned DIBs use BGRX with a separate Fusion alpha plane. Borrowed
-// surfaces retain their native pitch and depth.
-inline constexpr int FusionBitmapDepth = 32;
 
 constexpr auto Dir_X = false;
 constexpr auto Dir_Y = true;
@@ -278,27 +275,20 @@ inline auto GetD3D11Device(LPRDATA rdPtr) {
 // ------------------------
 
 inline bool IsOpaque(LPSURFACE pSf) {
-	if(!pSf->HasAlpha()) { return true; }
-
-	bool bRet = true;
-
-	ProcessBitmap(pSf, [&](const LPSURFACE pBitmap) {
-		auto coef = GetSfCoef(pSf);
-		if (coef.pData == nullptr || coef.pAlphaData == nullptr) {
-			return;
+	if (!pSf || !pSf->IsValid()) return false;
+	if (!pSf->HasAlpha()) return true;
+	bool opaque = false;
+	ProcessBitmap(pSf, [&](LPSURFACE bitmap) {
+		const auto coef = GetSfAlphaCoef(bitmap);
+		if (!coef.pAlphaData) return;
+		for (int y = 0; y < bitmap->GetHeight(); ++y) {
+			const auto* row = coef.pAlphaData + y * coef.alphaPitch;
+			for (int x = 0; x < bitmap->GetWidth(); ++x)
+				if (row[x] != 255) return;
 		}
-
-		for (int i = 0; i < coef.alphaSz; i++) {
-			if (coef.pAlphaData[i] != 255) {
-				bRet = false;
-
-				break;
-			}
-		}
-
-		});
-
-	return bRet;
+		opaque = true;
+	});
+	return opaque;
 }
 
 inline bool IsTransparent(LPSURFACE pSf) {
@@ -403,14 +393,16 @@ inline void ConvertToHWATexture_NRef(LPRDATA rdPtr, const LPSURFACE pOldSf,
 // ------------------
 
 inline LPSURFACE ConvertBitmap(LPSURFACE pOldSf) {
-    if (!IsHWA(pOldSf)) { return pOldSf; }
-
-	LPSURFACE pMemSf = CreateSurface(FusionBitmapDepth, pOldSf->GetWidth(), pOldSf->GetHeight());
-
-    if (pOldSf->HasAlpha()) { pMemSf->CreateAlpha(); }
-	pOldSf->Blit(*pMemSf);
-
-	return pMemSf;
+	if (!pOldSf || !pOldSf->IsValid()) return nullptr;
+	if (!IsHWA(pOldSf)) return pOldSf;
+	std::unique_ptr<cSurface> bitmap(CreateSurface(FusionBitmapDepth, pOldSf->GetWidth(), pOldSf->GetHeight()));
+	if (!bitmap || !bitmap->IsValid()) return nullptr;
+	if (pOldSf->HasAlpha()) {
+		bitmap->CreateAlpha();
+		if (!bitmap->HasAlpha()) return nullptr;
+	}
+	if (!pOldSf->Blit(*bitmap)) return nullptr;
+	return bitmap.release();
 }
 
 inline LPSURFACE ConvertBitmap(LPRDATA rdPtr, LPSURFACE pOldSf) {
@@ -421,7 +413,9 @@ inline void ConvertToBitmap(LPRDATA rdPtr, LPSURFACE& pOldSf) {
     if (!IsHWA(pOldSf)) { return; }
 
 	auto pHWA = pOldSf;
-	pOldSf = ConvertBitmap(rdPtr, pOldSf);
+	auto* converted = ConvertBitmap(rdPtr, pOldSf);
+	if (!converted) return;
+	pOldSf = converted;
 	delete pHWA;
 }
 
@@ -429,6 +423,7 @@ inline void ConvertToBitmap_NRef(LPRDATA rdPtr, const LPSURFACE pOldSf) {
     if (!IsHWA(pOldSf)) { return; }
 
 	auto pBitmap = ConvertBitmap(rdPtr, pOldSf);
+	if (!pBitmap) return;
 	CreateSurface(pOldSf, FusionBitmapDepth, pOldSf->GetWidth(), pOldSf->GetHeight());
 
 	pBitmap->Blit(*pOldSf);
@@ -522,16 +517,19 @@ inline bool Offset(LPSURFACE Src, LPSURFACE Des,
 
 // set alpha to coef
 // 0 is transparent, 255 is opaque
-inline void _ForceAddAlpha(LPSURFACE Src, BYTE coef = 255) {
+inline bool _ForceAddAlpha(LPSURFACE Src, BYTE coef = 255) {
+    if (!Src || !Src->IsValid()) return false;
     if (!Src->HasAlpha()) { Src->CreateAlpha(); }
     const auto sfCoef = GetSfAlphaCoef(Src);
+    if (!sfCoef.pAlphaData) return false;
     memset(sfCoef.pAlphaData, coef, sfCoef.alphaSz);
+    return true;
 }
 
 // add alpha then init to coef if surface doesn't have alpha channel
 // 0 is transparent, 255 is opaque
-inline void _AddAlpha(LPSURFACE Src, BYTE coef = 255) {
-    if (!Src->HasAlpha()) { _ForceAddAlpha(Src, coef); }
+inline bool _AddAlpha(LPSURFACE Src, BYTE coef = 255) {
+    return Src && Src->IsValid() && (Src->HasAlpha() || _ForceAddAlpha(Src, coef));
 }
 
 // ------------------------
@@ -545,18 +543,10 @@ inline void _AddAlpha(LPSURFACE Src, BYTE coef = 255) {
 // create a temp bitmap pSf if needed
 // don't use the bitmap in callback out of this function
 inline void ProcessBitmap(LPSURFACE pSf, const std::function<void(const LPSURFACE pBitmap)>& processor) {
-	auto bHWA = IsHWA(pSf);
-	auto pBitmap = pSf;
-
-	if (bHWA) {
-		pBitmap = ConvertBitmap(pSf);
-	}
-
-	processor(pBitmap);
-
-	if (bHWA) {
-		delete pBitmap;
-	}
+	if (!pSf || !pSf->IsValid()) return;
+	if (!IsHWA(pSf)) return processor(pSf);
+	std::unique_ptr<cSurface> bitmap(ConvertBitmap(pSf));
+	if (bitmap && bitmap->IsValid()) processor(bitmap.get());
 }
 
 inline void ProcessBitmap(LPRDATA rdPtr, LPSURFACE pSf, const std::function<void(const LPSURFACE pBitmap)>& processor) {
@@ -585,12 +575,12 @@ inline void ProcessHWA(LPRDATA rdPtr, LPSURFACE pSf, const std::function<void(co
 
 inline void ProcessPixel(LPSURFACE pSf, const std::function<void(const SfCoef& coef)>& processor) {
 	ProcessBitmap(pSf, [&](const LPSURFACE Bitmap) {
-		const auto coef = GetSfCoef(pSf);
+		const auto coef = GetSfCoef(Bitmap);
 		if (coef.pData == nullptr) {
 			return;
 		}
 
-		if(pSf->HasAlpha() && coef.pAlphaData == nullptr) {
+		if(Bitmap->HasAlpha() && coef.pAlphaData == nullptr) {
 			return;
 		}
 
@@ -630,7 +620,7 @@ inline void IteratePixel(LPSURFACE pSf, const std::function<void(int,int,const S
 				BYTE* srcPixel = pData + offset;
 
 				const auto alphaOffset = yAlphaOffset + x * alphaByte;
-				BYTE* alphaPixel = pAlphaData + alphaOffset;
+				BYTE* alphaPixel = pAlphaData ? pAlphaData + alphaOffset : nullptr;
 
 				process(x, y, coef
 					, srcPixel, alphaPixel);

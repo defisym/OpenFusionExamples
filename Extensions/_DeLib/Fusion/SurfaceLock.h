@@ -5,16 +5,22 @@
 #ifdef OFE_BITMAP_RASTER
 #include "../Graphics/Bitmap.h"
 #endif
+#include <utility>
+#include <climits>
+
+// Owned DIBs use BGRX with a separate Fusion alpha plane. Borrowed
+// surfaces retain their native pitch and depth.
+inline constexpr int FusionBitmapDepth = 32;
 
 // Fusion stores alpha separately. A 32-bit color lock alone is BGRX, not BGRA.
 
 struct SfCoef {
-	BYTE* pData = nullptr;
+	mutable BYTE* pData = nullptr;
 	int pitch = 0;
 	int byte = 0;
 	int sz = 0;
 
-	BYTE* pAlphaData = nullptr;
+	mutable BYTE* pAlphaData = nullptr;
 	int alphaPitch = 0;
 	int alphaByte = 0;
 	int alphaSz = 0;
@@ -26,19 +32,35 @@ struct SfCoef {
 
 	bool lockAlpha(LPSURFACE src);
 
+	LPSURFACE Surface() const noexcept { return surface; }
+	SfCoef(SfCoef&& other) noexcept { *this = std::move(other); }
+	SfCoef& operator=(SfCoef&& other) noexcept {
+		if (this == &other) return *this;
+		unlock();
+		pData = std::exchange(other.pData, nullptr);
+		pitch = std::exchange(other.pitch, 0);
+		byte = std::exchange(other.byte, 0);
+		sz = std::exchange(other.sz, 0);
+		pAlphaData = std::exchange(other.pAlphaData, nullptr);
+		alphaPitch = std::exchange(other.alphaPitch, 0);
+		alphaByte = std::exchange(other.alphaByte, 0);
+		alphaSz = std::exchange(other.alphaSz, 0);
+		surface = std::exchange(other.surface, nullptr);
+		lockedBuffer = std::exchange(other.lockedBuffer, nullptr);
+		alphaLocked = std::exchange(other.alphaLocked, false);
+		return *this;
+	}
+
 private:
 	// The surface is borrowed and must outlive the lock.
 	mutable LPSURFACE surface = nullptr;
-	BYTE* lockedBuffer = nullptr;
-	bool alphaLocked = false;
+	mutable BYTE* lockedBuffer = nullptr;
+	mutable bool alphaLocked = false;
 
-	// Only the factories may transfer ownership when returning by value.
-	SfCoef(SfCoef&& other) noexcept
-		: pData(other.pData), pitch(other.pitch), byte(other.byte), sz(other.sz),
-		  pAlphaData(other.pAlphaData), alphaPitch(other.alphaPitch),
-		  alphaByte(other.alphaByte), alphaSz(other.alphaSz),
-		  surface(other.surface), lockedBuffer(other.lockedBuffer), alphaLocked(other.alphaLocked) {
-		other.surface = nullptr;
+	static bool ValidPitch(int pitch, int height, int width, int bytes) {
+		if (height <= 0 || width <= 0 || bytes <= 0 || pitch == INT_MIN) return false;
+		const int stride = pitch < 0 ? -pitch : pitch;
+		return width <= stride / bytes && stride <= INT_MAX / height;
 	}
 	void unlock() const;
 
@@ -72,6 +94,13 @@ inline bool SfCoef::lockAlpha(LPSURFACE src) {
 	alphaLocked = true;
 	const int height = src->GetHeight();
 	alphaPitch = src->GetAlphaPitch();
+	if (!ValidPitch(alphaPitch, height, src->GetWidth(), 1)) {
+		src->UnlockAlpha();
+		alphaLocked = false;
+		pAlphaData = nullptr;
+		if (!lockedBuffer) surface = nullptr;
+		return false;
+	}
 	if (alphaPitch < 0) {
 		alphaPitch = -alphaPitch;
 		pAlphaData -= alphaPitch * (height - 1);
@@ -85,6 +114,8 @@ inline void SfCoef::unlock() const {
 	if (!surface) return;
 	if (alphaLocked) surface->UnlockAlpha();
 	if (lockedBuffer) surface->UnlockBuffer(lockedBuffer);
+	pData = pAlphaData = lockedBuffer = nullptr;
+	alphaLocked = false;
 	surface = nullptr;
 }
 
@@ -100,12 +131,13 @@ inline SfCoef GetSfCoef(LPSURFACE pSf) {
 	const int height = pSf->GetHeight();
 	coef.pData = coef.lockedBuffer;
 	coef.pitch = pSf->GetPitch();
+	coef.byte = pSf->GetDepth() >> 3;
+	if (!SfCoef::ValidPitch(coef.pitch, height, pSf->GetWidth(), coef.byte)) return {};
 	if (coef.pitch < 0) {
 		coef.pitch = -coef.pitch;
 		coef.pData -= coef.pitch * (height - 1);
 	}
 	coef.sz = coef.pitch * height;
-	coef.byte = pSf->GetDepth() >> 3;
 	coef.lockAlpha(pSf);
 	return coef;
 }
