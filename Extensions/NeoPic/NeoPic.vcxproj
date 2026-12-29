@@ -318,6 +318,7 @@
   <Import Project="..\_DeLib\Encryption.props" />
   <Import Project="..\_DeLib\Graphics\BitmapRaster.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Import Project="..\_Script\SourceDependencies.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
   <PropertyGroup>

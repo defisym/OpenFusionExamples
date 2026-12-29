@@ -324,6 +324,7 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
   </ItemGroup>
   <Import Project="..\_DeLib\Encryption.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Import Project="..\_Script\SourceDependencies.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
   <Target Name="PackageSDLMixerAndroid" AfterTargets="Build"
