@@ -3,7 +3,7 @@
 #include <wrl/client.h>
 
 // An event query marks GPU execution completion, not the validity of the pixels.
-// Prepare before issuing GPU work; Submit afterwards; Wait for synchronous capture.
+// Only benchmarks and diagnostics need an explicit CPU completion point.
 class CaptureCompletion {
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
     Microsoft::WRL::ComPtr<ID3D11Query> query;
@@ -44,8 +44,7 @@ public:
         return E_UNEXPECTED;
     }
 
-    // The first consumer can run inside LoadFromPointer. Only S_OK permits
-    // publication. Never let a stalled event query block Fusion indefinitely.
+    // A stalled query fails the measurement without blocking indefinitely.
     HRESULT Wait(UINT timeoutMs = 250) const {
         const auto start = GetTickCount64();
         for (;;) {
@@ -55,8 +54,6 @@ public:
             Sleep(1);
         }
     }
-
-    HRESULT WaitForTeardown() const { return Wait(); }
 
     void Reset() {
         submitted = false;

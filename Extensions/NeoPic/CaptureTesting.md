@@ -3,7 +3,7 @@
 Select **Display Settings → Frame Capture → Capture Backend** in the object's
 properties. One MFX contains both backends; there are no backend-selection
 or benchmark macros. A normal Capture Frame Area action performs one capture and
-publishes `_TempCapture` synchronously.
+hands off `_TempCapture` during the action.
 
 | Property value | Backend | Source |
 | --- | --- | --- |
@@ -31,20 +31,22 @@ The DX11 backend keeps its native 32-bit render target and writes opaque alpha.
 
 `FrameCapture` owns the common capture-and-publish transaction. `DcFrameCapture` and
 `SecondaryFrameCapture` supply their respective images.
-`Dx11FrameCapture` shares native normalization and GPU completion handling.
+`Dx11FrameCapture` normalizes the image on Fusion’s immediate context.
 The action calls `CaptureAndLoad` once using the available source. It never
 waits for another Display.
 
 The DC backend reuses its internal bitmap and clones it before publication. The GPU
 backend transfers an owned RTT directly. Both reach
 `LoadFromPointer(..., L"_TempCapture", ..., TakeOwnership)` without an additional
-clone. Save or Show may follow in the same event. On a capture failure the old
-image remains unchanged. Native queries submit with one Flush and wait for GPU
-completion before handing the image to Fusion. The handoff itself can convert
-the texture. An event query still pending after 250 ms fails the capture and
-keeps the previous picture. A later action polls that query once and skips
-capture if still pending. A late result is discarded. Teardown also bounds
-the query wait. No per-frame polling is required.
+clone. Save or Show may follow in the same event. A source or submission
+failure leaves the old image unchanged. Successful submission does not prove
+GPU completion or detect later device loss.
+
+The production path does not issue a completion query, flush, poll, or wait
+during capture or destruction. Subsequent draws and effects on the same
+immediate context follow the snapshot commands in order. CPU consumers such
+as Save synchronize through Fusion’s bitmap readback. A different device or
+external resource consumer must provide its own synchronization.
 
 Production builds exclude the optional benchmark subclass or statistics runner.
 
@@ -126,7 +128,8 @@ process start. The last successful snapshot remains available after the loop.
 
 There is no new Fusion Display between iterations.
 Results measure snapshot processing throughput, not unique-frame capture FPS.
-CPU work and the completion helper's 1 ms polling wait are part of wall time.
+Only the benchmark inserts a GPU event and includes its 1 ms polling waits in wall time.
+A query still pending after 250 ms fails that measurement.
 Exception-safe session cleanup restores ordinary diagnostic behavior.
 
 ## Build and verification
@@ -148,10 +151,12 @@ rebuild/install Run_Only Unicode too when testing exported EXEs.
 Public Windows CI uses `-NativeOnly -RunGpuSmokeTest`, with explicit scope:
 
 - Production normalization runs with WARP: padded source cropping, logical
-  resizing, RGBA/BGRA order, opaque alpha, completion and state restoration.
+  resizing, RGBA/BGRA order, opaque alpha and state restoration. The second GPU
+  pass reads the first snapshot immediately, before clearing the original.
+  The first CPU synchronization point is the staging texture Map.
   Repeated 6x3, 2x6 and 2x2 outputs exercise independent aspect ratios and resizing.
 - With the D3D debug layer available, a real WARP lifetime test checks named
-  capture objects after one capture, 32 captures and repeated recreation. It
+  capture objects after one capture, 32 queued captures and repeated recreation. It
   verifies that live objects are observable during use, then that no named objects
   retain external references after destruction, without using ClearState. Missing
   debug-layer support is printed as SKIP, not represented as lifetime validation.

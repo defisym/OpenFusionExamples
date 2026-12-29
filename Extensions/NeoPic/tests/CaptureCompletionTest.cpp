@@ -50,14 +50,14 @@ int main() {
     context.polls = 0;
     context.replies = {{S_FALSE, FALSE}, {S_OK, TRUE}};
     assert(completion.Wait() == S_OK);
-    assert(mockSleeps == 1); // synchronous capture explicitly waits for done
+    assert(mockSleeps == 1); // the benchmark measures completed work
     completion.Reset();
 
     assert(completion.Prepare(&device, &context) == S_OK);
     completion.Submit();
     context.polls = 0;
     context.replies = {{S_FALSE, FALSE}, {E_FAIL, FALSE}};
-    assert(completion.WaitForTeardown() == E_FAIL);
+    assert(completion.Wait() == E_FAIL);
     assert(mockSleeps == 2); // an error ends the wait, never reports success
     completion.Reset();
 
@@ -75,7 +75,8 @@ int main() {
     assert(completion.Prepare(&device, &context) == S_OK);
     completion.Submit();
     context.polls = 0;
-    context.replies.assign(300, {S_FALSE, FALSE});
-    assert(completion.WaitForTeardown() == HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    context.replies = {{S_FALSE, FALSE}};
+    assert(completion.Wait(0) == HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    assert(mockSleeps == 252);
     completion.Reset();
 }

@@ -2,7 +2,7 @@
 #include <memory>
 #include "CaptureBackend.h"
 
-// One synchronous capture and ownership handoff, independent of its source.
+// One action-time capture and ownership handoff, independent of its source.
 // Optional subclasses can decorate this operation without changing the action.
 class FrameCapture {
     CaptureBackend backend;

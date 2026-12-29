@@ -3,61 +3,24 @@
 #include "Common.h"
 #include <d3d11.h>
 #include <wrl/client.h>
-#include "CaptureCompletion.h"
 #include "CaptureBlit.h"
 
 class Dx11FrameCapture : public FrameCapture {
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> sourceTexture;
-    CaptureCompletion completion;
-    std::unique_ptr<cSurface> expiredOutput;
     CaptureBlit blit;
 protected:
     using Texture = Microsoft::WRL::ComPtr<ID3D11Texture2D>;
     explicit Dx11FrameCapture(CaptureBackend backend) : FrameCapture(backend) {}
     virtual HRESULT ReadSource(LPRDATA rdPtr, Texture& texture, D3D11_BOX& region) = 0;
 
-    // Borrowed source frames must outlive their submitted GPU work.
-    void Drain() {
-        if (completion.InFlight()) {
-            const HRESULT hr = completion.WaitForTeardown();
-            if (FAILED(hr)) Report(hr, "teardown GPU failure");
-        }
-        sourceTexture.Reset();
-        completion.Reset();
-    }
-
     HRESULT CaptureSurface(LPRDATA rdPtr, std::unique_ptr<cSurface>& output) override {
-        // A timed-out frame must never replace the current image later.
-        // Keep at most one pending pass, without waiting again on each action.
-        if (completion.InFlight()) {
-            const HRESULT previous = completion.Poll();
-            if (previous == S_FALSE) return E_PENDING;
-            expiredOutput.reset();
-            sourceTexture.Reset();
-            completion.Reset();
-            if (FAILED(previous)) return previous;
-        }
-        HRESULT hr = E_NOTIMPL;
         const auto display = WinGetSurface(rdPtr);
         if (!display) return E_PENDING;
-        if (display->GetDriver() == SD_D3D11) {
-            Texture texture;
-            D3D11_BOX region{};
-            hr = ReadSource(rdPtr, texture, region);
-            if (SUCCEEDED(hr)) hr = Normalize(rdPtr, texture.Get(), region, output);
-        }
-        if (completion.InFlight()) {
-            const HRESULT finished = completion.Wait();
-            if (finished == HRESULT_FROM_WIN32(ERROR_TIMEOUT)) {
-                expiredOutput = std::move(output);
-                return finished;
-            }
-            if (FAILED(finished)) hr = finished;
-        }
-        sourceTexture.Reset();
-        completion.Reset();
-        if (FAILED(hr)) output.reset();
-        return hr;
+        if (display->GetDriver() != SD_D3D11) return E_NOTIMPL;
+        Texture texture;
+        D3D11_BOX region{};
+        const HRESULT hr = ReadSource(rdPtr, texture, region);
+        if (FAILED(hr)) return hr;
+        return Normalize(rdPtr, texture.Get(), region, output);
     }
 
     HRESULT Normalize(LPRDATA rdPtr, ID3D11Texture2D* source, const D3D11_BOX& region,
@@ -92,21 +55,21 @@ protected:
             auto target = *static_cast<ID3D11RenderTargetView**>(info.m_ppD3D11RenderTargetView);
             if (!target) return E_POINTER;
             auto context = static_cast<ID3D11DeviceContext*>(info.m_pD3D11Context);
-            const HRESULT prepared = completion.Prepare(static_cast<ID3D11Device*>(info.m_pD3D11Device), context);
-            if (FAILED(prepared)) return prepared;
+            if (context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return E_INVALIDARG;
             const bool resample = rh->rhApp->m_pHdr2
                 && (rh->rhApp->m_pHdr2->dwOptions & AH2OPT_RESAMPLESTRETCH);
             rendered = blit.Draw(context, source, region, target, static_cast<UINT>(width), static_cast<UINT>(height), resample);
         }
+        if (FAILED(rendered)) return rendered;
+        // Copy and draw are ordered on Fusion's immediate context. Subsequent
+        // GPU consumers use the owned RTT directly. Bitmap reads synchronize
+        // at readback, so publishing a snapshot needs no CPU fence.
         output = std::move(candidate);
-        sourceTexture = source;
-        completion.Submit(); // Drain even a failed pass's intermediate GPU work.
-        return rendered;
+        return S_OK;
     }
 
 public:
     ~Dx11FrameCapture() override {
-        Drain();
         const bool initialized = blit.IsInitialized();
         blit.Reset();
         if (initialized) Report(S_OK, "native capture cache released (published snapshots have separate ownership)");

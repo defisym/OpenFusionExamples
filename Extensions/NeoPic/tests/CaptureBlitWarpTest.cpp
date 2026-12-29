@@ -1,6 +1,5 @@
 // Standalone Windows test: no Fusion runtime or capture permissions required.
 #include "../CaptureBlit.h"
-#include "../CaptureCompletion.h"
 #include <array>
 #include <stdexcept>
 #include <iostream>
@@ -45,12 +44,7 @@ static int Run(UINT flags) {
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
         const D3D11_BOX content{0, 0, 0, 4, 4, 1};
         CaptureBlit pass;
-        CaptureCompletion completed;
-        Check(completed.Prepare(device.Get(), context.Get()), "completion query");
         Check(pass.Draw(context.Get(), source.Get(), content, view.Get(), 2, 2, false), "normalize pass");
-        completed.Submit();
-        Check(completed.Wait(), "draw completion");
-        completed.Reset();
         D3D11_VIEWPORT restored{};
         UINT count = 1;
         context->RSGetViewports(&count, &restored);
@@ -67,13 +61,23 @@ static int Run(UINT flags) {
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         ComPtr<ID3D11Texture2D> staging;
         Check(device->CreateTexture2D(&desc, nullptr, staging.GetAddressOf()), "test readback texture");
-        Check(completed.Prepare(device.Get(), context.Get()), "readback query");
-        context->CopyResource(staging.Get(), target.Get());
-        completed.Submit();
-        Check(completed.Wait(), "readback completion");
-        completed.Reset();
+        // Consume the first snapshot in a second GPU pass, then overwrite
+        // the original before any CPU wait. Only Map synchronizes the read.
+        ComPtr<ID3D11Texture2D> effect;
+        ComPtr<ID3D11RenderTargetView> effectView;
+        D3D11_TEXTURE2D_DESC effectDesc{};
+        target->GetDesc(&effectDesc);
+        Check(device->CreateTexture2D(&effectDesc, nullptr, effect.GetAddressOf()), "effect output");
+        Check(device->CreateRenderTargetView(effect.Get(), nullptr, effectView.GetAddressOf()), "effect RTV");
+        const D3D11_BOX snapshot{0, 0, 0, 2, 2, 1};
+        Check(pass.Draw(context.Get(), target.Get(), snapshot, effectView.Get(), 2, 2, false), "immediate GPU consumer");
+        const FLOAT clear[4]{1, 0, 1, 1};
+        context->ClearRenderTargetView(view.Get(), clear);
+        context->CopyResource(staging.Get(), effect.Get());
+        effectView.Reset();
+        effect.Reset();
         D3D11_MAPPED_SUBRESOURCE map{};
-        Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map), "nonblocking test Map");
+        Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map), "readback Map");
         bool match = true;
         for (unsigned y = 0; y < 2; ++y) for (unsigned x = 0; x < 2; ++x) {
             const auto actual = static_cast<const unsigned char*>(map.pData) + y * map.RowPitch + x * 4;
@@ -85,23 +89,15 @@ static int Run(UINT flags) {
         match &= padding[0] == 0 && padding[1] == 0 && padding[2] == 0 && padding[3] == 255;
         context->Unmap(staging.Get(), 0);
         Require(match, "logical size/crop/orientation/channel order/opaque alpha pixel mismatch");
-        std::cout << "PASS: source padding, logical resize, RGBA-to-BGRA, opaque alpha, orientation, completion and state restore\n";
+        std::cout << "PASS: source padding, logical resize, RGBA-to-BGRA, opaque alpha, orientation, immediate GPU reuse, readback and state restore\n";
         // DC-style scaling: independent source/output sizes and aspect ratios.
         // Reuse the pass and target across size changes to catch stale dimensions.
         // 6x3 uses exact sample centers: source x={0,1,1,2,3,3}, y={0,2,3}.
         const unsigned outputSizes[][2]{{6,3}, {2,6}, {2,2}};
         for (const auto& size : outputSizes) {
-            Check(completed.Prepare(device.Get(), context.Get()), "resized draw query");
             Check(pass.Draw(context.Get(), source.Get(), content, view.Get(), size[0], size[1], false), "resized normalize pass");
-            completed.Submit();
-            Check(completed.Wait(), "resized draw completion");
-            completed.Reset();
-            Check(completed.Prepare(device.Get(), context.Get()), "resized readback query");
             context->CopyResource(staging.Get(), target.Get());
-            completed.Submit();
-            Check(completed.Wait(), "resized readback completion");
-            completed.Reset();
-            Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map), "resized nonblocking Map");
+            Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map), "resized readback Map");
             match = true;
             for (unsigned y = 0; y < size[1]; ++y) for (unsigned x = 0; x < size[0]; ++x) {
                 const unsigned sourceX = ((2 * x + 1) * 4) / (2 * size[0]);

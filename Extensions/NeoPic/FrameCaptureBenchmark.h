@@ -4,6 +4,7 @@
 #include "FrameCaptureDC.h"
 #include "FrameCaptureDX11.h"
 #include "CaptureBenchmark.h"
+#include "CaptureCompletion.h"
 #include <type_traits>
 
 struct CaptureBenchmarkOptions {
@@ -16,9 +17,11 @@ class FrameCaptureBenchmark : public Base {
     CaptureBenchmarkOptions options;
     bool running = false;
 
-    HRESULT WaitForUpload(LPRDATA rdPtr) {
-        if constexpr (std::is_base_of_v<DcFrameCapture, Base>) {
-            if (rdPtr->HWA && D3D11(rdPtr)) {
+    HRESULT WaitForSample(LPRDATA rdPtr) {
+        // Measure completed GPU work only in this optional benchmark.
+        constexpr bool gpu = std::is_base_of_v<Dx11FrameCapture, Base>;
+        if constexpr (gpu || std::is_base_of_v<DcFrameCapture, Base>) {
+            if (gpu || (rdPtr->HWA && D3D11(rdPtr))) {
                 const auto info = GetD3D11Info(rdPtr);
                 CaptureCompletion completed;
                 const HRESULT hr = completed.Prepare(static_cast<ID3D11Device*>(info.m_pD3D11Device),
@@ -95,7 +98,7 @@ public:
         HRESULT firstFailure = S_OK;
         auto capture = [&]() {
             HRESULT hr = Base::CaptureAndLoad(rdPtr, &output);
-            if (SUCCEEDED(hr)) hr = WaitForUpload(rdPtr);
+            if (SUCCEEDED(hr)) hr = WaitForSample(rdPtr);
             if (FAILED(hr) && firstFailure == S_OK) firstFailure = hr;
             return SUCCEEDED(hr);
         };

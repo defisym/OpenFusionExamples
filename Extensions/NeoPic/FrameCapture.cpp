@@ -25,7 +25,7 @@ HRESULT FrameCapture::CaptureAndLoad(LPRDATA rdPtr, SIZE* outputSize) {
     }
     if (outputSize) *outputSize = {surface->GetWidth(), surface->GetHeight()};
     LoadFromPointer(rdPtr, L"_TempCapture", surface.release(), LoadFromPointerFlags_TakeOwnership);
-    Report(S_OK, "ready (synchronous capture completion)");
+    Report(S_OK, "snapshot handed to Fusion");
     return S_OK;
 }
 

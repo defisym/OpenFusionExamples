@@ -44,12 +44,8 @@ static void Batch(ID3D11Device* device, ID3D11DeviceContext* context,
     Check(device->CreateRenderTargetView(output.Get(), nullptr, view.GetAddressOf()), "output view");
     CaptureBlit pass;
     for (unsigned i = 0; i < captures; ++i) {
-        CaptureCompletion completed;
-        Check(completed.Prepare(device, context), "query");
         const D3D11_BOX box{0, 0, 0, 16, 16, 1};
         Check(pass.Draw(context, source.Get(), box, view.Get(), 8 + i % 8, 8, false), "capture");
-        completed.Submit();
-        Check(completed.Wait(), "completion");
     }
     if (CaptureObjects(debug, queue).empty())
         throw std::runtime_error("debug names/report collection did not detect the live capture objects");
@@ -57,12 +53,8 @@ static void Batch(ID3D11Device* device, ID3D11DeviceContext* context,
         pass.Reset();
         pass.Reset(); // Idempotent teardown.
         if (pass.IsInitialized()) throw std::runtime_error("capture reset left its cache initialized");
-        CaptureCompletion completed;
-        Check(completed.Prepare(device, context), "post-reset query");
         const D3D11_BOX box{0, 0, 0, 16, 16, 1};
         Check(pass.Draw(context, source.Get(), box, view.Get(), 8, 8, false), "reinitialize after reset");
-        completed.Submit();
-        Check(completed.Wait(), "post-reset completion");
         pass.Reset();
     }
 }
@@ -89,7 +81,13 @@ int main() {
             Batch(device.Get(), context.Get(), debug.Get(), queue.Get(), count, reset);
             // Do not ClearState, even in this standalone test: leaked capture
             // bindings must remain observable instead of being hidden by cleanup.
-            context->Flush();
+            // The batch, its resources and its helper have already been
+            // destroyed. Wait only to inspect the debug-layer report.
+            CaptureCompletion completed;
+            Check(completed.Prepare(device.Get(), context.Get()), "debug query");
+            completed.Submit();
+            Check(completed.Wait(5000), "debug batch completion");
+            completed.Reset();
             const auto remaining = CaptureObjects(debug.Get(), queue.Get());
             if (!remaining.empty()) {
                 for (const auto& text : remaining) std::cerr << text << '\n';
