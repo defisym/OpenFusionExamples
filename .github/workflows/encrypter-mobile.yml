@@ -1,0 +1,149 @@
+name: Encrypter mobile
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.gitmodules'
+      - 'Extensions/_3rdLib/*'
+      - 'Extensions/_Script/SourceDependencies.*'
+      - '.github/workflows/encrypter-mobile.yml'
+      - '.github/workflows/native-artifacts.yml'
+      - 'Extensions/Encrypter/**'
+      - 'Extensions/_Script/Encrypter.*'
+      - 'Extensions/_Script/NativeArtifacts.*'
+      - 'Extensions/_Script/PackageExtension.py'
+      - 'Extensions/_Script/AndroidNative.py'
+      - 'Extensions/_Script/FiniNativeTools.py'
+      - 'Extensions/_Script/Encryption/**'
+      - 'Extensions/_DeLib/Encryption/**'
+      - 'Extensions/_DeLib/Encryption.*'
+      - 'Extensions/_DeLib/FileAccess.h'
+      - 'Extensions/_DeLib/UnicodeConversion.h'
+      - 'Extensions/_3rdLib/Encrypt-build/**'
+      - 'Extensions/Android_Gradle/**/Encrypter/**'
+      - 'Extensions/Android_Gradle/**/Encryption/**'
+      - 'Extensions/Android_Gradle/**/CRunEncrypter.java'
+      - 'Extensions/Android_Gradle/app/src/main/java/_DeLib/**'
+      - 'Extensions/Android_Gradle/tests/encrypter/**'
+      - 'Extensions/iOS/Encrypter/**'
+      - 'Extensions/iOS/Encryption/**'
+      - 'Extensions/iOS/Files/**'
+      - 'Extensions/iOS/Tools/**'
+      - 'Extensions/iOS/tests/runtime_fixture/**'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B Extensions/_Script/SourceDependencies.py Encrypter
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Exercise both actions through JNI
+        run: |
+          cmake -S Extensions/Android_Gradle/app/src/main/cpp/Encrypter -B work/host -DCMAKE_BUILD_TYPE=Release
+          cmake --build work/host --parallel
+          python3 Extensions/Android_Gradle/tests/encrypter/run.py work/host work/host/common
+          python3 Extensions/Android_Gradle/tests/object_helpers/run.py
+  lookup:
+    runs-on: ubuntu-24.04
+    outputs:
+      android: ${{ steps.cache.outputs.android }}
+      ios: ${{ steps.cache.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PYTHONPATH=Extensions/_Script python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import Encrypter as port
+          import NativeArtifacts as native
+          for platform, config in port.CONFIG.items():
+              component = config['component']
+              item = native.remote_artifact(native.artifact_name(component, native.fingerprint(component)))
+              print(platform + '=' + (str(item['workflow_run']['id']) if item else ''))
+          PY
+  android-runtime:
+    needs: lookup
+    if: needs.lookup.outputs.android == ''
+    uses: ./.github/workflows/native-artifacts.yml
+    with:
+      component: encryption-android
+      host: linux
+      revision: ${{ github.sha }}
+  apple-framework:
+    needs: lookup
+    if: needs.lookup.outputs.ios == ''
+    uses: ./.github/workflows/native-artifacts.yml
+    with:
+      component: encryption-ios
+      host: macos
+      revision: ${{ github.sha }}
+  packages:
+    needs: [lookup, android-runtime, apple-framework]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B Extensions/_Script/SourceDependencies.py Encrypter
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;28.2.13676358'
+      - name: Build and check four JNI clients and both Fusion packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_RUN: ${{ needs.lookup.outputs.android || github.run_id }}
+          IOS_RUN: ${{ needs.lookup.outputs.ios || github.run_id }}
+        run: |
+          unset ANDROID_NDK_HOME
+          PYTHONPATH=Extensions/_Script python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import Encrypter as port
+          import NativeArtifacts as native
+          def verified(platform):
+              name = port.CONFIG[platform]['component']
+              key = native.fingerprint(name)
+              root = Path('work/native') / native.artifact_name(name, key)
+              native.run('gh', 'run', 'download', os.environ[platform.upper()+'_RUN'],
+                         '--name', root.name, '--dir', str(root.resolve()))
+              native.verify(root, name, key)
+              return root.resolve()
+          config = port.CONFIG['android']
+          shared = port.android.android_runtime.runtime_files(verified('android')/'OFEEncryption.zip', config['abis'])
+          port.android.package(Path('work/mobile/Android'), shared, config)
+          port.ios.package(Path('work/mobile/iPhone'), verified('ios'), port.CONFIG['ios'])
+          PY
+          python3 Extensions/Android_Gradle/tests/encrypter/packages.py work/mobile/Android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Encrypter-Mobile
+          path: work/mobile/
+          if-no-files-found: error
+  apple-adapter:
+    needs: packages
+    if: ${{ !cancelled() && needs.packages.result == 'success' }}
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B Extensions/_Script/SourceDependencies.py Encrypter
+      - uses: actions/download-artifact@v4
+        with:
+          name: Encrypter-Mobile
+          path: work/mobile
+      - run: python3 Extensions/iOS/Encrypter/tests/compile_export.py work/mobile/iPhone/Encrypter.ext

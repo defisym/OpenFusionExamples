@@ -18,8 +18,10 @@ when several extensions use the same dependency.
 
 For development only, `--android-project` can also stage the shared files
 in an existing export. It checks for conflicts before writing, leaves matching
-files untouched and never changes Gradle templates. A regular Fini export
-requires no post-export Android installation step.
+files untouched and never changes Gradle templates. Fini, StringSplitter and
+Encrypter bundle the runtime for direct APK export. NeoStr and NeoPic ship
+a separate common ZIP. RunOnly checks existing installations before publishing
+and keeps all four ABI libraries and their STL consistent across clients.
 
 The C++ implementation remains in `_DeLib/Encryption`. Dependency preparation
 uses `Extensions/_Script/Encryption/prepare_openssl.py`; no cipher is rewritten.
