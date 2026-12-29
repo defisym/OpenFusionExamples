@@ -50,14 +50,9 @@ file(LOCK "${OFE_SDL_ROOT}/.ofe-build.lock" GUARD PROCESS TIMEOUT 1800)
 set(build_log "${OFE_SDL_ROOT}/.ofe-build.log")
 file(WRITE "${build_log}" "CMake ${CMAKE_VERSION}; generator: ${OFE_GENERATOR}\n")
 message(STATUS "Dependency build log: ${build_log}")
-# Different dependency projects can initialize submodules concurrently in VS.
-# Git's parent-repository config must only be updated by one initializer.
-function(init_submodules)
-    file(LOCK "${OFE_REPO_ROOT}/Extensions/_3rdLib/.ofe-submodules.lock" GUARD FUNCTION TIMEOUT 1800)
-    run("${OFE_GIT_EXECUTABLE}" -C "${OFE_REPO_ROOT}" submodule update --init --depth 1
-        Extensions/_3rdLib/SDL2 Extensions/_3rdLib/SDL-Mixer-X)
-endfunction()
-init_submodules()
+find_program(OFE_PYTHON_EXECUTABLE NAMES python python3 REQUIRED)
+run("${OFE_PYTHON_EXECUTABLE}" -B "${OFE_REPO_ROOT}/Extensions/_Script/SourceDependencies.py"
+    --git "${OFE_GIT_EXECUTABLE}" SDL)
 set(signature "${OFE_ARCH}|${OFE_GENERATOR}|${OFE_TOOLSET}|${OFE_TOOLCHAIN_FILE}|${OFE_GENERATOR_INSTANCE}")
 foreach(module IN ITEMS SDL2 SDL-Mixer-X)
     set(module_source "${OFE_REPO_ROOT}/Extensions/_3rdLib/${module}")
