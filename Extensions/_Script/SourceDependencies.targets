@@ -1,0 +1,9 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Condition="'$(Configuration)' == 'Run_Only Unicode'">
+    <DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
+  </PropertyGroup>
+  <Target Name="PreparePortSources" BeforeTargets="PrepareForBuild"
+          Condition="'$(Configuration)' == 'Run_Only Unicode' And '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="python -B &quot;$(MSBuildThisFileDirectory)SourceDependencies.py&quot; --windows &quot;$(MSBuildProjectName)&quot;" />
+  </Target>
+</Project>

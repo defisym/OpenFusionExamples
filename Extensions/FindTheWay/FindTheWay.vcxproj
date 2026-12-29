@@ -310,6 +310,7 @@ copy $(TargetPath) "C:\Steam\steamapps\common\Clickteam Fusion 2.5\Data\Runtime\
     <Image Include="EXTIMG.BMP" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Import Project="..\_Script\SourceDependencies.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
   <!-- Run even when the Windows linker has no work, after existing copy events. -->

@@ -46,6 +46,17 @@ published packages. A dependency-only CI build leaves the adapter untested.
 Keep private exporter files out of CI artifacts. Identify checks requiring a
 local Fusion export or device and report their results separately.
 
+# Shared source dependencies
+
+Register each port, shared source group and hosted component in
+`sourceDependencies` in `_Script/NativeArtifacts.json`. Import
+`_Script/SourceDependencies.targets` in the Windows project. Run
+`_Script/SourceDependencies.py` for the relevant target after each independent
+CI checkout that consumes its sources, including host tests and packaging.
+Use the same resolver for standalone builds. Follow the
+[build contract](../.agents/skills/fusion-extension-porting/references/build-contract.md)
+for gitlinks, native fingerprints, workflow paths and validation.
+
 # Required cross-platform RunOnly publishing workflow
 
 Every cross-platform extension must use its Windows RunOnly entry point to

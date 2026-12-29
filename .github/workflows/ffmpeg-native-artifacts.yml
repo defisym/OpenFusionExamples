@@ -26,6 +26,9 @@ on:
         type: string
   pull_request:
     paths:
+      - '.gitmodules'
+      - 'Extensions/_3rdLib/*'
+      - 'Extensions/_Script/SourceDependencies.*'
       - .github/workflows/ffmpeg-native-artifacts.yml
       - .github/workflows/native-artifacts.yml
       - Extensions/FFMpeg/Android/**

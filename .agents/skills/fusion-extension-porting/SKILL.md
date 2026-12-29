@@ -153,6 +153,13 @@ explicit lengths, exception translation and allocation/release in the owning
 module. Do not expose STL objects or compiler-specific class layouts. Inspect
 ODR, symbols, global state and configuration differences for shared headers too.
 
+## Source checkout
+
+Use the shared source dependency graph and resolver in the
+[build contract](references/build-contract.md) for every port. Register
+shared groups, Windows projects and native targets there. Exercise a clean
+checkout for each independent CI job and the Windows RunOnly entry point.
+
 ## Configuration-driven build and publishing
 
 Every port must extend the common workflow, not invent another per-plugin build

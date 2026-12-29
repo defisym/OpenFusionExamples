@@ -3,10 +3,13 @@ import argparse
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 HERE = Path(__file__).resolve().parent
 EXT = HERE.parents[1]
 SRC = EXT / "_DeLib/NeoPic"
+sys.path.insert(0, str(EXT / "_Script"))
+import SourceDependencies
 
 
 def run(*cmd):
@@ -15,8 +18,7 @@ def run(*cmd):
 
 def build(work, output):
     output.mkdir(parents=True, exist_ok=True)
-    if not (EXT / "_3rdLib/nlohmann/single_include/nlohmann/json.hpp").is_file():
-        run("git", "-C", EXT.parent, "submodule", "update", "--init", "--", "Extensions/_3rdLib/nlohmann")
+    SourceDependencies.prepare("neopic-ios")
     slices = {}
     for sdk, arch in [("iphoneos", "arm64"), ("iphonesimulator", "arm64"), ("iphonesimulator", "x86_64")]:
         folder = work / (sdk + "-" + arch)

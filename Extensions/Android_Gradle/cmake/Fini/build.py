@@ -76,8 +76,8 @@ if __name__ == '__main__':
                         openssl_license=None, abis=list(encryption_runtime.ABIS))
     args = parser.parse_args()
     os.environ.pop('ANDROID_NDK_HOME', None)
-    subprocess.run(['git', 'submodule', 'update', '--init', '--depth', '1',
-                    'Extensions/_3rdLib/simpleini', 'Extensions/_3rdLib/nlohmann'], cwd=REPO, check=True)
+    import SourceDependencies
+    SourceDependencies.prepare('fini-android')
     clients, common, notices = compile_native(args)
     for abi, folder in clients.items():
         (args.output/abi).mkdir()

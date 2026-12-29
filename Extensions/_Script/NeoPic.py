@@ -219,6 +219,9 @@ if __name__ == "__main__":
     parser.add_argument("--cache", type=Path, default=cache)
     parser.add_argument("--release", action="store_true", help="Resolve Apple components and build the full release")
     options = parser.parse_args()
+    if options.json_root == EXT / "_3rdLib":
+        import SourceDependencies
+        SourceDependencies.prepare("NeoPic")
     if options.release:
         release(options)
     else:
