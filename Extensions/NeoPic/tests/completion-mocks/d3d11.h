@@ -8,7 +8,7 @@ using BOOL = int;
 using UINT = unsigned;
 constexpr HRESULT S_OK = 0, S_FALSE = 1, E_UNEXPECTED = -1, E_POINTER = -2, E_INVALIDARG = -3, E_FAIL = -4;
 constexpr BOOL FALSE = 0, TRUE = 1;
-constexpr int ERROR_BUSY = 170;
+constexpr int ERROR_BUSY = 170, ERROR_TIMEOUT = 1460;
 #define HRESULT_FROM_WIN32(x) (-static_cast<HRESULT>(x))
 #define FAILED(x) ((x) < 0)
 constexpr int D3D11_QUERY_EVENT = 0;
@@ -22,6 +22,7 @@ struct MockRef {
 };
 struct ID3D11Query : MockRef {};
 inline int mockSleeps = 0;
+inline std::uint64_t GetTickCount64() { return mockSleeps; }
 inline void Sleep(int) { ++mockSleeps; }
 struct ID3D11Device : MockRef {
     ID3D11Query event;

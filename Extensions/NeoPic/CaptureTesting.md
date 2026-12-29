@@ -40,7 +40,11 @@ backend transfers an owned RTT directly. Both reach
 `LoadFromPointer(..., L"_TempCapture", ..., TakeOwnership)` without an additional
 clone. Save or Show may follow in the same event. On a capture failure the old
 image remains unchanged. Native queries submit with one Flush and wait for GPU
-completion before releasing the source texture. Completion has no time limit.
+completion before handing the image to Fusion. The handoff itself can convert
+the texture. An event query still pending after 250 ms fails the capture and
+keeps the previous picture. A later action polls that query once and skips
+capture if still pending. A late result is discarded. Teardown also bounds
+the query wait. No per-frame polling is required.
 
 Production builds exclude the optional benchmark subclass or statistics runner.
 

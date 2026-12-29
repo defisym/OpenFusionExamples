@@ -44,12 +44,16 @@ public:
         return E_UNEXPECTED;
     }
 
-    // Synchronous capture and teardown must not release the source texture
-    // until the submitted work finishes. Flush submits; this actually waits.
-    HRESULT Wait() const {
-        HRESULT hr;
-        while ((hr = Poll()) == S_FALSE) Sleep(1);
-        return hr;
+    // The first consumer can run inside LoadFromPointer. Only S_OK permits
+    // publication. Never let a stalled event query block Fusion indefinitely.
+    HRESULT Wait(UINT timeoutMs = 250) const {
+        const auto start = GetTickCount64();
+        for (;;) {
+            const HRESULT hr = Poll();
+            if (hr != S_FALSE) return hr;
+            if (GetTickCount64() - start >= timeoutMs) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+            Sleep(1);
+        }
     }
 
     HRESULT WaitForTeardown() const { return Wait(); }

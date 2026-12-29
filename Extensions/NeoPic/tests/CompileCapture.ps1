@@ -41,6 +41,11 @@ if ($RunGpuSmokeTest) {
             & $exe
             if ($LASTEXITCODE -ne 0) { throw "$test failed" }
         }
+        $exe = Join-Path $temp 'CaptureCompletionTest.exe'
+        & cl.exe '/nologo' '/std:c++20' '/EHsc' "/I$neo/tests/completion-mocks" "/Fe$exe" "/Fo$temp/" "$neo/tests/CaptureCompletionTest.cpp"
+        if ($LASTEXITCODE -ne 0) { throw 'Capture completion test compilation failed' }
+        & $exe
+        if ($LASTEXITCODE -ne 0) { throw 'Capture completion test failed' }
         foreach ($test in @('CaptureBenchmarkTest', 'EditDataUpgradeTest')) {
             $exe = Join-Path $temp "$test.exe"
             $obj = Join-Path $temp "$test.obj"

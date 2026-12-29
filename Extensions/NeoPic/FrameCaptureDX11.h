@@ -9,6 +9,7 @@
 class Dx11FrameCapture : public FrameCapture {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> sourceTexture;
     CaptureCompletion completion;
+    std::unique_ptr<cSurface> expiredOutput;
     CaptureBlit blit;
 protected:
     using Texture = Microsoft::WRL::ComPtr<ID3D11Texture2D>;
@@ -26,6 +27,16 @@ protected:
     }
 
     HRESULT CaptureSurface(LPRDATA rdPtr, std::unique_ptr<cSurface>& output) override {
+        // A timed-out frame must never replace the current image later.
+        // Keep at most one pending pass, without waiting again on each action.
+        if (completion.InFlight()) {
+            const HRESULT previous = completion.Poll();
+            if (previous == S_FALSE) return E_PENDING;
+            expiredOutput.reset();
+            sourceTexture.Reset();
+            completion.Reset();
+            if (FAILED(previous)) return previous;
+        }
         HRESULT hr = E_NOTIMPL;
         const auto display = WinGetSurface(rdPtr);
         if (!display) return E_PENDING;
@@ -37,6 +48,10 @@ protected:
         }
         if (completion.InFlight()) {
             const HRESULT finished = completion.Wait();
+            if (finished == HRESULT_FROM_WIN32(ERROR_TIMEOUT)) {
+                expiredOutput = std::move(output);
+                return finished;
+            }
             if (FAILED(finished)) hr = finished;
         }
         sourceTexture.Reset();

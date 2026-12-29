@@ -60,4 +60,22 @@ int main() {
     assert(completion.WaitForTeardown() == E_FAIL);
     assert(mockSleeps == 2); // an error ends the wait, never reports success
     completion.Reset();
+
+    assert(completion.Prepare(&device, &context) == S_OK);
+    completion.Submit();
+    context.polls = 0;
+    context.replies.assign(300, {S_FALSE, FALSE});
+    assert(completion.Wait() == HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    assert(mockSleeps == 252 && completion.InFlight());
+    assert(completion.Poll() == S_FALSE);
+    context.replies.clear();
+    assert(completion.Poll() == S_OK);
+    completion.Reset();
+
+    assert(completion.Prepare(&device, &context) == S_OK);
+    completion.Submit();
+    context.polls = 0;
+    context.replies.assign(300, {S_FALSE, FALSE});
+    assert(completion.WaitForTeardown() == HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    completion.Reset();
 }
