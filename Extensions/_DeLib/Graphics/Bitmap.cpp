@@ -73,6 +73,19 @@ using I2 = int __attribute__((vector_size(8)));
 using U4 = unsigned __attribute__((vector_size(16)));
 using B4 = Byte __attribute__((vector_size(4)));
 
+// Four unaligned BGRX pixels. The unused byte may contain arbitrary DC data.
+U4 LoadBgrx(const Byte* p) {
+    U4 pixels;
+    std::memcpy(&pixels,p,sizeof pixels);
+    return pixels & 0x00ffffffu;
+}
+
+U4 LoadAlpha(const Byte* p) {
+    B4 alpha;
+    std::memcpy(&alpha,p,sizeof alpha);
+    return __builtin_convertvector(alpha,U4);
+}
+
 I2 ClampIndex(D2 q, int size) {
     D2 limit{double(size-1),double(size-1)};
     q = q > D2{} ? q : D2{};
@@ -148,15 +161,13 @@ bool KeyBitmap(Bitmap b, int colorRef, int replacement, bool premultiplied) noex
         auto* a = b.alpha+y*b.alphaPitch;
         int x = 0;
 #if OFE_RASTER_SIMD
-        for (; x+4 <= b.width; x+=4, p+=4*b.bytes) {
-            B4 bytes;
-            std::memcpy(&bytes,a+x,4);
-            U4 rgb{Key(p,bytes[0],table),Key(p+b.bytes,bytes[1],table),
-                   Key(p+2*b.bytes,bytes[2],table),Key(p+3*b.bytes,bytes[3],table)};
-            auto keep = __builtin_convertvector(rgb != match,U4);
-            auto alpha = replacement == -1 ? __builtin_convertvector(bytes,U4) : U4{}+unsigned(replacement);
-            bytes = __builtin_convertvector(alpha & keep,B4);
-            std::memcpy(a+x,&bytes,4);
+        if (b.bytes == 4 && !premultiplied) {
+            for (; x+4 <= b.width; x+=4, p+=16) {
+                auto keep = __builtin_convertvector(LoadBgrx(p) != match,U4);
+                auto alpha = replacement == -1 ? LoadAlpha(a+x) : U4{}+unsigned(replacement);
+                auto bytes = __builtin_convertvector(alpha & keep,B4);
+                std::memcpy(a+x,&bytes,sizeof bytes);
+            }
         }
 #endif
         for (; x < b.width; ++x, p+=b.bytes) {
@@ -194,7 +205,17 @@ bool BlurBitmap(Bitmap b, int radius, int workers, unsigned* scratch, std::size_
                 auto* row = scratch+(b.height+worker)*b.width;
                 const auto* src = b.color+y*b.pitch;
                 const auto* alpha = b.alpha ? b.alpha+y*b.alphaPitch : nullptr;
-                for (int x = 0; x < b.width; ++x) {
+                int x = 0;
+#if OFE_RASTER_SIMD
+                if (b.bytes == 4) {
+                    for (; x+4 <= b.width; x+=4) {
+                        auto a = alpha ? LoadAlpha(alpha+x) : U4{}+255u;
+                        auto pixels = LoadBgrx(src+4*x) | (a<<24);
+                        std::memcpy(row+x,&pixels,sizeof pixels);
+                    }
+                }
+#endif
+                for (; x < b.width; ++x) {
                     unsigned a = alpha ? alpha[x] : 255u;
                     row[x] = Bgr(src+x*b.bytes) | (a<<24);
                 }

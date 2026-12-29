@@ -23,9 +23,10 @@ static void Check(int w, int h, int bytes) {
     Image src(w,h,bytes);
     for (int y=0; y<h; ++y) for (int x=0; x<w; ++x) {
         src.opacity(x,y) = Byte(x+y*31);
+        if (bytes==4) src.pixel(x,y)[3] = Byte(7*x+y*13+1);
         for (int c=0; c<3; ++c) src.pixel(x,y)[c] = Byte(x*19+y*67+c*29);
     }
-    Image dst(w,h,3), reference = dst;
+    Image dst(w,h,bytes), reference = dst;
     const double m[3][3] = {{1.25,0.2,-1.0},{0.042,1.1,3.25},{0.00071,-0.0001,1}};
     assert(ProjectBitmap(src.view(),dst.view(),m,-3,1));
     for (int y=0; y<h; ++y) for (int x=0; x<w; ++x) {
@@ -120,5 +121,13 @@ int main() {
     for (int bytes : {3,4}) for (int w : {1,2,3,4,7,65,128,257})
         Check(w,17,bytes);
     Check(513,259,3);
+    Check(513,259,4);
+    Image opaque(17,9,4);
+    for (int y=0; y<opaque.h; ++y) for (int x=0; x<opaque.w; ++x)
+        opaque.pixel(x,y)[3] = Byte(x+17*y);
+    auto before = opaque;
+    auto noAlpha = opaque.view();
+    noAlpha.alpha = nullptr;
+    assert(BlurBitmap(noAlpha,15,1) && opaque==before);
     std::puts("PASS projection, key, blur, separate alpha, pitches, tails and row bands");
 }
