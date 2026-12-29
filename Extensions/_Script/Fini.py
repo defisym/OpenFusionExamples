@@ -23,7 +23,7 @@ def source_files():
         '_DeLib/FileSystem.h','_3rdLib/Base64.h','_3rdLib/simpleini/SimpleIni.h','_3rdLib/nlohmann/single_include/nlohmann/json.hpp',
         '_DeLib/PathUtilities.h','_DeLib/GeneralMacros.h','_DeLib/StringTraits.h','_DeLib/StrNum.h','_DeLib/StringUtilities.h','_DeLib/ArithmeticTraits.h','_DeLib/UnicodeConversion.h','_DeLib/Encryption/Core.h','_DeLib/Encryption/KeyGen.h','_DeLib/Encryption/CAPI.h','_DeLib/Encryption/CAPI.cpp',
         'Android_Gradle/cmake/Fini/CMakeLists.txt','Android_Gradle/app/src/main/cpp/Fini/FiniJNI.cpp',
-        'iOS/Fini/Runtime/CRunFini.h','iOS/Fini/Runtime/CRunFini.mm','_Script/Fini.py','_Script/FiniRelease.py','_Script/AndroidNative.py','_Script/PackageExtension.py','_Script/NativeArtifacts.py','_Script/NativeArtifacts.json','_Script/Fini.bat','_Script/FiniNativeTools.py','_Script/FiniIOS.py','iOS/Tools/make_ext.py','iOS/Tools/xcode_project.py']
+        'iOS/Fini/Runtime/CRunFini.h','iOS/Fini/Runtime/CRunFini.mm','_Script/Fini.py','_Script/FiniRelease.py','_Script/AndroidNative.py','_Script/PackageExtension.py','_Script/NativeArtifacts.py','_Script/NativeArtifacts.json','_Script/SourceDependencies.py','_Script/SourceDependencies.targets','_Script/Fini.bat','_Script/FiniNativeTools.py','_Script/FiniIOS.py','iOS/Tools/make_ext.py','iOS/Tools/xcode_project.py']
     tests = [p for p in (EXT/"Fini/tests").glob("*") if p.suffix in (".cpp", ".h", ".py")]
     return tests+[EXT/p for p in changed]+[JAVA/p for p in OWNED_JAVA]+[p for p in (EXT/'Android_Gradle/tests/fini').glob('*') if p.is_file() and p.suffix in ('.py','.cpp','.java')]+[p for p in (EXT/'iOS/Fini').rglob('*') if p.is_file() and 'xcuserdata' not in p.parts and '__pycache__' not in p.parts and p.name not in ('Local.xcconfig','.gitignore') and not any(name in p.parts for name in ('Prebuilt','Runtime','Dependencies','SDK')) and p.suffix in ('.py','.md','.xcconfig','.pbxproj','.xcscheme','.xcworkspacedata')]
 
@@ -147,6 +147,9 @@ def main():
     p.add_argument('--prepare-only',action='store_true',help='Discover/prepare SDK, NDK, CMake and Ninja without compiling or packaging')
     p.add_argument('--no-install-tools',action='store_true',help='Only use installed Android tools')
     p.add_argument('--build',type=Path,default=REPO/'work/fini-android');a=p.parse_args()
+    if not a.prepare_only:
+        import SourceDependencies
+        SourceDependencies.prepare('Fini')
     if a.source_bundle:
         package(a.source_bundle,{});print('Source review bundle:',a.source_bundle);return
     fusion=a.fusion or Path(os.environ.get('FusionRoot',r'C:\Steam\steamapps\common\Clickteam Fusion 2.5'))

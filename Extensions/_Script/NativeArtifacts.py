@@ -14,9 +14,11 @@ import time
 import uuid
 import urllib.request
 
+import SourceDependencies as sources
+
 SCRIPT = Path(__file__).resolve()
 ROOT = SCRIPT.parents[2]
-CONFIG = json.loads(SCRIPT.with_suffix(".json").read_text(encoding="utf-8"))
+CONFIG = sources.CONFIG
 MANIFEST = "artifact-manifest.json"
 
 
@@ -74,14 +76,22 @@ def native_producer_source(source: bytes) -> bytes:
 
 def fingerprint(component: str, legacy_resolver: bytes | None = None) -> str:
     recipe = CONFIG["components"][component]
-    records = run("git", "ls-files", "--stage", "-z", "--", *recipe["inputs"]).split("\0")
+    modules = sources.modules([component], CONFIG)
+    inputs = [*recipe["inputs"], *modules]
+    records = run("git", "ls-files", "--stage", "-z", "--", *inputs).split("\0")
     files = {}
     for record in filter(None, records):
         index, name = record.split("\t", 1)
         mode, revision, stage = index.split()
         if stage != "0":
             raise ValueError(f"Unmerged source input: {name}")
-        files[name] = revision.encode() if mode == "160000" else None
+        if mode != "160000" or name in modules:
+            files[name] = revision.encode() if mode == "160000" else None
+    for path in modules:
+        if files.get(path) is None:
+            raise ValueError(f"Missing source gitlink for {component}: {path}")
+    if modules:
+        files["Extensions/_Script/SourceDependencies.py"] = None
     files[".github/workflows/" + CONFIG["workflow"]] = None
     files[".github/workflows/" + workflow_for(component)] = None
     resolver = SCRIPT.relative_to(ROOT).as_posix()
@@ -90,7 +100,8 @@ def fingerprint(component: str, legacy_resolver: bytes | None = None) -> str:
         files[resolver] = None
         identity = recipe
     else:
-        identity = {name: recipe[name] for name in ("inputs", "command", "required", "host")}
+        identity = {name: recipe[name] for name in ("command", "required", "host")}
+        identity["inputs"] = inputs
     digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode())
     if legacy_resolver is None:
         digest.update(b"\0native-producer-v2\0")
@@ -136,6 +147,7 @@ def build(component: str, output: Path, expected: str, host: str) -> None:
     key = fingerprint(component)
     if key != expected:
         raise ValueError("CI checkout does not match the requested source fingerprint")
+    sources.prepare(component, config=CONFIG)
     output.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="ofe-native-build-") as temporary:
         values = dict(python=sys.executable, work=temporary, output=str(output.resolve()))
@@ -168,8 +180,11 @@ def published_revision(component: str, ref: str) -> tuple[str, str] | None:
     recipe = CONFIG["components"][component]
     resolver = SCRIPT.relative_to(ROOT).as_posix()
     config = SCRIPT.with_suffix(".json").relative_to(ROOT).as_posix()
-    paths = list(dict.fromkeys([*recipe["inputs"], ".github/workflows/" + CONFIG["workflow"],
+    modules = sources.modules([component], CONFIG)
+    paths = list(dict.fromkeys([*recipe["inputs"], *modules, ".github/workflows/" + CONFIG["workflow"],
                                 ".github/workflows/" + workflow_for(component)]))
+    if modules:
+        paths.append("Extensions/_Script/SourceDependencies.py")
     # On some components the broad source paths also cover the resolver.
     if run("git", "diff", "--name-only", revision, "--", *paths, f":(exclude){resolver}", f":(exclude){config}"):
         return None
@@ -182,8 +197,10 @@ def published_revision(component: str, ref: str) -> tuple[str, str] | None:
             ["git", "show", f"{revision}:{resolver}"], cwd=ROOT)
     except subprocess.CalledProcessError:
         return None
-    if (published.get("workflow") != CONFIG["workflow"]
-            or published.get("components", {}).get(component) != recipe):
+    if ("sourceDependencies" not in published
+            or published.get("workflow") != CONFIG["workflow"]
+            or published.get("components", {}).get(component) != recipe
+            or sources.modules([component], published) != modules):
         return None
 
     if native_producer_source(remote_source) != native_producer_source(SCRIPT.read_bytes()):

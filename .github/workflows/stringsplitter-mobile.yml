@@ -3,6 +3,9 @@ on:
   workflow_dispatch:
   pull_request:
     paths: &inputs
+      - '.gitmodules'
+      - 'Extensions/_3rdLib/*'
+      - 'Extensions/_Script/SourceDependencies.*'
       - '.github/workflows/stringsplitter-mobile.yml'
       - '.github/workflows/native-artifacts.yml'
       - 'Extensions/StringSplitter/**'
@@ -36,6 +39,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -B Extensions/_Script/SourceDependencies.py StringSplitter
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -66,6 +70,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -B Extensions/_Script/SourceDependencies.py StringSplitter
       - uses: android-actions/setup-android@v3
         with:
           packages: 'ndk;28.2.13676358 cmake;3.22.1'
@@ -93,6 +98,7 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - run: python3 -B Extensions/_Script/SourceDependencies.py StringSplitter
       - uses: actions/download-artifact@v4
         with:
           name: StringSplitter-iOS
