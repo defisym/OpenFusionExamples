@@ -21,6 +21,10 @@ inline void ProcessBitmap(LPSURFACE pSf, const std::function<void(const LPSURFAC
 // Surface macro
 // ------------------------
 
+// Owned DIBs use BGRX with a separate Fusion alpha plane. Borrowed
+// surfaces retain their native pitch and depth.
+inline constexpr int FusionBitmapDepth = 32;
+
 constexpr auto Dir_X = false;
 constexpr auto Dir_Y = true;
 
@@ -178,7 +182,7 @@ inline void CreateSurface(LPSURFACE pSf, int depth, int width, int height) {
 
 // failed to load, display blank
 inline LPSURFACE CreateBlankSurface() {
-	auto pSf = CreateSurface(24, 4, 4);
+	auto pSf = CreateSurface(FusionBitmapDepth, 4, 4);
 	pSf->CreateAlpha();
 
 	return pSf;
@@ -186,7 +190,7 @@ inline LPSURFACE CreateBlankSurface() {
 
 // failed to load, display blank
 inline void CreateBlankSurface(LPSURFACE Src) {
-	CreateSurface(Src, 24, 4, 4);
+	CreateSurface(Src, FusionBitmapDepth, 4, 4);
 	Src->CreateAlpha();
 }
 
@@ -202,7 +206,7 @@ inline LPSURFACE CreateCloneSurface(LPRDATA rdPtr, LPSURFACE pSrc) {
 	// clone doesn't handle hwa alpha & rtt flip properly
 	// so do it by hand
 	if (IsHWA(pSrc) && pSrc->HasAlpha()) {
-		auto pSf = CreateSurface(pSrc->GetDepth(), pSrc->GetWidth(), pSrc->GetHeight());
+		auto pSf = CreateSurface(FusionBitmapDepth, pSrc->GetWidth(), pSrc->GetHeight());
 		pSf->CreateAlpha();
 		pSrc->Blit(*pSf);
 		ConvertToHWATexture(rdPtr, pSf);
@@ -304,7 +308,7 @@ inline bool IsTransparent(LPSURFACE pSf) {
 		result = pSf->IsTransparent();
 	}
 	else {
-		auto pTempMemSf = CreateSurface(pSf->GetDepth()
+		auto pTempMemSf = CreateSurface(FusionBitmapDepth
 			, pSf->GetWidth(), pSf->GetHeight());
 
 		pSf->Blit(*pTempMemSf);
@@ -401,7 +405,7 @@ inline void ConvertToHWATexture_NRef(LPRDATA rdPtr, const LPSURFACE pOldSf,
 inline LPSURFACE ConvertBitmap(LPSURFACE pOldSf) {
     if (!IsHWA(pOldSf)) { return pOldSf; }
 
-	LPSURFACE pMemSf = CreateSurface(pOldSf->GetDepth(), pOldSf->GetWidth(), pOldSf->GetHeight());
+	LPSURFACE pMemSf = CreateSurface(FusionBitmapDepth, pOldSf->GetWidth(), pOldSf->GetHeight());
 
     if (pOldSf->HasAlpha()) { pMemSf->CreateAlpha(); }
 	pOldSf->Blit(*pMemSf);
@@ -425,7 +429,7 @@ inline void ConvertToBitmap_NRef(LPRDATA rdPtr, const LPSURFACE pOldSf) {
     if (!IsHWA(pOldSf)) { return; }
 
 	auto pBitmap = ConvertBitmap(rdPtr, pOldSf);
-	CreateSurface(pOldSf, pOldSf->GetDepth(), pOldSf->GetWidth(), pOldSf->GetHeight());
+	CreateSurface(pOldSf, FusionBitmapDepth, pOldSf->GetWidth(), pOldSf->GetHeight());
 
 	pBitmap->Blit(*pOldSf);
 

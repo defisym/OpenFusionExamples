@@ -5,6 +5,8 @@
 #include "ImgFlt.h"
 #include "CfcFile.h"
 #include <map>
+#include <climits>
+#include <cstdlib>
 
 inline void _SavetoClipBoard(LPSURFACE Src, bool release = false, HWND Handle = NULL);
 inline void __SavetoClipBoard(LPSURFACE Src, HWND Handle = NULL, bool release = false);
@@ -162,29 +164,22 @@ inline void _LoadFromClipBoard(LPSURFACE Src, int width, int height, bool NoStre
 		HANDLE handle = GetClipboardData(CF_DIB);
 		BITMAPINFO* bmp = (BITMAPINFO*)GlobalLock(handle);
 
-		if (bmp == NULL) {
-			return;
+		if (bmp) {
+			// Src is borrowed (it may even be NeoSurface::this). Recreate
+			// its implementation in place so the caller keeps a valid pointer.
+			const int w = bmp->bmiHeader.biWidth;
+			const int h = bmp->bmiHeader.biHeight;
+			if (w > 0 && h != 0 && h != LONG_MIN) {
+				cSurface temp;
+				auto* image = NoStretch ? Src : &temp;
+				CreateSurface(image, FusionBitmapDepth, w, std::abs(h));
+				if (image->LoadImage(bmp, GetDIBBitmap(bmp)) && !NoStretch) {
+					CreateSurface(Src, FusionBitmapDepth, width, height);
+					Stretch(image, Src, HighQuality);
+				}
+			}
+			GlobalUnlock(handle);
 		}
-
-		if (NoStretch) {
-			delete Src;
-			Src = CreateSurface(24, bmp->bmiHeader.biWidth, bmp->bmiHeader.biHeight);
-			Src->LoadImage(bmp, GetDIBBitmap(bmp));
-		}
-		else {
-			LPSURFACE img;
-			img = CreateSurface(24, bmp->bmiHeader.biWidth, bmp->bmiHeader.biHeight);
-			img->LoadImage(bmp, GetDIBBitmap(bmp));
-
-			delete Src;
-			Src = CreateSurface(24, width, height);
-
-			Stretch(img, Src, HighQuality);
-
-			delete img;
-		}
-
-		GlobalUnlock(handle);
 		CloseClipboard();
 	}
 }
@@ -210,21 +205,24 @@ inline bool _LoadCore(LPRDATA rdPtr, LPSURFACE& Src,
 	bool ret = true;
 
 	if (NoStretch) {
+		if (!Src->IsValid() || Src->GetDepth() != FusionBitmapDepth)
+			CreateSurface(Src, FusionBitmapDepth, 4, 4);
 		if (!load(pImgMgr, Src)) {
 			CreateBlankSurface(Src);
 			ret = false;
 		}
 	}
 	else {
-		LPSURFACE pImg = new cSurface;
+		LPSURFACE pImg = CreateSurface(FusionBitmapDepth, 4, 4);
 
 		if (load(pImgMgr, pImg)) {
 #ifdef _NO_REF
-			CreateSurface(Src, pImg->GetDepth(), width, height);
+			CreateSurface(Src, FusionBitmapDepth, width, height);
 #else
 			delete Src;
-			Src = CreateSurface(pImg->GetDepth(), width, height);
+			Src = CreateSurface(FusionBitmapDepth, width, height);
 #endif // _NO_REF
+			if (pImg->HasAlpha()) Src->CreateAlpha();
 			Stretch(pImg, Src, HighQuality);
 		}
 		else {
@@ -244,7 +242,7 @@ inline bool _LoadFromFile(const LPSURFACE Src, LPCTSTR FilePath,
     return _LoadCore(rdPtr, Src,
         width, height, NoStretch, HighQuality,
         [FilePath] (CImageFilterMgr* pImgMgr, const LPSURFACE pSf) {
-            return ImportImage(pImgMgr, FilePath, pSf, 0, 0);
+            return ImportImage(pImgMgr, FilePath, pSf, nullptr, IMPORT_IMAGE_USESURFACEDEPTH);
         });
 }
 
@@ -256,7 +254,7 @@ inline bool _LoadFromMemFile(const LPSURFACE Src, LPBYTE pData, DWORD dataSz,
     return _LoadCore(rdPtr, Src,
         width, height, NoStretch, HighQuality,
         [&MemFile] (CImageFilterMgr* pImgMgr, const LPSURFACE pSf) {
-            return ImportImageFromInputFile(pImgMgr, &MemFile, pSf, 0, 0);
+            return ImportImageFromInputFile(pImgMgr, &MemFile, pSf, nullptr, IMPORT_IMAGE_USESURFACEDEPTH);
         });
 }
 #else
@@ -265,7 +263,7 @@ inline bool _LoadFromFile(LPSURFACE& Src, LPCTSTR FilePath,
     return _LoadCore(rdPtr, Src,
         width, height, NoStretch, HighQuality,
         [FilePath] (CImageFilterMgr* pImgMgr, LPSURFACE& pSf) {
-            return ImportImage(pImgMgr, FilePath, pSf, 0, 0);
+            return ImportImage(pImgMgr, FilePath, pSf, nullptr, IMPORT_IMAGE_USESURFACEDEPTH);
         });
 }
 
@@ -277,7 +275,7 @@ inline bool _LoadFromMemFile(LPSURFACE& Src, LPBYTE pData, DWORD dataSz,
     return _LoadCore(rdPtr, Src,
         width, height, NoStretch, HighQuality,
         [&MemFile] (CImageFilterMgr* pImgMgr, LPSURFACE& pSf) {
-            return ImportImageFromInputFile(pImgMgr, &MemFile, pSf, 0, 0);
+            return ImportImageFromInputFile(pImgMgr, &MemFile, pSf, nullptr, IMPORT_IMAGE_USESURFACEDEPTH);
         });
 }
 #endif // _NO_REF

@@ -67,7 +67,7 @@ inline LPSURFACE PerspectiveTransformation(const LPSURFACE pSrc, const double ma
 	const auto newWidth = static_cast<int>(maxX - minX);
 	const auto newHeight = static_cast<int>(maxY - minY);
 
-	const auto pBitmap = CreateSurface(pSrc->GetDepth(), newWidth, newHeight);
+	const auto pBitmap = CreateSurface(FusionBitmapDepth, newWidth, newHeight);
 	pBitmap->CreateAlpha();
 
 	double rm[3][3] = { 0.0 };
