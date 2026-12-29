@@ -1,7 +1,12 @@
 name: NeoPic capture Windows checks
 on:
+  workflow_dispatch:
   pull_request:
     paths:
+      - '.gitmodules'
+      - 'Extensions/_3rdLib/*'
+      - 'Extensions/_Script/SourceDependencies.*'
+      - 'Extensions/_Script/NativeArtifacts.*'
       - 'Extensions/NeoPic/**'
       - 'Extensions/_DeLib/**'
       - 'Extensions/_3rdLib/D3DUtilities/**'
@@ -15,6 +20,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - run: python -B Extensions/_Script/SourceDependencies.py NeoPic
       - name: Check WGC, GPU pixels/lifetime, inheritance and edit-data migration
         shell: pwsh
         run: |
