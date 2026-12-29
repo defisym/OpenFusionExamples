@@ -22,6 +22,11 @@ The renderer is read from the window Surface metadata, or its
 app Surface prototype if the window Surface is not created yet. No pixels are
 copied from the current layer canvas to decide compatibility.
 
+The DC backend uses a 32-bit BGRX DIB with a separate opaque Fusion alpha
+plane. Check the published snapshot has depth 32 and alpha 255 after a
+resize and a second capture. The fourth DIB byte is not the opacity.
+The DX11 backend keeps its native 32-bit render target and writes opaque alpha.
+
 ## Structure and ownership
 
 `FrameCapture` owns the common capture-and-publish transaction. `DcFrameCapture` and

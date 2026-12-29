@@ -25,7 +25,8 @@ protected:
         if (!windowDC) return LastWin32Error();
         if (!bitmap || bitmap->GetWidth() != output.cx || bitmap->GetHeight() != output.cy || !bitmapDC) {
             ReleaseBitmap();
-            bitmap.reset(CreateSurface(24, output.cx, output.cy));
+            // GDI writes BGRX. Fusion keeps opaque alpha in its own plane.
+            bitmap.reset(CreateSurface(32, output.cx, output.cy));
             if (!bitmap || !bitmap->IsValid()) return E_FAIL;
             _AddAlpha(bitmap.get());
             bitmapDC = bitmap->GetDC();
