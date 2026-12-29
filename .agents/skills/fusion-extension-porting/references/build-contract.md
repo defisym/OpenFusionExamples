@@ -35,6 +35,43 @@ of the same Encryption variant share one build and one deployment decision.
 A failure stops dependent builds and final publishing; never substitute an old
 library, silently skip an enabled platform, or regenerate hashes to bless it.
 
+## Git source dependencies for all platforms
+
+Declare Git submodule requirements once in `sourceDependencies` in
+`Extensions/_Script/NativeArtifacts.json`. Keys are case-sensitive Windows project
+stems, hosted component IDs or reusable source groups. Values are arrays of
+other keys or repository-relative gitlink paths starting with `Extensions/`.
+Use an empty array for a component with no source dependencies. Keep versions
+in the Git index and URLs in `.gitmodules`. Keep SDK downloads, binary hashes
+and platform build recipes in their existing owners.
+
+For example, a port using JSON can depend on `Json`. A hosted producer that
+compiles the same code references that port or the narrower shared group.
+Add a `<Project>.windows` group only for Windows-specific prerequisites.
+Run these commands from the checkout root to exercise both selections.
+
+```sh
+python -B Extensions/_Script/SourceDependencies.py Fini NeoPic
+python -B Extensions/_Script/SourceDependencies.py --windows SDL_Mixer
+```
+
+- Import `..\_Script\SourceDependencies.targets` after Microsoft.Cpp.targets.
+  RunOnly prepares the graph before compilation and includes Windows groups.
+  Debug, Release and design-time builds skip this target. Windows SDL and
+  SoundTouch SDK preparation also uses Python 3 and Git via the shared resolver.
+- Invoke the resolver in every independent CI checkout before compiling,
+  testing, reading licenses or packaging. Pass every port exercised by that
+  job. A checkout in a sibling job cannot provide these files. Cover the
+  resolver, configuration, gitlinks and `.gitmodules` in workflow triggers.
+- NativeArtifacts expands the component graph into input paths and hashes
+  pinned gitlink revisions without downloading source during cache lookup.
+  The producer prepares its own checkout. Use the same resolver in direct
+  build entry points. Keep private exporter inputs out of the graph.
+- Run `python -m unittest discover -s Extensions/_Script/tests -v`. Verify
+  clean and offline repeat builds, concurrent consumers, changed pins, and
+  rejected missing, dirty or cyclic inputs. Verify the real MSBuild target
+  and the affected CI jobs separately. Never overwrite local source edits.
+
 ## iOS intermediate project and batch script
 
 Provide a reusable **batch build script** under `Extensions/iOS` together with
