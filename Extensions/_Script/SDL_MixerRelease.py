@@ -46,7 +46,7 @@ def ios(mixer, crypto, output):
     adapter = ROOT/'iOS/SDL_Mixer/Fusion'
     payload = framework(mixer,'OFEMixer','OFEMixer.h')
     payload.update(framework(crypto,'OFEEncryption','CAPI.h'))
-    for p in [adapter/'CRunSDL_Mixer.h', adapter/'CRunSDL_Mixer.mm', ROOT/'iOS/Files/FusionFiles.h']:
+    for p in [adapter/'CRunSDL_Mixer.h', adapter/'CRunSDL_Mixer.mm', ROOT/'iOS/Files/FusionFiles.h', ROOT/'_DeLib/FileSystem.h']:
         payload['Classes/Extensions/'+p.name] = p.read_bytes()
     payload['Classes/Extensions/CRunSDL_Mixer.m'] = b'#import "CRunSDL_Mixer.h"\n'
     notices = mixer/'Licenses'

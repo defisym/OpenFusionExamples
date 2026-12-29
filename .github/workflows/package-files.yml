@@ -1,0 +1,60 @@
+name: Plugin file access
+on:
+  pull_request:
+    paths: &inputs
+      - '.gitmodules'
+      - 'Extensions/_3rdLib/*'
+      - 'Extensions/_Script/SourceDependencies.*'
+      - 'Extensions/_Script/NativeArtifacts.*'
+      - 'Extensions/_DeLib/**'
+      - 'Extensions/Android_Gradle/app/src/main/cpp/Files/**'
+      - 'Extensions/Android_Gradle/app/src/main/java/_DeLib/**'
+      - 'Extensions/Android_Gradle/tests/files/**'
+      - 'Extensions/Android_Gradle/tests/fini/fixture.py'
+      - 'Extensions/iOS/Files/**'
+      - 'Extensions/iOS/tests/**'
+      - 'Extensions/_Script/PackageFiles.py'
+      - 'Extensions/_Script/AndroidNative.py'
+      - 'Extensions/_Script/FindTheWay.py'
+      - '.github/workflows/package-files.yml'
+  push:
+    branches: [master]
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  files:
+    strategy:
+      matrix:
+        os: [windows-2022, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -B Extensions/_Script/SourceDependencies.py Files
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Test package resolution and plugin adapters
+        run: python Extensions/Android_Gradle/tests/files/run.py --build work/files
+      - uses: android-actions/setup-android@v3
+        if: runner.os == 'Linux'
+        with:
+          packages: 'ndk;28.2.13676358 cmake;3.22.1 platforms;android-36'
+      - name: Compile and inspect all Android ABIs
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python Extensions/Android_Gradle/tests/files/run.py --build work/files --android-jar "$ANDROID_HOME/platforms/android-36/android.jar"
+          mkdir -p work/source
+          echo sample > work/source/test.ini
+          echo '{"resources":["test.ini"]}' > work/rules.json
+          python Extensions/_Script/PackageFiles.py work/source work/rules.json work/mobile --platform android
+          test "$(find work/mobile -name libofefiles.so | wc -l)" -eq 4
+          test -f work/mobile/app/src/main/assets/ofe/files.tsv

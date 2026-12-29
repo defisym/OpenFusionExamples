@@ -14,6 +14,7 @@ for framework in "$out"/Fusion-iOS/OFEVideo.xcframework/*/OFEVideo.framework; do
 done
 cp -R "$port/Fusion" "$port/README.md" "$out/Fusion-iOS"
 cp "$port/../../iOS/Files/FusionFiles.h" "$out/Fusion-iOS/Fusion/"
+cp "$port/../../_DeLib/FileSystem.h" "$out/Fusion-iOS/Fusion/"
 ditto -c -k --keepParent "$out/Fusion-iOS" "$out/FFMpeg-iOS-Fusion.zip"
 if [[ ${4:-} == --fusion-only ]]; then
     exit 0

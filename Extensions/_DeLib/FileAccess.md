@@ -1,5 +1,8 @@
 # File access at the Fusion event boundary
 
+For mobile games with a release directory, see [Packaging game files](FileSystem.md).
+The optional package index is shared by extensions through the same adapters.
+
 Keep ordinary Windows paths and supported playback URLs on their native paths.
 Resolve sandbox names, assets and provider handles in the platform adapter.
 Pass a native path, bytes or an owned random-access source to C++.

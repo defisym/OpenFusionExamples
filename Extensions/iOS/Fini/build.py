@@ -50,6 +50,7 @@ def main():
         sys.path.insert(0,str(extensions/'iOS/Tools'))
         from apple_artifacts import stage
         sources=['Extensions/iOS/Fini/Runtime/CRunFini.mm','Extensions/iOS/Fini/Runtime/CRunFini.h','Extensions/Fini/IniCore.h','Extensions/Fini/IniStorage.h','Extensions/iOS/Files/FusionFiles.h','Extensions/iOS/Fini/build.py','Extensions/_DeLib/Encryption/CAPI.h','Extensions/_DeLib/StrNum.h','Extensions/_DeLib/FileAccess.h','Extensions/_DeLib/EventFiles.h','Extensions/_DeLib/UnicodeConversion.h','Extensions/_3rdLib/Base64.h','Extensions/_3rdLib/simpleini/SimpleIni.h','Extensions/_DeLib/StringUtilities.h','Extensions/_DeLib/StringTraits.h','Extensions/_DeLib/ArithmeticTraits.h','Extensions/_DeLib/PathUtilities.h','Extensions/_DeLib/GeneralMacros.h']
+        sources.append('Extensions/_DeLib/FileSystem.h')
         stage(final,'Fini',sources,root/'Prebuilt',requires=['OFEEncryption/1'])
         print('Built',final,'Link the common OFEEncryption.xcframework once, plus libc++, Foundation and libz. No crypto implementation is included in Fini.')
 if __name__=='__main__':main()

@@ -31,6 +31,9 @@ end
 adapter = File.expand_path('../../../iOS/Files/FusionFiles.h', __dir__)
 adapter = File.join(__dir__, 'FusionFiles.h') unless File.file?(adapter)
 FileUtils.cp(adapter, File.join(extensions, 'FusionFiles.h'))
+index = File.expand_path('../../../_DeLib/FileSystem.h', __dir__)
+index = File.join(__dir__, 'FileSystem.h') unless File.file?(index)
+FileUtils.cp(index, File.join(extensions, 'FileSystem.h'))
 def reference(project, root, path)
   project.files.find { |f| f.real_path.expand_path.to_s == path } ||
     project.main_group.new_reference(Pathname.new(path).relative_path_from(Pathname.new(root)).to_s)
@@ -38,7 +41,7 @@ end
 source = reference(project, root, File.join(extensions, 'CRunFFMpeg.mm'))
 reference(project, root, File.join(extensions, 'CRunFFMpeg.h'))
 build_file = target.source_build_phase.add_file_reference(source, true)
-build_file.settings = (build_file.settings || {}).merge('COMPILER_FLAGS' => '-fno-objc-arc')
+build_file.settings = (build_file.settings || {}).merge('COMPILER_FLAGS' => '-fno-objc-arc -std=c++17')
 binary = reference(project, root, dest)
 target.frameworks_build_phase.add_file_reference(binary, true)
 embed = target.copy_files_build_phases.find { |phase| phase.dst_subfolder_spec == '10' } || target.new_copy_files_build_phase('Embed Frameworks')
