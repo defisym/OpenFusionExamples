@@ -37,6 +37,7 @@ jobs:
           persist-credentials: false
       - name: Check Android toolchain and standalone packaging
         run: |
+          git submodule update --init --depth 1 Extensions/_3rdLib/simpleini Extensions/_3rdLib/nlohmann
           unset ANDROID_NDK_HOME
           python3 -m unittest discover -s Extensions/Android_Gradle/tests/fini -v
   jni:
