@@ -40,12 +40,15 @@ struct BlurState {
 };
 #endif
 
+enum class BlurDirection { Horizontal, Vertical };
+
 // Fusion's separable StackBlur kernel on packed ARGB, including the alpha
 // channel. Running sums give constant work per pixel even at radius 254.
 // Read and write are inlined so split BGR/alpha and packed ARGB share
 // the same rounding and border handling without full-frame conversions.
-template<bool vertical, class Read, class Write>
+template<BlurDirection direction, class Read, class Write>
 void BlurPass(int w, int h, int radius, int workers, Read read, Write write) {
+    constexpr bool vertical = direction == BlurDirection::Vertical;
     int lines = vertical ? w : h;
     const unsigned divisor = (radius+1)*(radius+1);
     const int shift = int(std::bit_width(divisor))+8;
@@ -140,9 +143,9 @@ void BlurPass(int w, int h, int radius, int workers, Read read, Write write) {
 // Finish all reads from the original before the first write back to it.
 template<class Read, class Write>
 void Blur(int w, int h, int radius, int workers, std::uint32_t* scratch, Read read, Write write) {
-    BlurPass<false>(w,h,radius,workers,read,
+    BlurPass<BlurDirection::Horizontal>(w,h,radius,workers,read,
         [=](int x,int y,unsigned pixel) { scratch[y*w+x] = pixel; });
-    BlurPass<true>(w,h,radius,workers,
+    BlurPass<BlurDirection::Vertical>(w,h,radius,workers,
         [=](int x,int y) { return scratch[y*w+x]; },write);
 }
 } // namespace ofe::graphics::detail
