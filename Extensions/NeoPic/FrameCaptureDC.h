@@ -1,5 +1,6 @@
 #pragma once
 #include "Common.h"
+#include <cstring>
 
 class DcFrameCapture : public FrameCapture {
     std::unique_ptr<cSurface> bitmap;
@@ -15,6 +16,15 @@ class DcFrameCapture : public FrameCapture {
 protected:
     SIZE OutputSize(LPRDATA, SIZE sourceSize) const override { return sourceSize; }
 
+    static bool InitializeBitmap(cSurface* surface) {
+        if (!surface || !surface->IsValid() || surface->GetDepth() != 32) return false;
+        surface->CreateAlpha();
+        const auto alpha = GetSfAlphaCoef(surface);
+        if (!alpha.pAlphaData || alpha.alphaSz <= 0) return false;
+        std::memset(alpha.pAlphaData, 255, alpha.alphaSz);
+        return true;
+    }
+
     HRESULT CopyBitmap(LPRDATA rdPtr) {
         RECT rect{};
         if (!GetWindowRect(window, &rect)) return LastWin32Error();
@@ -27,8 +37,10 @@ protected:
             ReleaseBitmap();
             // GDI writes BGRX. Fusion keeps opaque alpha in its own plane.
             bitmap.reset(CreateSurface(32, output.cx, output.cy));
-            if (!bitmap || !bitmap->IsValid()) return E_FAIL;
-            _AddAlpha(bitmap.get());
+            if (!InitializeBitmap(bitmap.get())) {
+                ReleaseBitmap();
+                return E_FAIL;
+            }
             bitmapDC = bitmap->GetDC();
             if (!bitmapDC) return E_FAIL;
             // At native size this is a 1:1 copy. A custom output size may scale.
@@ -43,7 +55,8 @@ protected:
 
     HRESULT CloneBitmap(LPRDATA rdPtr, std::unique_ptr<cSurface>& output) {
         output.reset(CreateCloneSurface(rdPtr, bitmap.get()));
-        return output && output->IsValid() ? S_OK : E_FAIL;
+        return output && output->IsValid() && output->GetDepth() == 32 && output->HasAlpha()
+            ? S_OK : E_FAIL;
     }
 
     HRESULT CaptureSurface(LPRDATA rdPtr, std::unique_ptr<cSurface>& output) override {

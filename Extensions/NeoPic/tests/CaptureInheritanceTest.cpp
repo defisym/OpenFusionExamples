@@ -91,7 +91,19 @@ public:
     ~ScriptedCapture() override { ++scriptedDestructions; }
 };
 
+struct DcProbe : DcFrameCapture {
+    using DcFrameCapture::InitializeBitmap;
+};
+
 int main() {
+    {
+        cSurface bitmap(3, 2);
+        bitmap.failAlphaLock = true;
+        assert(!DcProbe::InitializeBitmap(&bitmap));
+        bitmap.failAlphaLock = false;
+        assert(DcProbe::InitializeBitmap(&bitmap));
+        for (auto a : bitmap.alpha) assert(a == 255);
+    }
     MockRunHeader rh;
     MockHeader2 header;
     MockApp app;

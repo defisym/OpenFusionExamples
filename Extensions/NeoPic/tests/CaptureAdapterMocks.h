@@ -26,7 +26,10 @@ public:
     int GetDriver() const { return driver; }
     int GetType() const { return type; }
     void GetOrigin(POINT& p) const { p = origin; }
-    void CreateAlpha() {}
+    BYTE alpha[8]{};
+    bool alphaCreated = false, failAlphaLock = false;
+    void CreateAlpha() { alphaCreated = true; }
+    bool HasAlpha() const { return alphaCreated; }
     HDC GetDC() { return nullptr; }
     void ReleaseDC(HDC) {}
 };
@@ -84,7 +87,10 @@ inline MockSurfaceInfo GetD3D11SurfaceInfo(cSurface*) {
 inline cSurface* CreateSurface(int, int w, int h) { return new cSurface(w, h); }
 inline cSurface* CreateHWASurface(LPRDATA, int, int w, int h, int) { return new cSurface(w, h); }
 inline cSurface* CreateCloneSurface(LPRDATA, cSurface* p) { return new cSurface(p->GetWidth(), p->GetHeight()); }
-inline void _AddAlpha(cSurface*) {}
+struct MockAlphaLock { BYTE* pAlphaData; int alphaSz; };
+inline MockAlphaLock GetSfAlphaCoef(cSurface* surface) {
+    return {surface->HasAlpha() && !surface->failAlphaLock ? surface->alpha : nullptr, 8};
+}
 struct RenderHelper { RenderHelper(cSurface*, BOOL, std::uint32_t = 0) {} };
 using RGBAREF = std::uint32_t;
 constexpr DWORD LoadFromPointerFlags_TakeOwnership = 2;
