@@ -42,7 +42,9 @@ class CaptureBlit {
         const D3D_FEATURE_LEVEL level = device->GetFeatureLevel();
         D3D_FEATURE_LEVEL selected{};
         Ptr<ID3DDeviceContextState> nextState;
-        hr = device1->CreateDeviceContextState(0, &level, 1, D3D11_SDK_VERSION,
+        const UINT flags = (device->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED)
+            ? D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED : 0;
+        hr = device1->CreateDeviceContextState(flags, &level, 1, D3D11_SDK_VERSION,
             __uuidof(ID3D11Device), &selected, nextState.GetAddressOf());
         if (FAILED(hr)) return hr;
         Name(nextState.Get(), "NeoPic.Capture.ContextState");

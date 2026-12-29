@@ -12,12 +12,12 @@ static void Check(HRESULT hr, const char* stage) {
 static void Require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
-int main() {
+static int Run(UINT flags) {
     try {
         using Microsoft::WRL::ComPtr;
         ComPtr<ID3D11Device> device;
         ComPtr<ID3D11DeviceContext> context;
-        Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+        Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT | flags, nullptr, 0,
             D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, context.GetAddressOf()), "WARP device");
         std::array<unsigned char, 8 * 8 * 4> pixels{};
         const unsigned char colors[4][4]{{255,0,0,0}, {0,255,0,0}, {0,0,255,0}, {255,128,192,0}};
@@ -120,4 +120,10 @@ int main() {
         std::cerr << e.what() << '\n';
         return 1;
     }
+}
+
+int main() {
+    if (Run(0)) return 1;
+    std::cout << "Testing a single-threaded WARP device\n";
+    return Run(D3D11_CREATE_DEVICE_SINGLETHREADED);
 }
