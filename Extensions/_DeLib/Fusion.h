@@ -20,6 +20,9 @@
 #include	<functional>
 
 #include "Graphics/BlurWorkers.h"
+#ifdef OFE_BITMAP_RASTER
+#include "Graphics/Bitmap.h"
+#endif
 
 // ------------------------------------------------
 // Forward declaration
@@ -73,6 +76,14 @@ private:
 	friend SfCoef GetSfAlphaCoef(LPSURFACE);
 	friend void ReleaseSfCoef(LPSURFACE, const SfCoef&);
 };
+
+#ifdef OFE_BITMAP_RASTER
+// Fusion locks BGR and alpha in opposite row orders.
+inline ofe::graphics::Bitmap BitmapView(const SfCoef& c, int width, int height) {
+	return {c.pData, c.pAlphaData ? c.pAlphaData + (height-1)*c.alphaPitch : nullptr,
+		width, height, c.pitch, -c.alphaPitch, c.byte};
+}
+#endif
 
 inline SfCoef GetSfCoef(LPSURFACE pSf);
 inline void ReleaseSfCoef(LPSURFACE pSf, const SfCoef& coef);
@@ -1384,7 +1395,10 @@ inline void GetMaximumDivide(int* divide) {
 //Stack Blur
 #define STACK_BLUR_ALPHA
 
-#ifdef _NO_REF
+#ifdef OFE_BITMAP_RASTER
+inline void StackBlur(const LPSURFACE pSrc, int radius, float scale, int divide,
+	std::vector<unsigned>* scratch = nullptr) {
+#elif defined(_NO_REF)
 inline void StackBlur(const LPSURFACE pSrc, int radius, float scale, int divide) {
 #else
 inline void StackBlur(LPSURFACE& pSrc, int radius, float scale, int divide) {
@@ -1421,6 +1435,28 @@ inline void StackBlur(LPSURFACE& pSrc, int radius, float scale, int divide) {
 
 		return;
 	}
+
+#ifdef OFE_BITMAP_RASTER
+	const auto bitmap = BitmapView(coef, width, height);
+	const auto count = radius && scratch ? ofe::graphics::BlurScratchSize(bitmap, divide) : 0;
+	if (count && scratch->size() < count) {
+		try {
+			*scratch = std::vector<unsigned>(count);
+		} catch (const std::bad_alloc&) {
+			scratch = nullptr;
+		}
+	}
+	if ((!img->HasAlpha() || coef.pAlphaData)
+		&& ofe::graphics::BlurBitmap(bitmap, radius, divide,
+			scratch ? scratch->data() : nullptr, scratch ? scratch->size() : 0)) {
+		ReleaseSfCoef(img, coef);
+		if (bScale) {
+			pSrc->Clone(*img, owidth, oheight);
+			delete img;
+		}
+		return;
+	}
+#endif
 
 	static unsigned short const stackblur_mul[255] =
 	{
@@ -1754,6 +1790,14 @@ inline LPSURFACE PerspectiveTransformation(const LPSURFACE pSrc, const double ma
 	const auto width = pSrc->GetWidth();
 	const auto height = pSrc->GetHeight();
 
+#ifdef OFE_BITMAP_RASTER
+	{
+		const auto dst = GetSfCoef(pBitmap);
+		if (ofe::graphics::ProjectBitmap(BitmapView(pSrcCoef, width, height),
+			BitmapView(dst, newWidth, newHeight), rm, static_cast<int>(minX), static_cast<int>(minY)))
+			return pBitmap;
+	}
+#endif
 	IteratePixel(pBitmap, [&] (const int x, const int y,
 		const SfCoef& sfCoef,
 		BYTE* pPixel, BYTE* pAlphaPixel) {

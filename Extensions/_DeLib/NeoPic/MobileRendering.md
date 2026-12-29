@@ -18,11 +18,11 @@ filter, shader index and independent secondary sampler leases.
 
 ## Software fallback
 
-The shared _DeLib/Graphics/Raster.cpp defaults to scalar kernels. Only Android
-and iOS production targets set OFE_RASTER_ENABLE_SIMD=1. This enables 128-bit
+The shared _DeLib/Graphics/Raster.cpp defaults to scalar kernels. Android, iOS and
+the optional Win32 clang-cl raster set OFE_RASTER_ENABLE_SIMD=1. This enables 128-bit
 vectors on supported NEON and SSE2 targets with Clang or GCC 12+. Defining
-OFE_RASTER_FORCE_SCALAR=1 overrides the opt-in. Windows NeoPic keeps its
-existing cSurface implementation. Host tests explicitly opt in for comparison.
+OFE_RASTER_FORCE_SCALAR=1 overrides the opt-in. Windows retains cSurface for
+resource ownership and passes locked planes to the bitmap kernels. Host tests explicitly opt in for comparison.
 Operations cover ARGB to RGBA conversion, optional premultiplication,
 alpha replacement, transparency scanning, horizontal mirroring and the four
 StackBlur channel sums. Vertical mirrors copy rows. CTest builds both modes.

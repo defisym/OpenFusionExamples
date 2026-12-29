@@ -294,6 +294,10 @@ struct NeoPicFusionLibrary : NeoPicLibrary {
 };
 
 struct GlobalData {
+#ifdef OFE_BITMAP_RASTER
+	// Shared by synchronous blur actions on this application's runtime thread.
+	std::vector<unsigned> blurScratch;
+#endif
 	ProcessHandle processHandle;
 	bool bDX11 = false;
 	bool bPreMulAlpha = false;

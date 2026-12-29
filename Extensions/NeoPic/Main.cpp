@@ -700,7 +700,11 @@ short WINAPI DLLExport Action_StackBlur(LPRDATA rdPtr, long param1, long param2)
 		const auto pSf = new cSurface;
 		ProcessBitmap(NeoPicTextureFusion::Native(rdPtr->pPicture->Source()), [&] (const LPSURFACE pBitmap) {
 			pSf->Clone(*pBitmap);
+#ifdef OFE_BITMAP_RASTER
+			StackBlur(pSf, radius, scale, divide, &rdPtr->pData->blurScratch);
+#else
 			StackBlur(pSf, radius, scale, divide);
+#endif
 		});
 
 		if (!SetLocalPicture(rdPtr, NeoPicTextureFusion::Adopt(pSf))) return 0;
@@ -847,6 +851,13 @@ short WINAPI DLLExport Action_ChangeTransparentByColor(LPRDATA rdPtr, long param
 		//_ForceAddAlpha(pSf);
 
 		ProcessBitmap(rdPtr, pSf, [&] (const LPSURFACE pBitmap) {
+#ifdef OFE_BITMAP_RASTER
+			{
+				const auto pixels = GetSfCoef(pBitmap);
+				if (ofe::graphics::KeyBitmap(BitmapView(pixels, pBitmap->GetWidth(), pBitmap->GetHeight()),
+					color, alpha, rdPtr->pData->bPreMulAlpha)) return;
+			}
+#endif
 			IteratePixel(pSf,[&](const int x,const int y, const SfCoef& sfCoef,
 			const BYTE* pSrcPixel, BYTE* pAlphaPixel) {
 				const auto mul = rdPtr->pData->bPreMulAlpha

@@ -21,6 +21,36 @@ Named library tests cover exact Fusion object names, independent entries for
 the same file path, display-first creation, separate cleanup settings and
 handoff to a surviving or recreated same-name instance.
 
+## Win32 bitmap kernels
+
+Fusion, cSurface locks, scaling, shader handling and callbacks remain in
+MSVC. The Win32 build compiles only Graphics/Bitmap.cpp and Raster.cpp with
+clang-cl. The two sides exchange a borrowed BGR view with separate alpha.
+Projection keeps the SDK matrix inverse and truncation. Color keying resolves
+the first pixel before parallel work. For premultiplied input, a zero-alpha
+pixel is treated as black. StackBlur packs one row per horizontal worker and writes the vertical result
+directly into the locked BGR and alpha planes. The runtime thread reuses one
+workspace per application, sized for the largest request until app teardown.
+For W by H pixels and T horizontal workers this takes 4 * W * (H + T) bytes.
+
+StackBlur with divide = -1 uses one worker for up to 131,072 pixels after
+scaling and at most four above that limit. Explicit counts retain the existing
+hardware limit and may exceed four. The calling thread participates in SIMD
+passes. A pass can use fewer workers when it has fewer rows or column blocks.
+
+BitmapRaster.targets checks LLVMInstallDir, VS LLVM, standalone LLVM and the
+Android r28c NDK. Set OfeRasterClang to an explicit clang-cl.exe path when
+needed. Use /p:OfeRasterSimd=true to require this backend and fail on a
+missing compiler, or /p:OfeRasterSimd=false for the legacy software path.
+The default uses the legacy path if no compiler was found. Neither build
+uses OpenMP. The Win32 SIMD variant requires SSE2.
+
+BitmapRasterTest.cpp links the MSVC test driver with both Win32 clang-cl
+objects. It checks odd widths, padded rows, reverse alpha pitch, 24/32-bit
+color, keying, projection and blur against independent calculations.
+For Fusion acceptance, exercise the same actions with a bitmap and a texture,
+including a scaled blur, a custom hotspot and a transparent first pixel.
+
 ## Portable
 
 Run from this directory with a C++20 compiler. The test uses fake textures
