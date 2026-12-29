@@ -411,11 +411,15 @@ inline void LoadFromDisplay(LPRDATA rdPtr, int Fixed, bool CopyCoef = false) {
 	return LoadFromDisplay(rdPtr, LproFromFixed(rdPtr, Fixed), CopyCoef);
 }
 
+// Consume an owned Surface instead of cloning it (including on failure).
+constexpr DWORD LoadFromPointerFlags_TakeOwnership = 0x2;
 constexpr auto LoadFromPointerFlags_NoFullPath = 0b0000'0000'0000'0000'0000'0000'0000'0001;
 
 inline void LoadFromPointer(LPRDATA rdPtr, LPCWSTR pFileName, LPSURFACE pSf
 	, DWORD dwFlags = 0) {
-	auto image = NeoPicImageIOFusion::Clone(rdPtr, pSf);
+	auto image = (dwFlags & LoadFromPointerFlags_TakeOwnership)
+		? NeoPicTextureFusion::Adopt(pSf)
+		: NeoPicImageIOFusion::Clone(rdPtr, pSf);
 	if (!image) return;
 
 	const auto bNoFullPath = dwFlags & LoadFromPointerFlags_NoFullPath;

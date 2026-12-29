@@ -160,7 +160,7 @@ static CRunNeoPic* make(CRun* run,NSString* key) {
     o->ho->roc = [[[CRCom alloc] init] autorelease];
     o->ho->ros = [[[CRSpr alloc] init] autorelease];
     readLibrary = [key isEqualToString:@"Lib"];
-    BOOL created = [o createRunObject:[[[CFile alloc] init] autorelease] withCOB:nil andVersion:1];
+    BOOL created = [o createRunObject:[[[CFile alloc] init] autorelease] withCOB:nil andVersion:(readLibrary ? 2 : 1)];
     assert(created);
     return o;
 }
