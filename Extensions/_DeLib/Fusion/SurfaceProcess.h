@@ -149,9 +149,8 @@ inline void StackBlur(LPSURFACE& pSrc, int radius, float scale, int divide) {
 
 	//Dimensions
 	int owidth = pSrc->GetWidth(), oheight = pSrc->GetHeight();
-	int depth = pSrc->GetDepth();
-	int width = (int)(owidth / scale);
-	int height = (int)(oheight / scale);
+	int width = (std::max)(1, int(owidth / scale));
+	int height = (std::max)(1, int(oheight / scale));
 	divide = ofe::graphics::BlurWorkers(divide, width, height);
 
 	// 降采样
@@ -160,7 +159,8 @@ inline void StackBlur(LPSURFACE& pSrc, int radius, float scale, int divide) {
 	const auto bScale = scale != 1.0f;
 
 	if (bScale) {
-		img = CreateSurface(24, width, height);
+		// Clone creates a new implementation with the source depth and alpha.
+		img = new cSurface;
 		img->Clone(*pSrc, width, height);
 	}
 
