@@ -202,6 +202,66 @@
       "host": "macos",
       "label": "Func ABI 1 iOS 17.0 arm64 device simulator static core"
     },
+    "mixer-crypto": {
+      "host": "linux",
+      "inputs": [
+        "Extensions/SDL_Mixer/Android/build_crypto_sdk.py",
+        "Extensions/_3rdLib/Encrypt-build/EncryptVersion.cmake",
+        "Extensions/Android_Gradle/cmake/mixer_crypto.sh"
+      ],
+      "command": [
+        "bash",
+        "Extensions/Android_Gradle/cmake/mixer_crypto.sh",
+        "{work}",
+        "{output}"
+      ],
+      "required": [
+        "openssl-sdk/manifest.json",
+        "openssl-sdk/arm64-v8a/lib/libcrypto.a",
+        "openssl-sdk/armeabi-v7a/lib/libcrypto.a",
+        "openssl-sdk/x86/lib/libcrypto.a",
+        "openssl-sdk/x86_64/lib/libcrypto.a"
+      ],
+      "label": "SDL Mixer Android OpenSSL API 21 NDK r28c four ABIs"
+    },
+    "mixer-ios": {
+      "host": "macos",
+      "inputs": [
+        "Extensions/SDL_Mixer/Definition.h",
+        "Extensions/SDL_Mixer/MusicScore.h",
+        "Extensions/SDL_Mixer/Bridge",
+        "Extensions/SDL_Mixer/Android/dependencies.json",
+        "Extensions/SDL_Mixer/Android/build_android.py",
+        "Extensions/SDL_Mixer/Android/cpp/AudioRuntime.cpp",
+        "Extensions/_3rdLib/SDLUtilities.h",
+        "Extensions/SDL_Mixer/Android/cpp/AudioRuntime.h",
+        "Extensions/SDL_Mixer/Android/cpp/MixerXFixes.cmake",
+        "Extensions/_3rdLib/Base64.h",
+        "Extensions/iOS/SDL_Mixer/build.py",
+        "Extensions/iOS/SDL_Mixer/CMakeLists.txt",
+        "Extensions/_Script/AndroidNative.py",
+        "Extensions/SDL_Mixer/Android/cpp/AudioCodecs.cmake",
+        "Extensions/iOS/SDL_Mixer/OFEMixer.h",
+        "Extensions/iOS/SDL_Mixer/OFEMixer.mm",
+        "Extensions/iOS/SDL_Mixer/exports.txt",
+        "Extensions/_DeLib/StringSplit.h",
+        "Extensions/_DeLib/StringTraits.h",
+        "Extensions/_DeLib/StringUtilities.h",
+        "Extensions/_DeLib/ArithmeticTraits.h",
+        "Extensions/_DeLib/StrNum.h",
+        "Extensions/_DeLib/BinaryData.h"
+      ],
+      "command": [
+        "{python}",
+        "Extensions/iOS/SDL_Mixer/build.py",
+        "{work}",
+        "{output}"
+      ],
+      "required": [
+        "OFEMixer.xcframework/Info.plist"
+      ],
+      "label": "SDL Mixer X iOS 17 arm64 device simulator ABI 1"
+    },
     "encryption-android": {
       "host": "linux",
       "inputs": [
