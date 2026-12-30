@@ -28,15 +28,21 @@ static NSString* ns(const std::string& s) {
 }
 
 // The exporter ends its read scope before a later manual or automatic save.
-static void writeDocument(fini::Document& ini, const fini::Text& target, const fini::Text& key) {
+static void writeDocument(CRunApp* app, fini::Document& ini, const fini::Text& target, const fini::Text& key) {
     NSString* name = ns(target);
     NSURL* url = nil;
     if ([name hasPrefix:@"file://"])
         url = [NSURL URLWithString:name];
     else if ([name containsString:@"File Provider Storage"])
         url = [NSURL fileURLWithPath:name];
-    else
-        return fini::writeDocument(ini, target, key);
+    else {
+        bool saved = ofe::files::write(app, name, [&](NSString* path) {
+            fini::writeDocument(ini, utf8(path), key);
+            return true;
+        });
+        fini::requireValid(saved, "Save INI");
+        return;
+    }
 
     fini::requireValid(url.isFileURL && url.path.length, "Invalid file URL");
     const BOOL scoped = [url startAccessingSecurityScopedResource];
@@ -94,7 +100,10 @@ static NSMutableDictionary* frameDocuments(CRunApp* app) {
     sectionLoop = [@"" retain];
     itemLoop = [@"" retain];
     try {
-        finiState = new fini::State(::writeDocument);
+        CRunApp* app = rh->rhApp;
+        finiState = new fini::State([app](fini::Document& ini, const fini::Text& name, const fini::Text& key) {
+            ::writeDocument(app, ini, name, key);
+        });
         if (keep) {
             auto data = frameDocuments(rh->rhApp);
             auto value = (OFEFiniDocument*)[data objectForKey:ho->hoOiList->oilName];
@@ -152,12 +161,6 @@ static NSMutableDictionary* frameDocuments(CRunApp* app) {
 }
 - (int)handleRunObject {
     return 0;
-}
-- (std::string)writePath:(NSString*)path {
-    if ([path hasPrefix:@"file://"])
-        return utf8(path);
-
-    return utf8(ofe::files::writePath(rh->rhApp, path));
 }
 - (std::string)readBytes:(NSString*)path {
     // Exporter resolver handles bundled resources as well as sandbox files.
@@ -254,14 +257,15 @@ static NSMutableDictionary* frameDocuments(CRunApp* app) {
         case 2: {
             NSString* file = f(0);
             auto key = s(1);
-            state.beginFile([self writePath:file], key);
+            bool readOnly = [file containsString:@"://"] && ![file hasPrefix:@"file://"];
+            state.beginFile(readOnly ? std::string{} : utf8(file), key);
             fini::loadBytes(*state.ini, [self readBytes:file], key);
             break;
         }
         case 3: {
             NSString* file = f(0);
             auto key = s(1);
-            state.saveFile([self writePath:file], key);
+            state.saveFile(utf8(file), key);
             break;
         }
         case 4: {
@@ -311,7 +315,7 @@ static NSMutableDictionary* frameDocuments(CRunApp* app) {
             break;
         case 10: {
             NSString* file = f(0);
-            state.enableAutoSave([self writePath:file], s(1));
+            state.enableAutoSave(utf8(file), s(1));
             break;
         }
         case 11:
