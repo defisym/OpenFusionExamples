@@ -18,7 +18,7 @@ On the Fusion editor PC, copy the included empty `Fusion/FFMpeg.ext` to `Data\\R
 ruby Fusion/install.rb /path/to/Export.xcodeproj OFEVideo.xcframework
 ```
 
-The installer copies the shared FusionFiles.h from Extensions/iOS/Files.
+The installer copies the shared AppleFiles.h from Extensions/iOS/Files.
 When distributing only the Fusion folder, include that header alongside install.rb.
 Local sandbox files take precedence over packaged resources. Opening readable
 local files (including encrypted video) uses the existing native path reader,

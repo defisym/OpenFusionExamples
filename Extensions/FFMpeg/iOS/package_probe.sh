@@ -13,7 +13,7 @@ for framework in "$out"/Fusion-iOS/OFEVideo.xcframework/*/OFEVideo.framework; do
     cp -R "$out/Notices" "$framework/"
 done
 cp -R "$port/Fusion" "$port/README.md" "$out/Fusion-iOS"
-cp "$port/../../iOS/Files/FusionFiles.h" "$out/Fusion-iOS/Fusion/"
+cp "$port/../../iOS/Files/AppleFiles.h" "$out/Fusion-iOS/Fusion/"
 ditto -c -k --keepParent "$out/Fusion-iOS" "$out/FFMpeg-iOS-Fusion.zip"
 if [[ ${4:-} == --fusion-only ]]; then
     exit 0
