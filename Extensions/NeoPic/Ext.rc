@@ -666,6 +666,12 @@ BEGIN
     IDS_PROP_HOTSPOT_RB         "Right Bottom"
     IDS_PROP_HOTSPOT            "Default Hot Spot"
     IDS_PROP_HOTSPOT_INFO       "Default Hot Spot"
+
+    IDS_PROP_CAPTURE_TEXTTITLE     "Frame Capture"
+    IDS_PROP_CAPTURE_BACKEND       "Capture Backend"
+    IDS_PROP_CAPTURE_BACKEND_INFO  "Select Window DC or Secondary Surface (DX11). DX9 uses DC. A missing secondary surface leaves the previous capture unchanged."
+    IDS_PROP_CAPTURE_DC            "Window DC"
+    IDS_PROP_CAPTURE_SECONDARY     "Secondary Surface (DX11)"
 END
 
 #endif    // English (U.S.) resources
