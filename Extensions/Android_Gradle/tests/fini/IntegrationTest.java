@@ -67,7 +67,32 @@ public class IntegrationTest {
         restarted.destroyRunObject(false);
     }
 
+    static void checkDeferredWrite(Path root) throws Exception {
+        CRunFini o = create();
+        act(o, 2, "/settings/initial.ini", "");
+        check(exp(o, 1, "asset", "key").getString().equals("packaged"), "Read packaged INI");
+        act(o, 5, "asset", "key", "private");
+        check(!Files.exists(root.resolve("settings")), "Read and edit stay in memory");
+        act(o, 2, "settings\\initial.ini", "");
+        check(exp(o, 1, "asset", "key").getString().equals("private"), "Flush before reopening");
+        act(o, 10, "/saves/new/auto.ini", "");
+        check(!Files.exists(root.resolve("saves")), "Setting the target must not create directories");
+        act(o, 5, "asset", "key", "last");
+        act(o, 3, "\\manual\\copy.ini", "");
+        check(Files.isRegularFile(root.resolve("manual/copy.ini")), "Manual save");
+        check(!Files.exists(root.resolve("saves")), "Manual save preserves auto target");
+        o.destroyRunObject(false);
+        check(new String(Files.readAllBytes(root.resolve("saves/new/auto.ini")), "UTF-8").contains("last"), "Destroy flush");
+        CRunFini next = create();
+        act(next, 2, "saves/new/auto.ini", "");
+        check(exp(next, 1, "asset", "key").getString().equals("last"), "Auto save indexed");
+        next.destroyRunObject(false);
+    }
+
     public static void main(String[] args)throws Exception {
+        Path root = Files.createTempDirectory("fini-private");
+        System.setProperty("fini.root", root.toString());
+        checkDeferredWrite(root);
         checkApplicationRestart();
         checkReadOnlyAssets();
 

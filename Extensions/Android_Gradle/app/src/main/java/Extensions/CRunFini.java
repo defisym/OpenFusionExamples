@@ -92,21 +92,15 @@ public class CRunFini extends CRunExtension {
         catch(JSONException e) { throw new IllegalArgumentException(e); }
     }
     private String str(String op,Object... a) { return (String)call(op,a); }
-    private String writePath(String name) throws IOException {
-        return AndroidFiles.writePath(MMFRuntime.inst, name);
-    }
-
     private void setFileTarget(String operation, String name, String key) throws IOException {
-        String path;
-        try {
-            path = writePath(name);
-        } catch (IOException | SecurityException | IllegalArgumentException error) {
-            // Let beginFile flush the previous document before clearing its target.
+        // Keep the logical name. Opening an asset must never prepare a save directory.
+        if (name.isEmpty() || name.startsWith("../") || name.startsWith("..\\")) {
             call(operation, "", "");
-            throw error;
+            throw new IOException("Invalid INI target");
         }
-
-        call(operation, path, key);
+        boolean readOnly = name.startsWith("file:///android_asset/")
+                || (name.contains("://") && !name.startsWith("file://"));
+        call(operation, readOnly ? "" : name, key);
     }
 
     private String readBytes(String name) throws IOException {
@@ -227,7 +221,7 @@ public class CRunFini extends CRunExtension {
                 call("fileData", readBytes(file), key);
                 break;
             }
-            case 3:call("fileSave",writePath(a.getParamFilename2(rh,0)),a.getParamExpString(rh,1));break;
+            case 3:call("fileSave",a.getParamFilename2(rh,0),a.getParamExpString(rh,1));break;
             case 4:call("setNumber",a.getParamExpString(rh,0),a.getParamExpString(rh,1),a.getParamExpFloat(rh,2));break;
             case 5:call("set",a.getParamExpString(rh,0),a.getParamExpString(rh,1),a.getParamExpString(rh,2));break;
             case 6:call("delete",a.getParamExpString(rh,0),a.getParamExpString(rh,1));break;

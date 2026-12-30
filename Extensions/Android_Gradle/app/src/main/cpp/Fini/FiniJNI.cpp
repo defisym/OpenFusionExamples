@@ -142,7 +142,30 @@ void fail(JNIEnv* env, const std::exception& error) {
 } // namespace
 extern "C" JNIEXPORT jlong JNICALL Java__1DeLib_FiniNative_create(JNIEnv* env, jclass) {
     try {
-        auto state = std::make_shared<fini::State>(fini::writeDocument);
+        JavaVM* vm = nullptr;
+        fini::requireValid(env->GetJavaVM(&vm) == JNI_OK, "Get Java VM");
+        auto state = std::make_shared<fini::State>(
+            [vm](fini::Document& ini, const fini::Text& name, const fini::Text& key) {
+                // Only invoked synchronously from a Java request. Do not retain a JNIEnv or activity.
+                JNIEnv* current = nullptr;
+                fini::requireValid(vm->GetEnv(reinterpret_cast<void**>(&current), JNI_VERSION_1_6) == JNI_OK,
+                                   "Fini writer requires an attached thread");
+                const auto data = fini::documentBytes(ini, key);
+                const auto units = to_utf16_string(name);
+                fini::requireValid(data.size() <= INT32_MAX && units.size() <= INT32_MAX, "INI too large");
+                auto cls = current->FindClass("_DeLib/FiniNative");
+                fini::requireValid(cls != nullptr, "Find Fini adapter");
+                auto write = current->GetStaticMethodID(cls, "write", "(Ljava/lang/String;[B)Z");
+                fini::requireValid(write != nullptr, "Find Fini writer");
+                auto path = current->NewString(reinterpret_cast<const jchar*>(units.data()), units.size());
+                fini::requireValid(path != nullptr, "Allocate INI path");
+                auto bytes = current->NewByteArray(data.size());
+                fini::requireValid(bytes != nullptr, "Allocate INI data");
+                current->SetByteArrayRegion(bytes, 0, data.size(), reinterpret_cast<const jbyte*>(data.data()));
+                fini::requireValid(!current->ExceptionCheck(), "Copy INI data");
+                auto ok = current->CallStaticBooleanMethod(cls, write, path, bytes);
+                fini::requireValid(!current->ExceptionCheck() && ok, "Save INI");
+            });
         auto handle = nextHandle.fetch_add(1);
         std::lock_guard<std::mutex> lock(handlesMutex);
         handles.emplace(handle, std::move(state));
@@ -160,7 +183,7 @@ extern "C" JNIEXPORT jstring JNICALL Java__1DeLib_FiniNative_request(JNIEnv* env
                                                                      jstring op, jstring args) {
     try {
         auto state = retain(handle);
-        // All requests run on Fusion's runtime thread; no callbacks occur while native state is in use.
+        // All requests run on Fusion's runtime thread; the writer only receives immutable output.
         auto result = request(*state, text(env, op), Json::parse(text(env, args)));
         auto units = to_utf16_string(result.dump());
         return env->NewString(reinterpret_cast<const jchar*>(units.data()), units.size());

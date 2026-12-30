@@ -117,7 +117,7 @@ public final class AndroidFiles {
     static String resolve(Context context, String name) throws IOException {
         String key = gamePath(name);
         if (key == null) {
-            String path = local(name);
+            String path = decodeFileUrl(name);
             if (path == null || path.contains("://") || path.isEmpty()) return null;
             File file = FileAccess.target(context.getFilesDir(), path);
             return file.isFile() ? file.getPath() : null;
@@ -135,7 +135,7 @@ public final class AndroidFiles {
     public static boolean write(Context context, String name, Writer writer) throws IOException {
         String key = gamePath(name);
         if (key == null) {
-            String path = local(name);
+            String path = decodeFileUrl(name);
             return path != null && !path.contains("://") && (path.startsWith("/") || new File(path).isAbsolute())
                     && writer.write(path);
         }
@@ -190,7 +190,7 @@ public final class AndroidFiles {
         }
     }
 
-    public static String local(String name) {
+    private static String decodeFileUrl(String name) {
         if (name.startsWith("file://") && !name.startsWith("file:///android_asset/")) {
             Uri uri = Uri.parse(name);
             if (uri.getHost() != null
@@ -202,14 +202,6 @@ public final class AndroidFiles {
             return uri.getPath();
         }
         return name;
-    }
-
-    // An empty destination lets read-only resources load without enabling auto-save.
-    public static String writePath(Context context, String name) throws IOException {
-        String path = local(name);
-        if (path.contains("://")) return "";
-
-        return FileAccess.target(context.getFilesDir(), path).getPath();
     }
 
     public static String localPath(Context context, String name) throws IOException {
