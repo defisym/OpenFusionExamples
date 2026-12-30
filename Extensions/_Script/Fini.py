@@ -14,7 +14,7 @@ import apple_artifacts
 import FiniIOS
 ABIS=encryption_runtime.ABIS
 validate_elf=encryption_runtime.validate_elf
-OWNED_JAVA=['_DeLib/FileAccess.java','_DeLib/AndroidFiles.java','_DeLib/FusionInput.java','Extensions/CRunFini.java','_DeLib/FiniNative.java']
+OWNED_JAVA=['_DeLib/FileAccess.java','_DeLib/AndroidFiles.java','Extensions/CRunFini.java','_DeLib/FiniNative.java']
 RULES='-keep class Extensions.CRunFini { *; }\n-keep class _DeLib.FiniNative { *; }\n'
 
 

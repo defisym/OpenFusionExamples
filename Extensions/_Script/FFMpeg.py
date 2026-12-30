@@ -19,7 +19,7 @@ EXTENSIONS = Path(__file__).resolve().parent.parent
 ANDROID = EXTENSIONS / 'Android_Gradle'
 PORT = EXTENSIONS / 'FFMpeg/Android'
 JAVA = ANDROID / 'app/src/main/java'
-SEEDS = ['Extensions/CRunFFMpeg.java', '_DeLib/FFMpegPlayer.java', '_DeLib/FFMpegTexture.java', '_DeLib/FFMpegSource.java', '_DeLib/FileAccess.java', '_DeLib/AndroidFiles.java', '_DeLib/MediaSource.java', '_DeLib/MediaCrypto.java', '_DeLib/SDLAudioRuntime.java', '_DeLib/FusionStorage.java', '_DeLib/FusionInput.java', '_DeLib/FusionFiles.java', '_DeLib/FFMpegStorage.java']
+SEEDS = ['Extensions/CRunFFMpeg.java', '_DeLib/FFMpegPlayer.java', '_DeLib/FFMpegTexture.java', '_DeLib/FFMpegSource.java', '_DeLib/FileAccess.java', '_DeLib/AndroidFiles.java', '_DeLib/MediaSource.java', '_DeLib/MediaCrypto.java', '_DeLib/SDLAudioRuntime.java', '_DeLib/FusionStorage.java', '_DeLib/FFMpegStorage.java']
 COMPONENTS = ('avformat', 'avcodec', 'avutil', 'swscale', 'swresample', 'avfilter')
 
 def sdk_builder():

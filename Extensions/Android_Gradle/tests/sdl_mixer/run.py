@@ -29,5 +29,5 @@ run([build/'ofe_mixer_test',*files],env)
 classes=build/'java-classes';classes.mkdir(exist_ok=True)
 owned=[java/'_DeLib'/name for name in ['SDLMixer.java','SDLAudioRuntime.java','FileAccess.java', 'AndroidFiles.java', 'MediaSource.java','MediaCrypto.java']]
 vendor=list((args.sdl_source/'android-project/app/src/main/java/org/libsdl/app').glob('*.java'))
-run([jdk/'javac','--release','8','-Xlint:-options','-cp',args.android_jar,'-d',classes,*owned,*vendor,tests/'NativeTest.java'])
+run([jdk/'javac','--release','8','-Xlint:-options','-cp',args.android_jar,'-d',classes,*owned,*vendor,tests.parent/'files/CRunApp.java',tests/'NativeTest.java'])
 run([jdk/'java','-Xcheck:jni','-Djava.library.path='+str(build/'lib'),'-cp',str(classes)+os.pathsep+str(args.android_jar),'_DeLib.NativeTest',wave],env)

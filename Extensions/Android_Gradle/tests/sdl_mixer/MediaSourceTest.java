@@ -14,7 +14,7 @@ public final class MediaSourceTest {
         Activity activity=new Activity();CRunApp first=new CRunApp(),second=new CRunApp();
         String name="C:\\project\\内置音乐🎵.wav";
         byte[] bytes={1,2,3,4};first.embedded.put(name,bytes);second.embedded.put(name,new byte[]{9});
-        MediaSource.Resolver one=FusionFiles.resolver(first,activity),two=FusionFiles.resolver(second,activity);
+        MediaSource.Resolver one=new MediaSource.Resolver(activity, first),two=new MediaSource.Resolver(activity, second);
         MediaSource read=one.open(name,"",true);File file=new File(read.path);
         check(Arrays.equals(Files.readAllBytes(file.toPath()),bytes),"Fusion openHFile handles Windows embedded-file name");
         try(MediaSource other=two.open(name,"",true)){check(Files.readAllBytes(new File(other.path).toPath())[0]==9,"same name in separate subapp has separate cache");}

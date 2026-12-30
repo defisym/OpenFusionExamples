@@ -1,5 +1,6 @@
 package _DeLib;
 
+import Application.CRunApp;
 import android.content.Context;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -22,27 +23,27 @@ public final class MediaSource implements AutoCloseable {
     /** Each Fusion application owns its resolver through CExtStorage. */
     public static final class Resolver implements AutoCloseable {
         private final Context context;
-        private final FileAccess.Opener opener;
+        private final CRunApp app;
         private final FileAccess store=new FileAccess();
         private boolean closed;
-        public Resolver(Context context, FileAccess.Opener opener) {
+        public Resolver(Context context, CRunApp app) {
             this.context=context.getApplicationContext();
-            this.opener=opener;
+            this.app=app;
         }
         public synchronized MediaSource open(String name,String key,boolean cache) throws Exception {return open(name,key,cache,false);}
         public synchronized MediaSource openFile(String name,String key) throws Exception {return open(name,key,false,true);}
         private MediaSource open(String name,String key,boolean cache,boolean localOnly) throws Exception {
             if(closed)throw new IllegalStateException("Media source application ended");
             if(name==null||name.isEmpty()||key==null||name.indexOf('\0')>=0)throw new IllegalArgumentException("Invalid media path or key");
-            String local=AndroidFiles.local(name);
-            if (!local.contains("://")) local=FileAccess.target(context.getFilesDir(),local).getPath();
+            String mapped=AndroidFiles.resolve(context,name);
+            String local=AndroidFiles.localPath(mapped);
             // The Android FFmpeg SDK has no TLS backend. Let Android handle HTTP redirects and TLS.
             boolean protocol=name.contains("://")&&!name.startsWith("asset://")&&!name.startsWith("content://")
                 &&!name.startsWith("http://")&&!name.startsWith("https://")&&!name.startsWith("file://");
-            if(key.isEmpty()&&!cache&&(new File(local).isFile()||(!localOnly&&protocol)))
-                return new MediaSource(local,null);
+            if(key.isEmpty()&&!cache&&(local!=null||(!localOnly&&protocol)))
+                return new MediaSource(local!=null ? local : name,null);
             FileAccess.Lease lease=store.acquire(context.getCacheDir(),identity(name,key),name,cache,output -> {
-                try(InputStream input=AndroidFiles.input(context,opener,name)) {
+                try(InputStream input=AndroidFiles.read(context,app,name,mapped)) {
                     if(key.isEmpty()) FileAccess.copy(input,output);
                     else try(MediaCrypto cipher=new MediaCrypto(key)) {
                         byte[] buffer=new byte[65536];

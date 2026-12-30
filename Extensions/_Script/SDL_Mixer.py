@@ -27,7 +27,7 @@ def package(sources,source_cache,builds,ndk,output):
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='sdl-mixer-package-',dir=output.parent) as temporary:
         stage=Path(temporary)/'stage';stage.mkdir()
-        for name in ['Extensions/CRunSDL_Mixer.java','_DeLib/SDLMixer.java','_DeLib/SDLMixerStorage.java','_DeLib/SDLAudioRuntime.java','_DeLib/FileAccess.java', '_DeLib/AndroidFiles.java', '_DeLib/MediaSource.java', '_DeLib/MediaCrypto.java','_DeLib/FusionStorage.java','_DeLib/FusionInput.java', '_DeLib/FusionFiles.java']:
+        for name in ['Extensions/CRunSDL_Mixer.java','_DeLib/SDLMixer.java','_DeLib/SDLMixerStorage.java','_DeLib/SDLAudioRuntime.java','_DeLib/FileAccess.java', '_DeLib/AndroidFiles.java', '_DeLib/MediaSource.java', '_DeLib/MediaCrypto.java','_DeLib/FusionStorage.java']:
             copy(JAVA/name,stage/'app/src/main/java'/name)
         vendor=sources['SDL2']/'android-project/app/src/main/java/org/libsdl/app'
         for source in vendor.glob('*.java'):copy(source,stage/'app/src/main/java/org/libsdl/app'/source.name)

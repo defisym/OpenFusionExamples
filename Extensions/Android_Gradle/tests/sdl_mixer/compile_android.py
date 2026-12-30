@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix='sdl-mixer-java-') as temp:
     root=Path(temp);fixtures=[]
     for name,body in FIXTURES.items():
         package,cls=name.split('/');path=root/(name+'.java');path.parent.mkdir(parents=True,exist_ok=True);path.write_text('package '+package+';\n'+body);fixtures.append(path)
-    actual=[java/'Extensions/CRunSDL_Mixer.java']+[java/'_DeLib'/name for name in ['SDLMixer.java','SDLMixerStorage.java','FusionStorage.java','FusionInput.java', 'FusionFiles.java','SDLAudioRuntime.java','FileAccess.java', 'AndroidFiles.java', 'MediaSource.java','MediaCrypto.java']]
+    actual=[java/'Extensions/CRunSDL_Mixer.java']+[java/'_DeLib'/name for name in ['SDLMixer.java','SDLMixerStorage.java','FusionStorage.java','SDLAudioRuntime.java','FileAccess.java', 'AndroidFiles.java', 'MediaSource.java','MediaCrypto.java']]
     subprocess.run([str(jdk/'javac'),'--release','8','-Xlint:-options','-cp',str(args.android_jar),'-d',str(root/'actual'),*map(str,fixtures+actual)],check=True)
     android_fixtures = {
         'android/content/Context': 'public class Context {public Context getApplicationContext(){return this;} public android.content.ContentResolver getContentResolver(){return null;} public android.content.res.AssetManager getAssets(){return null;} public java.io.File getFilesDir(){return getCacheDir();} public java.io.File getCacheDir(){return new java.io.File(System.getProperty("java.io.tmpdir"));}}',
@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix='sdl-mixer-java-') as temp:
     platform=[]
     for name,body in android_fixtures.items():
         package,cls=name.rsplit('/',1);path=root/(name+'.java');path.parent.mkdir(parents=True,exist_ok=True);path.write_text('package '+package.replace('/','.')+';\n'+body);platform.append(path)
-    subprocess.run([str(jdk/'javac'),'--release','8','-Xlint:-options','-cp',str(args.android_jar),'-d',str(root/'test'),*map(str,fixtures+platform),str(java/'Extensions/CRunSDL_Mixer.java'),str(java/'_DeLib/SDLMixerStorage.java'),str(java/'_DeLib/FusionStorage.java'),str(java/'_DeLib/FusionInput.java'), str(java/'_DeLib/FusionFiles.java'),str(java/'_DeLib/FileAccess.java'), str(java/'_DeLib/AndroidFiles.java'), str(java/'_DeLib/MediaSource.java'),str(java/'_DeLib/MediaCrypto.java'),str(tests/'fixtures/SDLMixer.java'),str(tests/'SessionsTest.java'),str(tests/'MediaSourceTest.java'),str(tests/'AdapterTest.java')],check=True)
+    subprocess.run([str(jdk/'javac'),'--release','8','-Xlint:-options','-cp',str(args.android_jar),'-d',str(root/'test'),*map(str,fixtures+platform),str(java/'Extensions/CRunSDL_Mixer.java'),str(java/'_DeLib/SDLMixerStorage.java'),str(java/'_DeLib/FusionStorage.java'),str(java/'_DeLib/FileAccess.java'), str(java/'_DeLib/AndroidFiles.java'), str(java/'_DeLib/MediaSource.java'),str(java/'_DeLib/MediaCrypto.java'),str(tests/'fixtures/SDLMixer.java'),str(tests/'SessionsTest.java'),str(tests/'MediaSourceTest.java'),str(tests/'AdapterTest.java')],check=True)
     subprocess.run([str(jdk/'java'),'-Djava.library.path='+str(args.crypto_library_dir),'-cp',str(root/'test')+os.pathsep+str(args.android_jar),'Extensions.AdapterTest'],check=True)
     subprocess.run([str(jdk/'java'),'-Djava.library.path='+str(args.crypto_library_dir),'-cp',str(root/'test')+os.pathsep+str(args.android_jar),'_DeLib.SessionsTest'],check=True)
     subprocess.run([str(jdk/'java'),'-Djava.library.path='+str(args.crypto_library_dir),'-cp',str(root/'test')+os.pathsep+str(args.android_jar),'_DeLib.MediaSourceTest'],check=True)

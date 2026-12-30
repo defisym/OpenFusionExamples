@@ -44,7 +44,7 @@ public final class SDLMixerStorage extends FusionStorage {
     }
     private SDLMixerStorage(CRunApp app, Activity activity) {
         super(app, activity, STORAGE_ID);
-        files = FusionFiles.resolver(app, activity);
+        files = new MediaSource.Resolver(activity, app);
         try { mixer = SDLMixer.isolated(activity, files); }
         catch (RuntimeException | LinkageError error) { files.close(); throw error; }
     }

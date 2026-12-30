@@ -26,7 +26,7 @@ class PublisherTest(unittest.TestCase):
         for name in ('IniCore.h','IniStorage.h','Main.cpp','Runtime.cpp'):
             self.assertIn(repo/'Extensions/Fini'/name,sources)
 
-        for header in ('_DeLib/EventFiles.h', '_DeLib/FileAccess.h', 'iOS/Files/FusionFiles.h'):
+        for header in ('_DeLib/EventFiles.h', '_DeLib/FileAccess.h', 'iOS/Files/AppleFiles.h'):
             self.assertIn(repo / 'Extensions' / header, sources)
 
     def test_owned_ios_source_inventory_excludes_local_sdk_project(self):

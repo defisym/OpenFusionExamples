@@ -3,6 +3,17 @@ from pathlib import Path
 
 def create(root):
     files={
+    'Expressions/CValue.java': '''package Expressions; public class CValue {
+        public static final int TYPE_INT=0;
+        private Object value;
+        public CValue(Object value){this.value=value;}
+        public int getType(){return value instanceof Integer ? TYPE_INT : 1;}
+        public int getInt(){return ((Number)value).intValue();}
+        public double getDouble(){return ((Number)value).doubleValue();}
+        public String getString(){return (String)value;}
+        public void forceInt(int v){value=v;}
+        public void forceDouble(double v){value=v;}
+    }''',
     'RunLoop/CRun.java': 'package RunLoop; public class CRun {public Application.CRunApp rhApp=new Application.CRunApp();}',
     'RunLoop/CCreateObjectInfo.java': 'package RunLoop; public class CCreateObjectInfo {}',
     'RunLoop/CObjInfo.java':'package RunLoop; public class CObjInfo {public String oilName="Fini";}',
@@ -59,10 +70,11 @@ def create(root):
     public class Context {
         public java.io.File getFilesDir() { return null; }
         public Context getAssets() { return this; }
+        public String[] list(String name) { return new String[0]; }
         public Context getContentResolver() { return this; }
 
         public java.io.InputStream open(String name) throws java.io.IOException {
-            if (!name.equals("sample file.ini")) throw new java.io.FileNotFoundException(name);
+            if (!name.equals("sample file.ini") && !name.equals("ofe/content/settings/initial.ini")) throw new java.io.FileNotFoundException(name);
 
             String ini = "[asset]\nkey=packaged\n";
             return new java.io.ByteArrayInputStream(ini.getBytes("UTF-8"));
@@ -70,7 +82,7 @@ def create(root):
 
         public java.io.InputStream openInputStream(android.net.Uri uri) { return null; }
     }''',
-    'Runtime/MMFRuntime.java':'''package Runtime; public class MMFRuntime extends android.content.Context {public static MMFRuntime inst=new MMFRuntime();public java.io.File getFilesDir(){return new java.io.File(System.getProperty("java.io.tmpdir"));}}'''
+    'Runtime/MMFRuntime.java':'''package Runtime; public class MMFRuntime extends android.content.Context {public static MMFRuntime inst=new MMFRuntime();public java.io.File getFilesDir(){return new java.io.File(System.getProperty("fini.root", System.getProperty("java.io.tmpdir")));}}'''
     }
     for name,text in files.items():
         p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)

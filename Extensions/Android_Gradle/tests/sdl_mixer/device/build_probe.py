@@ -41,7 +41,7 @@ manifest.write_text(f'''<manifest xmlns:android="http://schemas.android.com/apk/
 {provider}
 <activity android:name="ofe.sdlprobe.{launcher}" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
 </application></manifest>''')
-owned=[java/'_DeLib'/name for name in ['SDLMixer.java','SDLMixerStorage.java','FusionStorage.java','FusionInput.java', 'FusionFiles.java','FFMpegStorage.java','FFMpegPlayer.java','FFMpegTexture.java','SDLAudioRuntime.java','FileAccess.java', 'AndroidFiles.java', 'MediaSource.java','MediaCrypto.java']]
+owned=[java/'_DeLib'/name for name in ['SDLMixer.java','SDLMixerStorage.java','FusionStorage.java','FFMpegStorage.java','FFMpegPlayer.java','FFMpegTexture.java','SDLAudioRuntime.java','FileAccess.java', 'AndroidFiles.java', 'MediaSource.java','MediaCrypto.java']]
 vendor=list((args.sdl_source/'android-project/app/src/main/java/org/libsdl/app').glob('*.java'))
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from fusion_compile_fixture import FIXTURES

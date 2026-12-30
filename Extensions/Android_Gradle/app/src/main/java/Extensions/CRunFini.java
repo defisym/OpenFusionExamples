@@ -9,7 +9,6 @@ import RunLoop.CCreateObjectInfo;
 import Services.CBinaryFile;
 import _DeLib.FiniNative;
 import _DeLib.FileAccess;
-import _DeLib.FusionInput;
 import _DeLib.AndroidFiles;
 import org.json.*;
 import java.util.*;
@@ -111,7 +110,7 @@ public class CRunFini extends CRunExtension {
     }
 
     private String readBytes(String name) throws IOException {
-        try (InputStream stream=AndroidFiles.input(MMFRuntime.inst,FusionInput.opener(rh.rhApp),name)) {
+        try (InputStream stream=AndroidFiles.read(MMFRuntime.inst,rh.rhApp,name)) {
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();
             FileAccess.copy(stream,bytes);
             return Base64.encodeToString(bytes.toByteArray(),Base64.NO_WRAP);
