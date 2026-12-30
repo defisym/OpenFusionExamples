@@ -31,16 +31,16 @@ inline std::string crypt(const std::string& data, const std::string& password, b
     result.resize(written);
     return result;
 }
-inline void write(const std::string& path, const std::string& key, const std::string& data) {
-    requireValid(!path.empty(), "Empty INI path");
-    auto bytes = key.empty() ? data : crypt(data, key, true);
-    ofe::files::writeAll(std::filesystem::path(std::u8string(path.begin(), path.end())), bytes);
-}
-
-inline void writeDocument(Document& ini, const Text& file, const Text& password) {
+inline std::string documentBytes(Document& ini, const Text& password) {
     std::string bytes;
     requireValid(ini.Save(bytes) >= 0, "Serialize INI");
-    write(file, password, bytes);
+    if (!password.empty()) return crypt(bytes, password, true);
+    return bytes;
+}
+inline void writeDocument(Document& ini, const Text& file, const Text& password) {
+    requireValid(!file.empty(), "Empty INI path");
+    ofe::files::writeAll(std::filesystem::path(std::u8string(file.begin(), file.end())),
+                         documentBytes(ini, password));
 }
 inline void loadBytes(Document& ini, const std::string& bytes, const std::string& password) {
     auto data = password.empty() ? bytes : crypt(bytes, password, false);
