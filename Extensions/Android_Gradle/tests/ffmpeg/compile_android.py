@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='ffmpeg-java-') as temp:
         path.write_text('package '+package+';\n'+body); sources.append(path)
     sources += [java/'Extensions/CRunFFMpeg.java']+list((java/'_DeLib').glob('FFMpeg*.java'))
     sources += [java/'_DeLib/FileAccess.java', java/'_DeLib/AndroidFiles.java', java/'_DeLib/MediaSource.java', java/'_DeLib/MediaCrypto.java']
-    sources += [java/'_DeLib'/name for name in ['SDLAudioRuntime.java','FusionStorage.java','FusionInput.java', 'FusionFiles.java','FFMpegStorage.java']]
+    sources += [java/'_DeLib'/name for name in ['SDLAudioRuntime.java','FusionStorage.java','FFMpegStorage.java']]
     sources.append(Path(__file__).with_name('AdapterTest.java'))
     subprocess.run([str(Path(os.environ['JAVA_HOME'])/'bin/javac'),'--release','8','-Xlint:-options',
         '-cp',str(args.android_jar),'-d',str(root/'classes'),*map(str,sources)],check=True)

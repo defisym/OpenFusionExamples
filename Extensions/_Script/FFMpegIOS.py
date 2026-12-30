@@ -22,7 +22,7 @@ def contents(native: Path) -> dict[str, bytes]:
         name: (runtime / name).read_bytes()
         for name in ("CRunFFMpeg.h", "CRunFFMpeg.mm")
     }
-    adapter["FusionFiles.h"] = (EXTENSIONS / "iOS/Files/FusionFiles.h").read_bytes()
+    adapter["AppleFiles.h"] = (EXTENSIONS / "iOS/Files/AppleFiles.h").read_bytes()
     payload = {
         "Classes/Extensions/" + name: data for name, data in adapter.items()
     }

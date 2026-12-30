@@ -26,7 +26,7 @@ public final class FilesProbe {
         CRunApp app=new CRunApp();byte[] bytes=asset(activity,"tone.wav");
         String embedded="C:\\project\\内置声音🎵.wav";app.embedded.put(embedded,bytes);
         File local=new File(activity.getFilesDir(),"声音 🎵.wav");try(OutputStream output=new FileOutputStream(local)){output.write(bytes);}
-        try(MediaSource.Resolver resolver=FusionFiles.resolver(app,activity)) {
+        try(MediaSource.Resolver resolver=new MediaSource.Resolver(activity, app)) {
             for(String name:new String[]{local.getAbsolutePath(),android.net.Uri.fromFile(local).toString(),"asset://tone.wav","file:///android_asset/tone.wav","tone.wav","extra.wav",embedded,
                     "content://ofe.sdlprobe.files/"+android.net.Uri.encode(local.getName())})verify(resolver,name,bytes);
             try(MediaSource decrypted=resolver.openFile("asset://tone.enc","1234567890abcdef")) {

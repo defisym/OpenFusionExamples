@@ -68,9 +68,11 @@ logs the error); file loads flush and reset before reading. A failed open leaves
 INI and the new auto-save target, matching Windows. Failed auto save
 stops data replacement instead of discarding modified data. Release suppresses
 auto save. A destroyed localization link falls back to the original text.
-Android relative output names resolve under the app's files directory. Reads use
-Fusion's `openHFile`, including embedded resources; writes require filesystem
-paths, not content-provider URIs. iOS uses `getPathForWriting`/`loadResourceData`.
+Opening a document stores its logical name and key without preparing an output
+directory. Manual saves and automatic flushes use the same synchronous writer.
+C++ serializes and optionally encrypts the in-memory document. Android passes the
+result to AndroidFiles.write and Apple uses ofe::apple::write. Only successful
+private saves are registered. Fusion remains the fallback for embedded inputs.
 
 ## Android developer publishing
 

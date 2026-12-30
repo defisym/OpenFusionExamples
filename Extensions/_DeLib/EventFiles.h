@@ -20,12 +20,12 @@ inline constexpr const wchar_t* writePath(const wchar_t* path) noexcept {
 
 }
 #elif defined(__APPLE__) && defined(__OBJC__)
-#include "../iOS/Files/FusionFiles.h"
+#include "../iOS/Files/AppleFiles.h"
 
 namespace ofe::files {
 
 using apple::localPath;
-using apple::writePath;
+using apple::write;
 using apple::read;
 
 }

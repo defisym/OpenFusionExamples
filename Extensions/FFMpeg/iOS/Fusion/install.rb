@@ -28,9 +28,9 @@ unless File.expand_path(dest) == framework
   FileUtils.cp_r(File.join(framework, '.'), dest)
 end
 %w[CRunFFMpeg.h CRunFFMpeg.mm].each { |f| FileUtils.cp(File.join(__dir__, f), File.join(extensions, f)) }
-adapter = File.expand_path('../../../iOS/Files/FusionFiles.h', __dir__)
-adapter = File.join(__dir__, 'FusionFiles.h') unless File.file?(adapter)
-FileUtils.cp(adapter, File.join(extensions, 'FusionFiles.h'))
+adapter = File.expand_path('../../../iOS/Files/AppleFiles.h', __dir__)
+adapter = File.join(__dir__, 'AppleFiles.h') unless File.file?(adapter)
+FileUtils.cp(adapter, File.join(extensions, 'AppleFiles.h'))
 def reference(project, root, path)
   project.files.find { |f| f.real_path.expand_path.to_s == path } ||
     project.main_group.new_reference(Pathname.new(path).relative_path_from(Pathname.new(root)).to_s)

@@ -65,7 +65,7 @@ application can continue rendering; resuming preserves user pause. The current f
 ducking and resumes on gain; it does not change individual stream pause flags.
 
 `MediaSource.Resolver` supplies application-owned common file/asset/content-URI/HTTP(S) materialization and
-Win32-compatible AES/CBC key derivation. Both Fusion adapters use `FusionFiles`/`CRunApp.openHFile` for embedded
+Win32-compatible AES/CBC key derivation. Both Fusion adapters use `AndroidFiles.openFusion`/`CRunApp.openHFile` for embedded
 binaries, OBB and platform file resolution. FFmpeg now shares Mixer X output.
 See [the combined build/file guide](../../Android_Gradle/Media-JNI.md) for URI
 grants, scoped storage, installation and standalone/shared dependency handling. Extracted files remain leased while Mixer X streams read

@@ -32,7 +32,7 @@ image=build/'still.png'
 run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red@0.5:s=16x16,format=rgba', '-frames:v', '1', image])
 classes=build/'classes'; classes.mkdir(exist_ok=True)
 run([jdk/'javac', '--release', '8', '-cp', args.android_jar, '-d', classes,
-     java/'_DeLib/FFMpegPlayer.java', java/'_DeLib/SDLAudioRuntime.java', java/'_DeLib/SDLMixer.java', java/'_DeLib/FFMpegSource.java', java/'_DeLib/FileAccess.java', java/'_DeLib/AndroidFiles.java', java/'_DeLib/MediaSource.java', java/'_DeLib/MediaCrypto.java', tests/'DecodeTest.java', tests/'AudioTest.java'])
+     java/'_DeLib/FFMpegPlayer.java', java/'_DeLib/SDLAudioRuntime.java', java/'_DeLib/SDLMixer.java', java/'_DeLib/FFMpegSource.java', java/'_DeLib/FileAccess.java', java/'_DeLib/AndroidFiles.java', java/'_DeLib/MediaSource.java', java/'_DeLib/MediaCrypto.java', tests.parent/'files/CRunApp.java', tests/'DecodeTest.java', tests/'AudioTest.java'])
 run([jdk/'java', '-Xcheck:jni', '-Djava.library.path='+str(build/'native')+os.pathsep+str(args.audio_root/'lib'), '-cp',str(classes)+os.pathsep+str(args.android_jar), '_DeLib.DecodeTest', media, raw, image])
 wave=build/'music.wav'
 run(['ffmpeg','-v','error','-y','-f','lavfi','-i','sine=frequency=440:sample_rate=44100:duration=3','-ac','2',wave])

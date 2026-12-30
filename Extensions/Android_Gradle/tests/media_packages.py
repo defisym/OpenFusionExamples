@@ -20,7 +20,7 @@ with zipfile.ZipFile(args.ffmpeg) as video,zipfile.ZipFile(args.sdl) as music:
         for abi in abis:
             for lib in libs+['SDL2','SDL2_mixer_ext','ofe_audio','ofe_crypto','c++_shared']:
                 assert 'app/src/main/jniLibs/'+abi+'/lib'+lib+'.so' in zip.namelist(),(abi,lib)
-        for name in ['FusionStorage','FusionFiles','MediaSource','SDLAudioRuntime']:
+        for name in ['FusionStorage','AndroidFiles','MediaSource','SDLAudioRuntime']:
             assert 'app/src/main/java/_DeLib/'+name+'.java' in zip.namelist()
         for forbidden in ['AndroidManifest.xml','app/build.gradle','app/src/main/java/Application/CRunApp.java','app/src/main/java/Extensions/CExtStorage.java','app/src/main/java/Runtime/MMFRuntime.java']:
             assert forbidden not in zip.namelist(),forbidden

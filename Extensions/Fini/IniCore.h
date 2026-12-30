@@ -4,6 +4,8 @@
 #include <variant>
 #include <cstdint>
 #include <format>
+#include <functional>
+#include <utility>
 #include <memory>
 #include <limits>
 #include <stdexcept>
@@ -176,8 +178,8 @@ inline Values unpackValues(const std::string& text, size_t numbers, size_t strin
 // Only file resolution and the platform encryption entry point vary by runtime.
 class State {
   public:
-    using Writer = void (*)(Document&, const Text&, const Text&);
-    explicit State(Writer writer) : writeFile(writer) {}
+    using Writer = std::function<void(Document&, const Text&, const Text&)>;
+    explicit State(Writer writer) : writeFile(std::move(writer)) {}
     std::unique_ptr<Document> ini;
     Document localization;
     Text language;
